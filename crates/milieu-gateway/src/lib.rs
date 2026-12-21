@@ -10,7 +10,9 @@ mod daemon;
 mod diff_deck;
 mod fs_safe;
 mod http;
+mod pair_routes;
 mod policy;
+mod qr;
 mod routes;
 mod server;
 mod sse;
@@ -30,6 +32,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 pub use control::{list_devices_via_control, mint_pair_via_control, revoke_device_via_control};
+pub use qr::render_terminal_qr;
 pub use server::{GatewayHandle, spawn_gateway};
 pub use web::render_workspace_html;
 
@@ -52,7 +55,7 @@ pub struct GatewayConfig {
 
 impl GatewayConfig {
     /// Builds a [`GatewayConfig`] with secure loopback defaults (`127.0.0.1:7420`,
-    /// `32` max connections, `10s` I/O timeout, `30s` single-use ticket TTL).
+    /// `32` max connections, `10s` I/O timeout, `120s` single-use ticket TTL).
     #[must_use]
     pub fn new(
         daemon_socket_path: PathBuf,
@@ -68,7 +71,7 @@ impl GatewayConfig {
             public_origin: None,
             max_connections: 32,
             io_timeout: Duration::from_secs(10),
-            ticket_ttl: Duration::from_secs(30),
+            ticket_ttl: Duration::from_secs(120),
         }
     }
 }
@@ -125,6 +128,8 @@ impl std::error::Error for GatewayError {}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairTicketInfo {
     pub ticket: String,
+    #[serde(default)]
+    pub pair_code: String,
     pub pair_url: String,
     pub expires_in_secs: u64,
 }

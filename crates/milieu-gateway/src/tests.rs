@@ -240,4 +240,46 @@ fn gateway_pairing_security_limits_sse_and_park_end_to_end() {
         .0,
         401
     );
+
+    // Unauthenticated `/` exposes the code-entry pairing form.
+    let (gate_st, _, gate_body) = http_send(addr, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    assert_eq!(gate_st, 200);
+    assert!(gate_body.contains("<form method=\"post\" action=\"/pair\""));
+
+    // Short pairing code works via POST /pair (lowercase, no hyphen), and is single-use.
+    let t2 = mint_pair_via_control(&ctrl, None).unwrap();
+    assert_eq!(t2.pair_code.len(), 9);
+    assert_eq!(&t2.pair_code[4..5], "-");
+    let compact = t2.pair_code.replace('-', "").to_ascii_lowercase();
+    let form = format!("code={compact}");
+    let (pst, phdrs, _) = http_send(
+        addr,
+        &format!(
+            "POST /pair HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{form}",
+            form.len()
+        ),
+    );
+    assert_eq!(pst, 302);
+    assert!(phdrs.contains("Set-Cookie: milieu_session="));
+    let (replay_st, _, _) = http_send(
+        addr,
+        &format!(
+            "POST /pair HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{form}",
+            form.len()
+        ),
+    );
+    assert_eq!(replay_st, 403);
+}
+
+#[test]
+fn pure_rust_qr_renders_pair_url_and_rejects_oversize() {
+    let url = "https://fedora-blade.tail4d5631.ts.net/pair?ticket=0b0f3d8e478541744f09ed669be3fbfc";
+    let qr = crate::render_terminal_qr(url).expect("83-byte pair URL fits in QR V5-L");
+    let lines: Vec<&str> = qr.lines().collect();
+    // Version 5 is 37x37 modules + 2 quiet zone on each side = 41 -> 21 half-block rows.
+    assert_eq!(lines.len(), 21);
+    assert!(lines[0].chars().count() == 41);
+    assert!(lines.iter().all(|l| l.chars().count() == 41));
+    assert!(qr.contains('▀') || qr.contains('▄') || qr.contains(' '));
+    assert!(crate::render_terminal_qr(&"a".repeat(140)).is_none());
 }
