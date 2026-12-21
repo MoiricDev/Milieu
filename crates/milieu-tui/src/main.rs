@@ -1,9 +1,10 @@
 #![forbid(unsafe_code)]
 
-//! `milieu` binary composition root (`tui` default, `bridge`, `tail`, `approve`).
+//! `milieu` binary composition root (`tui` default, `bridge`, `tail`, `approve`, `gateway`, `pair`, `devices`).
 
 mod cmd_approve;
 mod cmd_bridge;
+mod cmd_gateway;
 mod cmd_tail;
 mod cmd_tui;
 
@@ -17,6 +18,9 @@ fn main() -> ExitCode {
         Some("bridge") => cmd_bridge::run_bridge(&args[2..]),
         Some("tail") => cmd_tail::run_tail(&args[2..]),
         Some("approve") => cmd_approve::run_approve(&args[2..]),
+        Some("gateway") => cmd_gateway::run_gateway(&args[2..]),
+        Some("pair") => cmd_gateway::run_pair(&args[2..]),
+        Some("devices") => cmd_gateway::run_devices(&args[2..]),
         Some("--help" | "-h") => {
             print_usage();
             Ok(())
@@ -35,11 +39,14 @@ fn main() -> ExitCode {
 }
 
 fn print_usage() {
-    println!("Usage: milieu [tui|bridge|tail|approve] [options]");
+    println!("Usage: milieu [tui|bridge|tail|approve|gateway|pair|devices] [options]");
     println!("  tui      Launch interactive terminal UI (default)");
     println!("  bridge   Serve Tau JSON-lines over UDS (--tau-socket) or stdio");
     println!("  tail     Stream HexCore events or inspect --from-file <events.jsonl>");
     println!("  approve  Verify confirm digest & scope and submit resolve_park");
+    println!("  gateway  Start loopback HTTP/SSE Pocket Deck gateway");
+    println!("  pair     Mint single-use 30s pairing ticket from running gateway");
+    println!("  devices  List or revoke paired Pocket Deck sessions");
 }
 
 #[cfg(test)]
