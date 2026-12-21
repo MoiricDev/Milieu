@@ -70,6 +70,9 @@ fn locate_hexcore_vectors_dir() -> PathBuf {
         return PathBuf::from(dir);
     }
     let host = host_target_triple();
+    let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")));
     let out = Command::new("cargo")
         .args([
             "metadata",
@@ -79,7 +82,7 @@ fn locate_hexcore_vectors_dir() -> PathBuf {
             "--filter-platform",
             &host,
         ])
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .current_dir(&manifest_dir)
         .output()
         .expect("run cargo metadata --offline --locked --filter-platform");
     assert!(

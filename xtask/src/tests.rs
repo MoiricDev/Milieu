@@ -189,12 +189,13 @@ fn repo_hygiene_rejects_missing_overflow_checks_and_scripts() {
 
 #[test]
 fn unresolved_base_ref_fails_closed() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("workspace root")
-        .to_path_buf();
+    let manifest = std::env::var_os("CARGO_MANIFEST_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+    let root = manifest.parent().expect("workspace root").to_path_buf();
     let res = check_trust_boundary(&root, "refs/heads/definitely-nonexistent-base-ref");
     assert_eq!(res.status, CheckStatus::Failed);
+    assert!(res.detail.contains("does not resolve"), "{}", res.detail);
 }
 
 #[test]

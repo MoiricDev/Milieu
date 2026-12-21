@@ -1,6 +1,5 @@
-//! Two-Room Frozen-Proof commit trailer check and template `rename` helper.
+//! Two-Room Frozen-Proof commit trailer check.
 
-use std::fs;
 use std::path::Path;
 use std::process::Command;
 
@@ -131,14 +130,35 @@ fn run_check_trust_boundary(
     Ok((checked, None))
 }
 
-fn matches_any(file: &str, patterns: &[String]) -> bool {
-    patterns.iter().any(|p| {
-        if p.ends_with('/') {
-            file.starts_with(p.as_str())
+/// Matches a relative POSIX path against exact paths, directory prefixes (`/`),
+/// and single-segment `*` wildcards (e.g. `crates/*/tests/`).
+pub(crate) fn matches_any(file: &str, patterns: &[String]) -> bool {
+    patterns.iter().any(|p| match_pattern(file, p.as_str()))
+}
+
+fn match_pattern(file: &str, pattern: &str) -> bool {
+    if !pattern.contains('*') {
+        return if pattern.ends_with('/') {
+            file.starts_with(pattern)
         } else {
-            file == p.as_str()
+            file == pattern
+        };
+    }
+    let is_dir_prefix = pattern.ends_with('/');
+    let trimmed = pattern.trim_end_matches('/');
+    let pat_segs: Vec<&str> = trimmed.split('/').collect();
+    let file_segs: Vec<&str> = file.split('/').collect();
+    if is_dir_prefix {
+        if file_segs.len() <= pat_segs.len() {
+            return false;
         }
-    })
+    } else if file_segs.len() != pat_segs.len() {
+        return false;
+    }
+    pat_segs
+        .iter()
+        .zip(file_segs.iter())
+        .all(|(p, f)| *p == "*" || p == f)
 }
 
 fn is_ancestor_or_eq(root: &Path, sha: &str, ancestor: &str) -> bool {
@@ -166,148 +186,4 @@ fn git_stdout(root: &Path, args: &[&str]) -> Result<String, String> {
         return Err(format!("git {} failed: {}", args.join(" "), stderr.trim()));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
-/// Replaces `skeleton` with `<new-name>` across crate directories, identifiers, and docs.
-pub fn run_rename(root: &Path, new_name: &str) -> Result<(), String> {
-    if new_name.is_empty()
-        || !new_name
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        || new_name.starts_with('-')
-        || new_name.ends_with('-')
-    {
-        return Err("new name must match [a-z0-9][a-z0-9-]*[a-z0-9]".to_string());
-    }
-    let new_snake = new_name.replace('-', "_");
-    let new_title = to_title(new_name);
-
-    let renames = [
-        (
-            "crates/skeleton-kernel",
-            format!("crates/{new_name}-kernel"),
-        ),
-        ("crates/skeleton-ports", format!("crates/{new_name}-ports")),
-        ("crates/skeleton-app", format!("crates/{new_name}-app")),
-        ("crates/skeleton-cli", format!("crates/{new_name}-cli")),
-    ];
-    for (src, dst) in &renames {
-        let src_path = root.join(src);
-        let dst_path = root.join(dst);
-        if src_path.exists() {
-            fs::rename(&src_path, &dst_path).map_err(|e| format!("rename {src} -> {dst}: {e}"))?;
-        }
-    }
-
-    rewrite_tree(root, new_name, &new_snake, &new_title)?;
-    reset_enforced_since_for_repo(root)?;
-    let lock_status = Command::new("cargo")
-        .current_dir(root)
-        .args(["update", "--workspace", "--offline"])
-        .status()
-        .map_err(|e| format!("failed to run cargo update --workspace --offline: {e}"))?;
-    if !lock_status.success() {
-        return Err(format!(
-            "cargo update --workspace --offline exited with {lock_status}"
-        ));
-    }
-    let fmt_status = Command::new("cargo")
-        .current_dir(root)
-        .arg("fmt")
-        .status()
-        .map_err(|e| format!("failed to run cargo fmt: {e}"))?;
-    if !fmt_status.success() {
-        return Err(format!("cargo fmt exited with {fmt_status}"));
-    }
-    println!("renamed skeleton -> {new_name} (run `cargo xtask verify --base HEAD`)");
-    Ok(())
-}
-
-fn reset_enforced_since_for_repo(root: &Path) -> Result<(), String> {
-    let tb_path = root.join("verification/trust-boundary.toml");
-    if !tb_path.is_file() {
-        return Ok(());
-    }
-    let next_since = git_stdout(root, &["rev-parse", "HEAD"])
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "all".to_string());
-    let text = read_text(&tb_path)?;
-    let mut replaced = false;
-    let mut lines = Vec::new();
-    for line in text.lines() {
-        if line.trim_start().starts_with("enforced_since") && line.contains('=') {
-            lines.push(format!("enforced_since = \"{next_since}\""));
-            replaced = true;
-        } else {
-            lines.push(line.to_string());
-        }
-    }
-    if replaced {
-        let mut out = lines.join("\n");
-        if text.ends_with('\n') {
-            out.push('\n');
-        }
-        fs::write(&tb_path, out).map_err(|e| format!("write {}: {e}", tb_path.display()))?;
-    }
-    Ok(())
-}
-
-fn to_title(name: &str) -> String {
-    name.split('-')
-        .filter(|s| !s.is_empty())
-        .map(|part| {
-            let mut chars = part.chars();
-            match chars.next() {
-                Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
-                None => String::new(),
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("")
-}
-
-fn rewrite_tree(
-    dir: &Path,
-    new_kebab: &str,
-    new_snake: &str,
-    new_title: &str,
-) -> Result<(), String> {
-    let entries = fs::read_dir(dir).map_err(|e| format!("read_dir {}: {e}", dir.display()))?;
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("read_dir entry: {e}"))?;
-        let ft = entry
-            .file_type()
-            .map_err(|e| format!("file_type {}: {e}", entry.path().display()))?;
-        if ft.is_symlink() {
-            continue;
-        }
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name == ".git" || name == ".jj" || name == "target" || name == "Cargo.lock" {
-            continue;
-        }
-        if ft.is_dir() {
-            rewrite_tree(&path, new_kebab, new_snake, new_title)?;
-            continue;
-        }
-        if let Ok(text) = fs::read_to_string(&path) {
-            let updated = text
-                .replace(
-                    "skeleton_adapter_fake",
-                    &format!("{new_snake}_adapter_fake"),
-                )
-                .replace("skeleton_kernel", &format!("{new_snake}_kernel"))
-                .replace("skeleton_ports", &format!("{new_snake}_ports"))
-                .replace("skeleton_app", &format!("{new_snake}_app"))
-                .replace("skeleton_cli", &format!("{new_snake}_cli"))
-                .replace("skeleton", new_kebab)
-                .replace("Skeleton", new_title);
-            if updated != text {
-                fs::write(&path, updated).map_err(|e| format!("write {}: {e}", path.display()))?;
-            }
-        }
-    }
-    Ok(())
 }
