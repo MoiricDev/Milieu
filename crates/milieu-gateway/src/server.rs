@@ -19,6 +19,7 @@ use crate::fs_safe::prepare_private_uds_listener;
 use crate::http::{ReadError, read_http_request, write_response};
 use crate::policy::{AllowPolicy, parse_authority};
 use crate::routes::dispatch_request;
+use crate::telemetry::GatewayTelemetry;
 use crate::{GatewayConfig, GatewayError, validate_loopback_bind, validate_sun_path};
 
 /// Running loopback gateway handle owning TCP + control UDS listener threads.
@@ -27,6 +28,7 @@ pub struct GatewayHandle {
     bound_addr: SocketAddr,
     control_socket_path: PathBuf,
     daemon_client_id: String,
+    telemetry: Arc<GatewayTelemetry>,
     shutdown: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
     _lock_guard: Option<Flock<File>>,
@@ -61,22 +63,25 @@ impl GatewayHandle {
 
     /// Signals listener threads to stop, joins them, and removes the control socket file.
     pub fn shutdown(&mut self) {
+        if self.threads.is_empty() {
+            return;
+        }
         self.shutdown.store(true, Ordering::Release);
         for handle in self.threads.drain(..) {
             if let Err(err) = handle.join() {
                 eprintln!("milieu-gateway: listener thread panicked: {err:?}");
             }
         }
-        match fs::remove_file(&self.control_socket_path) {
-            Ok(()) => {}
-            Err(err) if err.kind() == ErrorKind::NotFound => {}
-            Err(err) => {
-                eprintln!(
-                    "milieu-gateway: unlink `{}` failed: {err}",
-                    self.control_socket_path.display()
-                );
-            }
+        if let Err(err) = fs::remove_file(&self.control_socket_path)
+            && err.kind() != ErrorKind::NotFound
+        {
+            eprintln!(
+                "milieu-gateway: unlink `{}`: {err}",
+                self.control_socket_path.display()
+            );
         }
+        self.telemetry.log_event("info", "gateway_stopped", &[]);
+        self.telemetry.shutdown();
         self._lock_guard = None;
     }
 }
@@ -92,20 +97,16 @@ pub fn spawn_gateway(cfg: GatewayConfig) -> Result<GatewayHandle, GatewayError> 
     let parsed_bind = validate_loopback_bind(&cfg.bind_addr)?;
     validate_sun_path(&cfg.daemon_socket_path)?;
     validate_sun_path(&cfg.control_socket_path)?;
-    if cfg.max_connections == 0 {
+    if cfg.max_connections == 0 || cfg.io_timeout.is_zero() {
         return Err(GatewayError::InvalidConfig(String::from(
-            "max_connections must be >= 1",
-        )));
-    }
-    if cfg.io_timeout.is_zero() {
-        return Err(GatewayError::InvalidConfig(String::from(
-            "io_timeout must be > 0",
+            "max_connections and io_timeout must be > 0",
         )));
     }
     if let Some(ref origin) = cfg.public_origin {
         validate_public_origin(origin)?;
     }
 
+    let telemetry = Arc::new(GatewayTelemetry::open(cfg.spindle_socket_path.as_deref()));
     let auth = Arc::new(GatewayAuth::open(&cfg.state_dir, cfg.ticket_ttl)?);
     let daemon = Arc::new(DaemonHub::connect(cfg.daemon_socket_path.clone())?);
     let daemon_client_id = daemon.client_id().to_owned();
@@ -128,9 +129,11 @@ pub fn spawn_gateway(cfg: GatewayConfig) -> Result<GatewayHandle, GatewayError> 
     let shutdown = Arc::new(AtomicBool::new(false));
     let mut threads = Vec::with_capacity(2);
 
-    let ctrl_shutdown = Arc::clone(&shutdown);
-    let ctrl_auth = Arc::clone(&auth);
-    let default_origin = cfg.public_origin.clone();
+    let (ctrl_shutdown, ctrl_auth, default_origin) = (
+        Arc::clone(&shutdown),
+        Arc::clone(&auth),
+        cfg.public_origin.clone(),
+    );
     threads.push(thread::spawn(move || {
         run_control_loop(
             ctrl_listener,
@@ -141,27 +144,38 @@ pub fn spawn_gateway(cfg: GatewayConfig) -> Result<GatewayHandle, GatewayError> 
         );
     }));
 
-    let tcp_shutdown = Arc::clone(&shutdown);
-    let tcp_auth = Arc::clone(&auth);
-    let tcp_daemon = Arc::clone(&daemon);
-    let max_conns = cfg.max_connections;
-    let io_timeout = cfg.io_timeout;
+    let (tcp_shutdown, tcp_auth, tcp_daemon, tcp_tel) = (
+        Arc::clone(&shutdown),
+        Arc::clone(&auth),
+        Arc::clone(&daemon),
+        Arc::clone(&telemetry),
+    );
+    let (max_conns, io_timeout) = (cfg.max_connections, cfg.io_timeout);
     threads.push(thread::spawn(move || {
         run_tcp_loop(
             tcp_listener,
             policy,
             tcp_auth,
             tcp_daemon,
+            tcp_tel,
             max_conns,
             io_timeout,
             tcp_shutdown,
         );
     }));
 
+    let bind_s = bound_addr.to_string();
+    telemetry.log_event(
+        "info",
+        "gateway_started",
+        &[("bind", &bind_s), ("client_id", &daemon_client_id)],
+    );
+
     Ok(GatewayHandle {
         bound_addr,
         control_socket_path: cfg.control_socket_path,
         daemon_client_id,
+        telemetry,
         shutdown,
         threads,
         _lock_guard: Some(lock_guard),
@@ -169,8 +183,7 @@ pub fn spawn_gateway(cfg: GatewayConfig) -> Result<GatewayHandle, GatewayError> 
 }
 
 fn validate_public_origin(raw: &str) -> Result<(), GatewayError> {
-    let trimmed = raw.trim();
-    let Some((scheme, rest)) = trimmed.split_once("://") else {
+    let Some((scheme, rest)) = raw.trim().split_once("://") else {
         return Err(GatewayError::InvalidConfig(format!(
             "public_origin `{raw}` must start with http:// or https://"
         )));
@@ -180,8 +193,7 @@ fn validate_public_origin(raw: &str) -> Result<(), GatewayError> {
             "public_origin `{raw}` must use http or https"
         )));
     }
-    let clean_auth = rest.trim_end_matches('/');
-    if parse_authority(clean_auth).is_none() {
+    if parse_authority(rest.trim_end_matches('/')).is_none() {
         return Err(GatewayError::InvalidConfig(format!(
             "public_origin `{raw}` has invalid authority"
         )));
@@ -213,11 +225,13 @@ fn run_control_loop(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_tcp_loop(
     listener: TcpListener,
     policy: Arc<AllowPolicy>,
     auth: Arc<GatewayAuth>,
     daemon: Arc<DaemonHub>,
+    telemetry: Arc<GatewayTelemetry>,
     max_connections: usize,
     io_timeout: Duration,
     shutdown: Arc<AtomicBool>,
@@ -226,9 +240,9 @@ fn run_tcp_loop(
     while !shutdown.load(Ordering::Acquire) {
         match listener.accept() {
             Ok((mut stream, _peer)) => {
-                let prev = active_conns.fetch_add(1, Ordering::AcqRel);
-                if prev >= max_connections {
+                if active_conns.fetch_add(1, Ordering::AcqRel) >= max_connections {
                     active_conns.fetch_sub(1, Ordering::AcqRel);
+                    telemetry.log_event("warn", "http_connection_limit", &[]);
                     if let Err(err) = write_response(
                         &mut stream,
                         "503 Service Unavailable",
@@ -236,18 +250,21 @@ fn run_tcp_loop(
                         "",
                         b"{\"ok\":false,\"error\":{\"code\":\"connection_limit_reached\"}}",
                     ) {
-                        log_non_benign("503 write", err);
+                        log_non_benign(&telemetry, "503 write", err);
                     }
                     continue;
                 }
                 let guard = ConnSlotGuard(Arc::clone(&active_conns));
-                let p_c = Arc::clone(&policy);
-                let a_c = Arc::clone(&auth);
-                let d_c = Arc::clone(&daemon);
-                let s_c = Arc::clone(&shutdown);
+                let (p_c, a_c, d_c, t_c, s_c) = (
+                    Arc::clone(&policy),
+                    Arc::clone(&auth),
+                    Arc::clone(&daemon),
+                    Arc::clone(&telemetry),
+                    Arc::clone(&shutdown),
+                );
                 thread::spawn(move || {
                     let _slot = guard;
-                    handle_tcp_client(stream, &p_c, &a_c, &d_c, io_timeout, &s_c);
+                    handle_tcp_client(stream, &p_c, &a_c, &d_c, &t_c, io_timeout, &s_c);
                 });
             }
             Err(e) if e.kind() == ErrorKind::WouldBlock => {
@@ -263,75 +280,61 @@ fn handle_tcp_client(
     policy: &AllowPolicy,
     auth: &Arc<GatewayAuth>,
     daemon: &Arc<DaemonHub>,
+    telemetry: &Arc<GatewayTelemetry>,
     io_timeout: Duration,
     shutdown: &Arc<AtomicBool>,
 ) {
     let req = match read_http_request(&mut stream, io_timeout) {
         Ok(r) => r,
         Err(ReadError::Eof) => return,
-        Err(ReadError::Timeout) => {
-            if let Err(err) = write_response(
+        Err(ReadError::Io(err)) => return log_non_benign(telemetry, "HTTP read", err),
+        Err(err) => {
+            let (status, code, body) = match err {
+                ReadError::Timeout => (
+                    "408 Request Timeout",
+                    "request_timeout",
+                    String::from("{\"ok\":false,\"error\":{\"code\":\"request_timeout\"}}"),
+                ),
+                ReadError::HeaderTooLarge => (
+                    "431 Request Header Fields Too Large",
+                    "headers_too_large",
+                    String::from("{\"ok\":false,\"error\":{\"code\":\"headers_too_large\"}}"),
+                ),
+                ReadError::BodyTooLarge => (
+                    "413 Content Too Large",
+                    "payload_too_large",
+                    String::from("{\"ok\":false,\"error\":{\"code\":\"payload_too_large\"}}"),
+                ),
+                ReadError::BadRequest(msg) => (
+                    "400 Bad Request",
+                    "bad_request",
+                    format!(
+                        "{{\"ok\":false,\"error\":{{\"code\":\"bad_request\",\"detail\":\"{msg}\"}}}}"
+                    ),
+                ),
+                ReadError::Eof | ReadError::Io(_) => return,
+            };
+            telemetry.log_event("warn", "http_read_error", &[("code", code)]);
+            if let Err(werr) = write_response(
                 &mut stream,
-                "408 Request Timeout",
-                "application/json; charset=utf-8",
-                "",
-                b"{\"ok\":false,\"error\":{\"code\":\"request_timeout\"}}",
-            ) {
-                log_non_benign("408 write", err);
-            }
-            return;
-        }
-        Err(ReadError::HeaderTooLarge) => {
-            if let Err(err) = write_response(
-                &mut stream,
-                "431 Request Header Fields Too Large",
-                "application/json; charset=utf-8",
-                "",
-                b"{\"ok\":false,\"error\":{\"code\":\"headers_too_large\"}}",
-            ) {
-                log_non_benign("431 write", err);
-            }
-            return;
-        }
-        Err(ReadError::BodyTooLarge) => {
-            if let Err(err) = write_response(
-                &mut stream,
-                "413 Content Too Large",
-                "application/json; charset=utf-8",
-                "",
-                b"{\"ok\":false,\"error\":{\"code\":\"payload_too_large\"}}",
-            ) {
-                log_non_benign("413 write", err);
-            }
-            return;
-        }
-        Err(ReadError::BadRequest(msg)) => {
-            let body = format!(
-                "{{\"ok\":false,\"error\":{{\"code\":\"bad_request\",\"detail\":\"{msg}\"}}}}"
-            );
-            if let Err(err) = write_response(
-                &mut stream,
-                "400 Bad Request",
+                status,
                 "application/json; charset=utf-8",
                 "",
                 body.as_bytes(),
             ) {
-                log_non_benign("400 write", err);
+                log_non_benign(telemetry, code, werr);
             }
-            return;
-        }
-        Err(ReadError::Io(err)) => {
-            log_non_benign("HTTP read", err);
             return;
         }
     };
 
-    if let Err(err) = dispatch_request(&mut stream, &req, policy, auth, daemon, shutdown) {
-        log_non_benign("HTTP dispatch", err);
+    if let Err(err) = dispatch_request(&mut stream, &req, policy, auth, daemon, telemetry, shutdown)
+    {
+        log_non_benign(telemetry, "HTTP dispatch", err);
     }
 }
 
-fn log_non_benign(tag: &str, err: std::io::Error) {
+fn log_non_benign(telemetry: &GatewayTelemetry, tag: &str, err: std::io::Error) {
     if !matches!(
         err.kind(),
         ErrorKind::BrokenPipe
@@ -340,6 +343,8 @@ fn log_non_benign(tag: &str, err: std::io::Error) {
             | ErrorKind::WouldBlock
             | ErrorKind::TimedOut
     ) {
-        eprintln!("milieu-gateway: {tag}: {err}");
+        let msg = err.to_string();
+        telemetry.log_event("error", "io_error", &[("tag", tag), ("error", &msg)]);
+        eprintln!("milieu-gateway: {tag}: {msg}");
     }
 }
