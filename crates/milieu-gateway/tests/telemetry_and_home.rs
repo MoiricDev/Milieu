@@ -489,7 +489,7 @@ fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
     assert_eq!(swj["ok"], true);
     assert_eq!(swj["work_item_id"], "1");
 
-    // Both Home and Session HTML expose global error banner, Settings dialog, controls, and ?v=8.
+    // Both Home and Session HTML expose global error banner, Settings dialog, controls, and ?v=9.
     for path in ["/", "/?work_item_id=1"] {
         let resp = send_http(
             addr,
@@ -510,7 +510,7 @@ fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
             "data-theme-set=\"warm-light\"",
             "data-compact-zone2",
             "data-undo-turn",
-            "?v=8",
+            "?v=9",
         ] {
             assert!(html.contains(needle), "{path} missing `{needle}`");
         }
@@ -549,11 +549,31 @@ fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
         !sw.contains("milieu-workbench-v4")
             && !sw.contains("milieu-workbench-v5")
             && !sw.contains("milieu-workbench-v6")
-            && !sw.contains("milieu-workbench-v7"),
-        "sw.js cache version must be bumped past milieu-workbench-v7"
+            && !sw.contains("milieu-workbench-v7")
+            && !sw.contains("milieu-workbench-v8"),
+        "sw.js cache version must be bumped past milieu-workbench-v8"
     );
     assert!(
         sw.contains("/ui_machine.js"),
         "sw.js must cache /ui_machine.js"
+    );
+}
+
+#[test]
+fn render_workspace_html_deduplicates_in_flight_matching_last_assistant_message() {
+    let dup = "grounding this with the local canon probe.";
+    let snap = format!(
+        r#"{{"work_item_id":"1","snapshot_seq":5,"turn_status":"parked","visible_records":[{{"kind":"assistant_message","visible_text":"{dup}"}}],"in_flight":{{"turn_id":1,"text":"{dup}"}}}}"#
+    );
+    let html = milieu_gateway::render_workspace_html(true, Some(&snap), Some(1));
+    assert_eq!(
+        html.matches(dup).count(),
+        1,
+        "in_flight text matching last assistant_message must render only once: {html}"
+    );
+    let sm_js = include_str!("../assets/ui_machine.js");
+    assert!(
+        sm_js.contains("already active") && sm_js.contains("parked"),
+        "ui_machine.js TURN_SUBMIT_ERR must preserve active/parked state instead of clobbering to error"
     );
 }
