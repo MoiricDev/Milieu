@@ -8,7 +8,7 @@ layer = "kernel"
 status = "active"
 api_surface = "milieu_core::StreamProjection"
 cli_command = "milieu tail"
-consumers = ["milieu-bridge", "milieu-tui"]
+consumers = ["milieu-bridge", "milieu-tui", "milieu-gateway"]
 
 [capabilities.uds-bridge]
 owner = "milieu-bridge::HexCoreBridge"
@@ -16,14 +16,14 @@ layer = "adapter"
 status = "active"
 api_surface = "milieu_bridge::HexCoreBridge"
 cli_command = "milieu tui"
-consumers = ["milieu-tui", "milieu-gateway"]
+consumers = ["milieu-tui"]
 
 [capabilities.clean-room-vcr]
 owner = "milieu-bridge::vcr::VcrStore"
 layer = "adapter"
 status = "active"
 api_surface = "milieu_bridge::vcr::VcrStore"
-cli_command = "milieu"
+cli_command = "milieu tui"
 consumers = ["milieu-bridge"]
 
 [capabilities.workbench-tui]

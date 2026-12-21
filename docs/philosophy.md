@@ -1,30 +1,30 @@
 # Engineering Commitments
 
-Eight commitments govern every repository built from `moiric-template`.
+Eight commitments govern `Milieu` and the `MoiricDev` hexagonal workspace standard.
 
 ## 1. Discrete Units of Work Over Ambient State
 
-Model execution as explicit state transitions carrying bounded inputs and returning declarative effect values. Keep durable records append-only and content-addressed rather than burying state inside mutable transcripts.
+Model execution as explicit state transitions carrying bounded inputs and returning declarative effect values. Keep durable session records inside `HexCore`; keep `Milieu` client state non-authoritative and bounded to explicit projections and cursors.
 
-## 2. Sans-I/O Kernel and Inward Boundaries
+## 2. Sans-I/O Core and Inward Boundaries
 
-Probabilistic outputs and external inputs hold no ambient authority over clocks, filesystems, sockets, environment variables, randomness, or async executors. Inner crates compile `#![no_std]` with `extern crate alloc`, `#![forbid(unsafe_code)]`, and zero unallowlisted dependencies. Outer adapters perform I/O and implement Layer-2 port traits.
+Probabilistic outputs and external inputs hold no ambient authority over clocks, filesystems, sockets, environment variables, randomness, or async executors. `milieu-core` compiles `#![no_std]` with `extern crate alloc`, `#![forbid(unsafe_code)]`, and zero unallowlisted dependencies. Outer adapter crates (`milieu-bridge` and `milieu-gateway`) perform I/O independently with zero lateral adapter-to-adapter edges.
 
 ## 3. Reversible Seams Over Hardcoded Choreography
 
-Workflows change faster than core invariants. Keep the inner spine minimal and isolate replaceable integrations behind Layer-2 ports with single-operation contracts.
+Workflows change more frequently than core invariants. Keep the inner projection crate minimal and isolate transport and surface integrations behind typed `hexcore-protocol` contracts.
 
 ## 4. Context Hygiene and Progressive Disclosure
 
 Keep always-on instructions (`AGENTS.md`) compact (`<= 150` lines) and stable so prompt prefixes stay cache-friendly. Place specialized procedures under `.agents/skills/` for on-demand loading.
 
-## 5. Stateful Fakes Over Live Quota
+## 5. Offline Fixtures Over Live Quota
 
-Routine tests and continuous integration run offline with zero external API spend against stateful protocol fakes under `adapters/fake`. External integrations are checked against golden fixtures before live smoke runs.
+Routine tests and continuous integration run offline with zero external API spend against clean-room VCR cassettes (`milieu_bridge::vcr`), `TestBackend` terminal grids, and mock `HexCore` Unix domain socket (UDS) fixtures. External integrations are checked against golden fixtures before live smoke runs.
 
 ## 6. Physical Containment Over Prompt Politeness
 
-Instructions and static syntax checks are not security boundaries. Enforce runtime value checks, least-privilege sandboxing, and split-trust credential custody at process boundaries. Never pass raw credentials into sandboxes or untrusted worker processes.
+Instructions and static syntax checks are not security boundaries. Enforce runtime value checks, same-UID socket ownership, loopback-only listeners, and split-trust authority at process boundaries. `Milieu` never executes tool workloads, calls model APIs, or verifies WebAuthn or passkey warrants.
 
 ## 7. Pure-Rust Tooling and Five-State Honesty
 
@@ -32,4 +32,4 @@ Write repository automation and verification checks in pure Rust (`xtask`), neve
 
 ## 8. Small Files, Clear Bounds, and No Silent Masks
 
-Default to straight-line control flow, slices, `Vec`, and `BTreeMap`. Keep new files at or below `350` lines (`200` lines in `ports`), avoid silent error masks (`let _ =`, `.unwrap_or_default()`) in inner crates, and keep arithmetic overflow checks enabled in release profiles (`overflow-checks = true`).
+Default to straight-line control flow, slices, `Vec`, and `BTreeMap`. Keep every `.rs` file under `src/` at or below `350` total lines, forbid silent error masks (`let _ =`, `.unwrap_or_default()`, `.unwrap_or(0)`, `.ok();`, and `drop(call())`), and keep arithmetic overflow checks enabled in release profiles (`overflow-checks = true`).
