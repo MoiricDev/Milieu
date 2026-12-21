@@ -217,7 +217,7 @@ fn host_origin_allowlists_csp_headers_and_zero_passkey_surface() {
 fn single_use_ticket_expiry_restart_replay_and_device_revocation() {
     let root = TempDirGuard::short("pair");
     let d_sock = root.path().join("d.sock");
-    let daemon = MockHexCoreDaemon::start(d_sock.clone(), false);
+    let _daemon = MockHexCoreDaemon::start(d_sock.clone(), false);
     let ctrl_sock = root.path().join("rt/gateway.sock");
     let state_dir = root.path().join("state");
 
