@@ -150,7 +150,12 @@ fn spawn_parked_daemon(
 
 #[test]
 fn resolve_park_validates_digest_and_tool_scope_and_serves_tau_pair() {
-    let dir = PathBuf::from(format!("/data/tmp/ml-ut-{}", std::process::id()));
+    let base = if std::path::Path::new("/data/tmp").is_dir() {
+        PathBuf::from("/data/tmp")
+    } else {
+        std::env::temp_dir()
+    };
+    let dir = base.join(format!("ml-ut-{}", std::process::id()));
     if let Err(_e) = std::fs::remove_dir_all(&dir) {}
     std::fs::create_dir_all(&dir).expect("mkdir");
 

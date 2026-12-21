@@ -10,7 +10,12 @@ use crate::{cmd_approve, cmd_tail};
 
 #[test]
 fn tail_from_file_replays_valid_events_and_rejects_oversize_line() {
-    let dir = PathBuf::from(format!("/data/tmp/ml-cli-ut-{}", std::process::id()));
+    let base = if std::path::Path::new("/data/tmp").is_dir() {
+        PathBuf::from("/data/tmp")
+    } else {
+        std::env::temp_dir()
+    };
+    let dir = base.join(format!("ml-cli-ut-{}", std::process::id()));
     if let Err(_e) = fs::remove_dir_all(&dir) {}
     fs::create_dir_all(&dir).expect("mkdir");
 
