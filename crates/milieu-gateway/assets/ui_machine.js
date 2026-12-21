@@ -322,7 +322,11 @@
     }
     if (action.type === 'SETTING_APPLY_ERR') {
       var msg = String(action.message || 'Setting update failed');
-      return copy(state, { settingBusy: false, undoArmed: false, settingNotice: msg, error: msg });
+      var errPatch = { settingBusy: false, undoArmed: false, settingNotice: msg, error: msg };
+      if (action.modelId != null) errPatch.modelId = String(action.modelId);
+      if (action.reasoning != null) errPatch.reasoning = String(action.reasoning);
+      if (action.posture != null) errPatch.posture = String(action.posture);
+      return copy(state, errPatch);
     }
     if (action.type === 'SET_THEME') {
       return copy(state, { theme: action.theme === 'warm-light' ? 'warm-light' : 'dark' });
@@ -454,6 +458,160 @@
     return nodes;
   }
 
+  function matchFenceOpen(line) {
+    var s = String(line || '');
+    var bt = /^\s{0,3}(`{3,})[^`]*$/.exec(s);
+    if (bt) return { ch: '`', len: bt[1].length };
+    var tl = /^\s{0,3}(~{3,}).*$/.exec(s);
+    if (tl) return { ch: '~', len: tl[1].length };
+    return null;
+  }
+
+  function isFenceClose(line, fence) {
+    if (!fence) return false;
+    var t = String(line || '').trim();
+    if (t.length < fence.len) return false;
+    for (var k = 0; k < t.length; k += 1) {
+      if (t[k] !== fence.ch) return false;
+    }
+    return true;
+  }
+
+  function isTableSepLine(line) {
+    return /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(line || '');
+  }
+
+  function splitStreamingMarkdownBlocks(rawText) {
+    var norm = String(rawText || '').replace(/\r\n/g, '\n');
+    if (!norm) return { committedBlocks: [], tail: '' };
+    var lines = norm.split('\n');
+    var committed = [];
+    var buf = [];
+    var inFence = null;
+    var inTable = false;
+
+    function flushBuf() {
+      if (buf.length) {
+        committed.push(buf.join('\n'));
+        buf = [];
+      }
+      inTable = false;
+    }
+
+    for (var i = 0; i < lines.length - 1; i += 1) {
+      var line = lines[i];
+      var trimmed = line.trim();
+      if (inFence) {
+        buf.push(line);
+        if (isFenceClose(line, inFence)) {
+          inFence = null;
+          flushBuf();
+        }
+        continue;
+      }
+      if (inTable) {
+        var tblFence = matchFenceOpen(line);
+        if (!trimmed) {
+          flushBuf();
+          continue;
+        }
+        if (tblFence || line.indexOf('|') === -1) {
+          flushBuf();
+          if (tblFence) {
+            inFence = tblFence;
+            buf.push(line);
+          } else {
+            buf.push(line);
+          }
+          continue;
+        }
+        buf.push(line);
+        continue;
+      }
+      if (!trimmed) {
+        flushBuf();
+        continue;
+      }
+      var openFence = matchFenceOpen(line);
+      if (openFence) {
+        if (buf.length) flushBuf();
+        inFence = openFence;
+        buf.push(line);
+        continue;
+      }
+      if (buf.length >= 1 && buf[buf.length - 1].indexOf('|') !== -1 && isTableSepLine(line)) {
+        if (buf.length > 1) {
+          var headerLine = buf.pop();
+          flushBuf();
+          buf.push(headerLine);
+        }
+        inTable = true;
+        buf.push(line);
+        continue;
+      }
+      buf.push(line);
+    }
+
+    var rem = lines[lines.length - 1];
+    if (rem.length > 0) {
+      buf.push(rem);
+    }
+    return {
+      committedBlocks: committed,
+      tail: buf.join('\n')
+    };
+  }
+
+  function virtualCloseFence(tail) {
+    var norm = String(tail || '').replace(/\r\n/g, '\n');
+    if (!norm) return '';
+    var lines = norm.split('\n');
+    var inFence = null;
+    for (var i = 0; i < lines.length; i += 1) {
+      if (!inFence) {
+        var f = matchFenceOpen(lines[i]);
+        if (f) inFence = f;
+      } else if (isFenceClose(lines[i], inFence)) {
+        inFence = null;
+      }
+    }
+    if (!inFence) return norm;
+    var closer = '';
+    for (var k = 0; k < inFence.len; k += 1) closer += inFence.ch;
+    return norm + '\n' + closer;
+  }
+
+  function stripModelPrefix(raw) {
+    var s = String(raw || '').trim();
+    if (!s) return '';
+    s = s.replace(/^accounts\/fireworks\/(?:models|routers)\//i, '');
+    s = s.replace(/^accounts\/[^/\s]+\/(?:models|routers)\//i, '');
+    return s;
+  }
+
+  function formatModelLabel(m) {
+    if (!m) return '';
+    if (typeof m === 'string') return stripModelPrefix(m);
+    var raw = String(m.display_name || m.model_id || '').trim();
+    var label = stripModelPrefix(raw);
+    if (!label && m.model_id) label = stripModelPrefix(m.model_id);
+    var badge = String(m.badge || m.tier || '').trim();
+    if (badge && label.toLowerCase().indexOf(badge.toLowerCase()) === -1) {
+      label += ' [' + badge + ']';
+    } else if (m.model_id && m.display_name) {
+      var idLow = String(m.model_id).toLowerCase();
+      var lblLow = label.toLowerCase();
+      ['spot', 'flex'].forEach(function (tag) {
+        var re = new RegExp('(^|[^a-z0-9])' + tag + '([^a-z0-9]|$)');
+        if (re.test(idLow) && !re.test(lblLow)) label += ' [' + tag + ']';
+      });
+    }
+    if (m.context_window) {
+      label += ' (' + Math.round(Number(m.context_window) / 1024) + 'k)';
+    }
+    return label;
+  }
+
   return {
     createInitialState: createInitialState,
     reduceSessionOp: reduceSessionOp,
@@ -463,6 +621,11 @@
     reduce: reduce,
     retractDeltas: retractDeltas,
     parseInlineMd: parseInlineMd,
+    matchFenceOpen: matchFenceOpen,
+    isFenceClose: isFenceClose,
+    splitStreamingMarkdownBlocks: splitStreamingMarkdownBlocks,
+    virtualCloseFence: virtualCloseFence,
+    formatModelLabel: formatModelLabel,
     kvPctBucket: kvPctBucket,
     isMidTurnStatus: isMidTurnStatus
   };

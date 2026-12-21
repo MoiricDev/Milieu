@@ -63,6 +63,15 @@
   var activeAnchor = '';
   var lastSessions = [];
   var lastModels = [];
+  var modelsLoaded = false;
+  var modelsLoadFailed = false;
+  var lastConfirmedSettings = {
+    model: state.modelId,
+    reasoning: state.reasoning,
+    posture: state.posture
+  };
+  var settingAttemptSeq = 0;
+  var lastRejectedSeq = 0;
   var sessionTitlesById = {};
   var sessionRuns = [];
   var sessionEvidence = [];
@@ -79,6 +88,11 @@
   var activeRawText = '';
   var activeRawReasoning = '';
   var deltaLog = [];
+  var committedBlockCount = 0;
+  var liveMdRaf = null;
+  var liveMdTimer = null;
+  var lastLiveRenderMs = 0;
+  var LIVE_MD_MIN_MS = 60;
   if (activeArticle) {
     var initBody = activeArticle.querySelector('[data-role="body"]');
     var initTh = activeArticle.querySelector('[data-role="thinking"] .tool-detail');
@@ -378,7 +392,7 @@
     var line = lines[idx];
     var trimmed = line.trim();
     return !trimmed
-      || trimmed.startsWith('```')
+      || Boolean(SM.matchFenceOpen(line))
       || /^#{1,4}\s+/.test(trimmed)
       || /^\s*([-*_])\1{2,}\s*$/.test(line)
       || /^\s*>\s?/.test(line)
@@ -395,12 +409,13 @@
       var line = lines[i];
       var trimmed = line.trim();
       var hm;
+      var fence;
       if (!trimmed) {
         i += 1;
-      } else if (trimmed.startsWith('```')) {
+      } else if ((fence = SM.matchFenceOpen(line))) {
         var codeLines = [];
         i += 1;
-        while (i < lines.length && !lines[i].trim().startsWith('```')) { codeLines.push(lines[i]); i += 1; }
+        while (i < lines.length && !SM.isFenceClose(lines[i], fence)) { codeLines.push(lines[i]); i += 1; }
         i += 1;
         var pre = document.createElement('pre');
         var codeEl = document.createElement('code');
@@ -499,11 +514,103 @@
   function renderAllMarkdown() {
     document.querySelectorAll('.msg-asst .msg-body').forEach(function (el) {
       if (el.getAttribute('data-md-done') === '1') return;
+      if (el.closest && el.closest('[data-streaming="true"]')) return;
       var raw = el.textContent || '';
       el.textContent = '';
       el.appendChild(formatMarkdown(raw));
       el.setAttribute('data-md-done', '1');
     });
+    if (activeArticle && activeRawText) {
+      renderLiveMarkdown(activeArticle, true);
+    }
+  }
+
+  function findDirectChild(parent, cls) {
+    for (var i = 0; i < parent.children.length; i += 1) {
+      if (parent.children[i].classList && parent.children[i].classList.contains(cls)) {
+        return parent.children[i];
+      }
+    }
+    return null;
+  }
+
+  function ensureLiveMdContainers(body) {
+    body.setAttribute('data-md-live', '1');
+    var committed = findDirectChild(body, 'md-committed');
+    var tail = findDirectChild(body, 'md-tail');
+    if (!committed || !tail) {
+      body.textContent = '';
+      committed = document.createElement('div');
+      committed.className = 'md-committed';
+      tail = document.createElement('div');
+      tail.className = 'md-tail';
+      body.appendChild(committed);
+      body.appendChild(tail);
+    }
+    return { committed: committed, tail: tail };
+  }
+
+  function cancelLiveMdSchedule() {
+    if (liveMdRaf != null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(liveMdRaf);
+      liveMdRaf = null;
+    }
+    if (liveMdTimer != null) {
+      clearTimeout(liveMdTimer);
+      liveMdTimer = null;
+    }
+  }
+
+  function renderLiveMarkdown(art, resetCommitted) {
+    if (!art) return;
+    var body = art.querySelector('[data-role="body"]');
+    if (!body) return;
+    var near = isNearBottom();
+    var box = ensureLiveMdContainers(body);
+    if (resetCommitted) {
+      box.committed.textContent = '';
+      committedBlockCount = 0;
+    }
+    var parts = SM.splitStreamingMarkdownBlocks(activeRawText);
+    if (parts.committedBlocks.length < committedBlockCount) {
+      box.committed.textContent = '';
+      committedBlockCount = 0;
+    }
+    for (var i = committedBlockCount; i < parts.committedBlocks.length; i += 1) {
+      box.committed.appendChild(formatMarkdown(parts.committedBlocks[i]));
+    }
+    committedBlockCount = parts.committedBlocks.length;
+    box.tail.textContent = '';
+    if (parts.tail) {
+      box.tail.appendChild(formatMarkdown(SM.virtualCloseFence(parts.tail)));
+    }
+    lastLiveRenderMs = Date.now();
+    if (near) scrollToBottom(true);
+  }
+
+  function scheduleLiveMarkdown() {
+    if (!activeArticle) return;
+    if (liveMdRaf != null || liveMdTimer != null) return;
+    var runFrame = function () {
+      liveMdRaf = null;
+      if (activeArticle) renderLiveMarkdown(activeArticle, false);
+    };
+    var queueRaf = function () {
+      if (typeof requestAnimationFrame === 'function') {
+        liveMdRaf = requestAnimationFrame(runFrame);
+      } else {
+        runFrame();
+      }
+    };
+    var elapsed = Date.now() - lastLiveRenderMs;
+    if (elapsed >= LIVE_MD_MIN_MS) {
+      queueRaf();
+    } else {
+      liveMdTimer = setTimeout(function () {
+        liveMdTimer = null;
+        queueRaf();
+      }, LIVE_MD_MIN_MS - elapsed);
+    }
   }
 
   function removeEmptyBanner() {
@@ -570,11 +677,15 @@
     activeRawText = '';
     activeRawReasoning = '';
     deltaLog = [];
+    committedBlockCount = 0;
+    lastLiveRenderMs = 0;
+    cancelLiveMdSchedule();
     scrollToBottom(true);
     return art;
   }
 
   function sealStreamingArticle() {
+    cancelLiveMdSchedule();
     if (!activeArticle) {
       var found = streamEl ? streamEl.querySelector('.msg-asst[data-streaming="true"]') : null;
       if (!found) return;
@@ -582,8 +693,14 @@
       var bodyExisting = found.querySelector('[data-role="body"]');
       activeRawText = bodyExisting ? (bodyExisting.textContent || '') : '';
     }
+    var near = isNearBottom();
     var body = activeArticle.querySelector('[data-role="body"]');
-    if (body) { body.textContent = ''; body.appendChild(formatMarkdown(activeRawText)); body.setAttribute('data-md-done', '1'); }
+    if (body) {
+      body.removeAttribute('data-md-live');
+      body.textContent = '';
+      body.appendChild(formatMarkdown(activeRawText));
+      body.setAttribute('data-md-done', '1');
+    }
     var hdr = activeArticle.querySelector('.meta');
     if (hdr) hdr.textContent = 'Assistant';
     var thSum = activeArticle.querySelector('[data-role="thinking"] summary span');
@@ -594,6 +711,9 @@
     activeRawText = '';
     activeRawReasoning = '';
     deltaLog = [];
+    committedBlockCount = 0;
+    lastLiveRenderMs = 0;
+    if (near) scrollToBottom(true);
   }
 
   function findToolCardByCallId(callId) {
@@ -814,21 +934,19 @@
     } else if (kind === 'text_delta' && p.delta) {
       var artT = ensureStreamingArticle(p.turn_id);
       if (artT) {
-        var near = isNearBottom();
         deltaLog.push({ turnId: p.turn_id, seq: Number(msg.seq || 0), kind: 'text', text: String(p.delta) });
         if (deltaLog.length > 4096) deltaLog.shift();
         activeRawText += String(p.delta);
-        var b = artT.querySelector('[data-role="body"]');
-        if (b) b.textContent = activeRawText;
-        scrollToBottom(near);
+        scheduleLiveMarkdown();
       }
     } else if (kind === 'retract') {
+      cancelLiveMdSchedule();
       deltaLog = SM.retractDeltas(deltaLog, p.turn_id != null ? p.turn_id : activeTurnId, p.to_seq);
       activeRawText = deltaLog.filter(function (c) { return c.kind === 'text'; }).map(function (c) { return c.text; }).join('');
       activeRawReasoning = deltaLog.filter(function (c) { return c.kind === 'reasoning'; }).map(function (c) { return c.text; }).join('');
       if (activeArticle) {
-        var rb = activeArticle.querySelector('[data-role="body"]');
-        if (rb) rb.textContent = activeRawText;
+        committedBlockCount = 0;
+        renderLiveMarkdown(activeArticle, true);
         var rth = activeArticle.querySelector('[data-role="thinking"]');
         if (rth) {
           if (!activeRawReasoning) rth.remove();
@@ -857,21 +975,36 @@
       sealStreamingArticle();
       loadSessions();
     } else if (kind === 'control_applied') {
-      if (p.command && p.command.op === 'switch_model' && p.command.model_id) {
-        state.modelId = p.command.model_id;
-        renderModels();
+      if (p.ok === false) {
+        lastRejectedSeq = settingAttemptSeq;
+        dispatch({
+          type: 'SETTING_APPLY_ERR',
+          message: p.summary || 'Setting update rejected',
+          modelId: lastConfirmedSettings.model,
+          reasoning: lastConfirmedSettings.reasoning,
+          posture: lastConfirmedSettings.posture
+        });
+        syncSettingSelects();
+        loadModels(true);
+        loadSessions(true);
+      } else {
+        if (p.command && p.command.op === 'switch_model' && p.command.model_id) {
+          state.modelId = p.command.model_id;
+          lastConfirmedSettings.model = p.command.model_id;
+        }
+        if (p.command && p.command.op === 'set_posture' && p.command.posture) {
+          state.posture = p.command.posture;
+          lastConfirmedSettings.posture = p.command.posture;
+        }
+        var eff = p.reasoning_effort || (p.command && p.command.op === 'set_reasoning' ? p.command.effort : '');
+        if (eff) {
+          state.reasoning = eff;
+          lastConfirmedSettings.reasoning = eff;
+        }
+        syncSettingSelects();
+        loadSessions(true);
+        loadModels(true);
       }
-      if (p.command && p.command.op === 'set_posture' && p.command.posture) {
-        state.posture = p.command.posture;
-        document.querySelectorAll('[data-setting="posture"]').forEach(function (el) { el.value = p.command.posture; });
-      }
-      var eff = p.reasoning_effort || (p.command && p.command.op === 'set_reasoning' ? p.command.effort : '');
-      if (eff) {
-        state.reasoning = eff;
-        document.querySelectorAll('[data-setting="reasoning"]').forEach(function (el) { el.value = eff; });
-      }
-      loadSessions();
-      loadModels();
     } else if (kind === 'turn_parked') {
       window.location.reload();
     }
@@ -903,13 +1036,20 @@
     return Math.floor(secs / 86400) + 'd ago';
   }
 
-  function renderSessions() {
+  function syncSettingSelects() {
+    renderModels();
+    document.querySelectorAll('[data-setting="reasoning"]').forEach(function (el) { el.value = state.reasoning; });
+    document.querySelectorAll('[data-setting="posture"]').forEach(function (el) { el.value = state.posture; });
+  }
+
+  function renderSessions(syncActive) {
     var countEl = document.getElementById('wb-sess-count');
     if (countEl) countEl.textContent = String(lastSessions.length);
     if (state.view !== 'home') {
       var cur = lastSessions.find(function (s) { return String(s.work_item_id) === state.wid; });
-      if (cur && cur.model_id && !state.modelId) {
+      if (cur && cur.model_id && (syncActive || !state.modelId)) {
         state.modelId = cur.model_id;
+        lastConfirmedSettings.model = cur.model_id;
         renderModels();
       }
     }
@@ -955,13 +1095,13 @@
     });
   }
 
-  function loadSessions() {
+  function loadSessions(syncActive) {
     return fetch('/api/v1/sessions')
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (data) {
         if (data) {
           lastSessions = Array.isArray(data.sessions) ? data.sessions : ((data.result && Array.isArray(data.result.sessions)) ? data.result.sessions : []);
-          renderSessions();
+          renderSessions(Boolean(syncActive));
         }
         return lastSessions;
       })
@@ -975,33 +1115,67 @@
       if (!lastModels.length) {
         var opt0 = document.createElement('option');
         opt0.value = selectedModel || '';
-        opt0.textContent = selectedModel ? selectedModel.split('/').pop() : 'No models reported';
+        opt0.textContent = selectedModel ? SM.formatModelLabel(selectedModel) : (modelsLoadFailed ? 'Models unavailable' : 'No models reported');
         sel.appendChild(opt0);
+        sel.value = opt0.value;
         return;
       }
+      var matched = false;
       lastModels.forEach(function (m) {
         var opt = document.createElement('option');
         opt.value = m.model_id;
-        var label = String(m.display_name || m.model_id).split('/').pop();
-        if (m.context_window) label += ' (' + Math.round(m.context_window / 1024) + 'k)';
-        opt.textContent = label;
-        opt.selected = m.model_id === selectedModel;
+        opt.textContent = SM.formatModelLabel(m);
+        if (m.model_id === selectedModel) {
+          opt.selected = true;
+          matched = true;
+        }
         sel.appendChild(opt);
       });
+      sel.value = matched ? selectedModel : lastModels[0].model_id;
+    });
+    document.querySelectorAll('[data-model-note]').forEach(function (el) {
+      el.classList.remove('warn-txt', 'err-txt');
+      if (modelsLoadFailed) {
+        el.textContent = 'Model catalog unavailable — check daemon connection.';
+        el.classList.add('warn-txt');
+        el.hidden = false;
+      } else if (modelsLoaded && lastModels.length === 0) {
+        el.textContent = 'No healthy models reported by daemon.';
+        el.classList.add('warn-txt');
+        el.hidden = false;
+      } else if (modelsLoaded && lastModels.length === 1) {
+        el.textContent = 'Single healthy model active.';
+        el.hidden = false;
+      } else {
+        el.textContent = '';
+        el.hidden = true;
+      }
     });
   }
 
-  function loadModels() {
+  function loadModels(syncActive) {
     return fetch('/api/v1/models')
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (data) {
+        modelsLoaded = true;
         if (data && Array.isArray(data.models)) {
+          modelsLoadFailed = false;
           lastModels = data.models;
-          if (!state.modelId && data.active_model_id) state.modelId = data.active_model_id;
+          if (data.active_model_id && (syncActive || !state.modelId)) {
+            state.modelId = data.active_model_id;
+            lastConfirmedSettings.model = data.active_model_id;
+          }
+          renderModels();
+        } else {
+          modelsLoadFailed = true;
           renderModels();
         }
       })
-      .catch(function () {});
+      .catch(function () {
+        modelsLoaded = true;
+        modelsLoadFailed = true;
+        renderModels();
+      });
   }
 
   function createNewSession() {
@@ -1018,20 +1192,35 @@
   }
 
   function applySetting(setting, value) {
+    var prevModel = state.modelId;
+    var prevReasoning = state.reasoning;
+    var prevPosture = state.posture;
     dispatch({ type: 'SETTING_APPLY_START', setting: setting, value: value });
-    if (setting === 'posture' && value === 'no-bars' && !state.confirmedNobars) return;
+    if (setting === 'posture' && value === 'no-bars' && !state.confirmedNobars) {
+      syncSettingSelects();
+      return;
+    }
     var cmd;
     if (setting === 'model') cmd = { op: 'switch_model', model_id: value };
     else if (setting === 'reasoning') cmd = { op: 'set_reasoning', effort: value };
     else if (setting === 'posture') cmd = { op: 'set_posture', posture: value, confirmed_nobars: value === 'no-bars' && state.confirmedNobars };
     else return;
 
+    var myAttempt = ++settingAttemptSeq;
     document.querySelectorAll('[data-setting="' + setting + '"]').forEach(function (el) { el.value = value; });
     var targetWid = state.view === 'home' ? activeSessionWid() : state.wid;
     submitOp({ type: 'control', command: cmd }, targetWid).then(function (res) {
-      if (!res.ok) dispatch({ type: 'SETTING_APPLY_ERR', message: errDetail(res, 'Failed to update ' + setting) });
-      else {
-        dispatch({ type: 'SETTING_APPLY_OK', setting: setting, value: value, notice: 'Saved ' + setting + ': ' + value.split('/').pop() });
+      if (!res.ok) {
+        dispatch({
+          type: 'SETTING_APPLY_ERR',
+          message: errDetail(res, 'Failed to update ' + setting),
+          modelId: prevModel,
+          reasoning: prevReasoning,
+          posture: prevPosture
+        });
+        syncSettingSelects();
+      } else if (lastRejectedSeq < myAttempt) {
+        dispatch({ type: 'SETTING_APPLY_OK', setting: setting, value: value, notice: 'Saved ' + setting + ': ' + SM.formatModelLabel(value) });
       }
     });
   }

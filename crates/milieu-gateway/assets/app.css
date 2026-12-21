@@ -248,6 +248,9 @@ code {
 }
 .wb-topbar {
   height: 32px;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
   flex-shrink: 0;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border-hairline);
@@ -266,11 +269,20 @@ code {
   border-left-width: 2px;
   border-bottom: 1px solid var(--border-hairline);
 }
-.wb-top-left, .wb-top-right {
+.wb-top-left {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+.wb-top-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-shrink: 0;
 }
 .wb-brand {
   font-size: 13px;
@@ -279,7 +291,8 @@ code {
   text-decoration: none;
   flex-shrink: 0;
 }
-.wb-mobile-title {
+.wb-mobile-title,
+.wb-top-title {
   font-size: 13px;
   font-weight: 500;
   color: var(--fg-primary);
@@ -288,6 +301,10 @@ code {
   white-space: nowrap;
   min-width: 0;
   flex: 1 1 auto;
+}
+#wb-status-label {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .wb-stage-hdr-left {
   display: flex;
@@ -609,8 +626,12 @@ code {
   white-space: pre-wrap;
   overflow-wrap: break-word;
 }
-.msg-body[data-md-done="1"] {
+.msg-body[data-md-done="1"],
+.msg-body[data-md-live="1"] {
   white-space: normal;
+}
+.md-committed:not(:empty) + .md-tail:not(:empty) {
+  margin-top: 8px;
 }
 .msg-body p {
   margin: 0 0 8px;
@@ -716,6 +737,9 @@ code {
 }
 .msg[data-streaming="true"] .msg-body {
   color: var(--fg-muted);
+}
+.msg[data-streaming="true"] .md-committed {
+  color: var(--fg-primary);
 }
 
 .tool-row {
@@ -1055,7 +1079,8 @@ dialog.wb-sheet::backdrop {
 .setting-actions .btn {
   flex: 1 1 0;
 }
-.setting-status:empty {
+.setting-status:empty,
+.setting-note:empty {
   display: none;
 }
 .wb-mobile-only { display: none; }
@@ -1066,13 +1091,19 @@ dialog.wb-sheet::backdrop {
   .wb-desktop-only { display: none; }
   .wb-tablet-only { display: none; }
   .wb-mobile-only { display: flex; }
+  .wb-mobile-title.wb-mobile-only { display: block; }
   #wb-top-telemetry { display: none; }
   .wb-topbar {
     min-height: calc(44px + env(safe-area-inset-top, 0px));
     height: auto;
+    gap: 4px;
     padding-top: env(safe-area-inset-top, 0px);
     padding-left: max(8px, env(safe-area-inset-left, 0px));
     padding-right: max(8px, env(safe-area-inset-right, 0px));
+  }
+  .wb-top-left,
+  .wb-top-right {
+    gap: 4px;
   }
   .wb-grid {
     grid-template-columns: minmax(0, 1fr);
