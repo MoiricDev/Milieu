@@ -15,8 +15,8 @@ owner = "milieu-bridge::HexCoreBridge"
 layer = "adapter"
 status = "active"
 api_surface = "milieu_bridge::HexCoreBridge"
-cli_command = "milieu bridge"
-consumers = ["milieu-tui"]
+cli_command = "milieu tui"
+consumers = ["milieu-tui", "milieu-gateway"]
 
 [capabilities.clean-room-vcr]
 owner = "milieu-bridge::vcr::VcrStore"
@@ -26,7 +26,7 @@ api_surface = "milieu_bridge::vcr::VcrStore"
 cli_command = "milieu"
 consumers = ["milieu-bridge"]
 
-[capabilities.tau-tui-fork]
+[capabilities.workbench-tui]
 owner = "milieu-tui::MilieuApp"
 layer = "cli"
 status = "active"
@@ -58,7 +58,7 @@ api_surface = "milieu_gateway::GatewayHandle"
 cli_command = "milieu gateway"
 consumers = ["milieu-tui"]
 
-[capabilities.pocket-deck-pwa]
+[capabilities.workbench-pwa]
 owner = "milieu-gateway::render_workspace_html"
 layer = "adapter"
 status = "active"
