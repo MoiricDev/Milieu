@@ -380,3 +380,128 @@ fn app_js_handles_flat_sse_streaming_events_and_sw_bumped() {
         "sw.js cache version must be bumped past milieu-workbench-v3"
     );
 }
+
+#[test]
+fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
+    let root = TempDirGuard::short("sm");
+    let d_sock = root.path().join("d.sock");
+    let _daemon = MockHexCoreDaemon::start(d_sock.clone(), false);
+    let ctrl_sock = root.path().join("rt/gateway.sock");
+    let state_dir = root.path().join("state");
+
+    let mut cfg = GatewayConfig::new(d_sock, ctrl_sock.clone(), state_dir);
+    cfg.bind_addr = String::from("127.0.0.1:0");
+    let gw = spawn_gateway(cfg).expect("spawn gateway");
+    let addr = gw.bound_addr();
+
+    // Unauthenticated /api/v1/models fails closed.
+    let unauth_models = send_http(
+        addr,
+        "GET /api/v1/models HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+    );
+    assert_eq!(unauth_models.status, 401);
+
+    let pair = mint_pair_via_control(&ctrl_sock, None).expect("mint pair");
+    let paired = send_http(
+        addr,
+        &format!(
+            "GET /pair?ticket={} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+            pair.ticket
+        ),
+    );
+    assert_eq!(paired.status, 302);
+    let cookie = extract_session_cookie(&paired);
+
+    // Authenticated /api/v1/models returns mock models + active_model_id.
+    let models = send_http(
+        addr,
+        &format!(
+            "GET /api/v1/models HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert_eq!(models.status, 200, "{}", models.body_str());
+    let mj: serde_json::Value = serde_json::from_str(&models.body_str()).expect("models json");
+    assert_eq!(mj["active_model_id"], "model-alpha");
+    assert!(mj["models"].as_array().is_some_and(|a| a.len() == 2));
+
+    // Atomic POST /api/v1/sessions/new works from Home without work_item_id.
+    let new_body = r#"{"name":"work-sm"}"#;
+    let created = send_http(
+        addr,
+        &format!(
+            "POST /api/v1/sessions/new HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1:{}\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{new_body}",
+            addr.port(),
+            new_body.len()
+        ),
+    );
+    assert_eq!(created.status, 200, "{}", created.body_str());
+    let cj: serde_json::Value = serde_json::from_str(&created.body_str()).expect("created json");
+    assert_eq!(cj["ok"], true);
+    assert_eq!(cj["name"], "work-sm");
+    assert_eq!(cj["work_item_id"], "2");
+
+    // Atomic POST /api/v1/sessions/switch switches back to default (#1).
+    let sw_body = r#"{"work_item_id":"1"}"#;
+    let switched = send_http(
+        addr,
+        &format!(
+            "POST /api/v1/sessions/switch HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1:{}\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{sw_body}",
+            addr.port(),
+            sw_body.len()
+        ),
+    );
+    assert_eq!(switched.status, 200, "{}", switched.body_str());
+    let swj: serde_json::Value = serde_json::from_str(&switched.body_str()).expect("switch json");
+    assert_eq!(swj["ok"], true);
+    assert_eq!(swj["work_item_id"], "1");
+
+    // Both Home and Session HTML expose global error banner, Settings dialog, controls, and ?v=5.
+    for path in ["/", "/?work_item_id=1"] {
+        let resp = send_http(
+            addr,
+            &format!(
+                "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"
+            ),
+        );
+        assert_eq!(resp.status, 200, "{path}");
+        let html = resp.body_str();
+        for needle in [
+            "id=\"wb-error-banner\"",
+            "data-open-dialog=\"dlg-settings\"",
+            "id=\"dlg-settings\"",
+            "data-setting=\"model\"",
+            "data-setting=\"reasoning\"",
+            "data-setting=\"posture\"",
+            "data-compact-zone2",
+            "data-undo-turn",
+            "?v=5",
+        ] {
+            assert!(html.contains(needle), "{path} missing `{needle}`");
+        }
+        assert!(!html.contains("style=\""), "{path} leaked inline style");
+        if path == "/?work_item_id=1" {
+            assert!(html.contains("id=\"wb-stop-btn\" class=\"btn btn-err\" hidden"));
+        }
+    }
+
+    // State machine module served with explicit reducers.
+    let sm = send_http(
+        addr,
+        "GET /ui_machine.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+    );
+    assert_eq!(sm.status, 200);
+    let sm_js = sm.body_str();
+    for sym in ["reduceSessionOp", "reduceTurnState", "reduceDialogState"] {
+        assert!(sm_js.contains(sym), "ui_machine.js missing `{sym}`");
+    }
+
+    let sw = include_str!("../assets/sw.js");
+    assert!(
+        !sw.contains("milieu-workbench-v4"),
+        "sw.js cache version must be bumped past milieu-workbench-v4"
+    );
+    assert!(
+        sw.contains("/ui_machine.js"),
+        "sw.js must cache /ui_machine.js"
+    );
+}
