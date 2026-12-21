@@ -1,18 +1,10 @@
 # Third-Party Notices and Provenance (`Milieu`)
 
-Workspace source authored by `Milieu` is licensed under **Apache-2.0**. Third-party forks and clean-room architectural references are tracked below from `crates/milieu-tui/UPSTREAM.toml` and `donors/*/donor.jsonld`.
+Workspace source authored by `Milieu` is 100% first-party Rust licensed under **Apache-2.0**. The former direct `MIT` fork of `tau-agent/tau` (`crates/milieu-tui/src/upstream/`, `themes/`, `UPSTREAM.toml`, `LICENSE-MIT`) and the Tau JSON-lines wire bridge have been retired and removed.
 
-## 1. Direct Forked Source (`MIT`)
+## 1. Clean-Room Design Patterns (Zero Copied Code)
 
-| Component | Target Path | Upstream Repository | Pinned Commit / Tag | License | Notice File |
-|---|---|---|---|---|---|
-| `tau-agent-tui` | `crates/milieu-tui/src/upstream/` & `crates/milieu-tui/themes/` | `https://github.com/tau-agent/tau.git` | `20aed338ea6ce4c152e292c8fd811ab0b84827ed` (`tau-agent-tui-v0.1.1`) | `MIT` | `crates/milieu-tui/LICENSE-MIT` |
-
-Note: `myelin`, `tau-agent-base`, and `tau-agent-client` are **excluded** from `Milieu` (`crates/milieu-tui/src/compat/` implements the non-plugin wire compatibility types over `milieu-core` and `milieu-bridge`).
-
-## 2. Clean-Room Design Patterns (Zero Copied Code)
-
-### 2.1 Copyleft & Weak-Copyleft Exclusions (Architecture Study Only)
+### 1.1 Copyleft & Weak-Copyleft Exclusions (Architecture Study Only)
 
 The following repositories were consulted **strictly for clean-room design patterns**; **zero source code, files, or verbatim snippets were copied** into `Milieu`:
 
@@ -21,7 +13,7 @@ The following repositories were consulted **strictly for clean-room design patte
 | `dirge` | `https://github.com/dirge-code/dirge.git` | `969ab37398a613ea44dc350786f7befc497466f2` | `GPL-3.0-only` | Clean-room design patterns only — zero code copied |
 | `dpc-tau` | `https://github.com/dpc/tau.git` | `bba20b3ee28e3b129fcacdd6655dc5b437bb9e85` | `MPL-2.0` | Clean-room design patterns only — zero code copied |
 
-### 2.2 Permissive Clean-Room Reference Donors
+### 1.2 Permissive Clean-Room Reference Donors
 
 | Donor | Repository | Commit SHA | SPDX License | Disposition |
 |---|---|---|---|---|

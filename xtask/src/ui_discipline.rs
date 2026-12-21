@@ -95,7 +95,8 @@ fn run_check_ui_discipline(root: &Path) -> Result<usize, String> {
     }
 
     let gw_src = root.join("crates/milieu-gateway/src");
-    for file in collect_rs_files_matching(&gw_src, |n| n.starts_with("web") || n == "diff_deck.rs")? {
+    for file in collect_rs_files_matching(&gw_src, |n| n.starts_with("web") || n == "diff_deck.rs")?
+    {
         let text = read_text(&file)?;
         scan_web_source(&file, &text, true, &mut errors);
         checked += 1;
@@ -164,7 +165,10 @@ fn scan_web_source(path: &Path, text: &str, is_rust: bool, errors: &mut Vec<Stri
         }
     }
     if contains_inline_style(&lower) {
-        errors.push(format!("{}: inline `style=` attribute forbidden", path.display()));
+        errors.push(format!(
+            "{}: inline `style=` attribute forbidden",
+            path.display()
+        ));
     }
     if !is_rust {
         check_no_raw_hex(path, &lower, errors);
@@ -203,7 +207,10 @@ fn contains_inline_style(lower: &str) -> bool {
 
 fn check_no_raw_hex(path: &Path, text: &str, errors: &mut Vec<String>) {
     for hex in find_hex_colors(text) {
-        errors.push(format!("{}: raw hex color `{hex}` forbidden", path.display()));
+        errors.push(format!(
+            "{}: raw hex color `{hex}` forbidden",
+            path.display()
+        ));
     }
 }
 
@@ -212,7 +219,10 @@ fn check_rust_html_hex(path: &Path, text: &str, errors: &mut Vec<String>) {
         if is_canonical_hex(&hex) && text.contains("theme-color") {
             continue;
         }
-        errors.push(format!("{}: raw hex color `{hex}` forbidden", path.display()));
+        errors.push(format!(
+            "{}: raw hex color `{hex}` forbidden",
+            path.display()
+        ));
     }
 }
 
@@ -238,7 +248,8 @@ fn find_hex_colors(text: &str) -> Vec<String> {
     while i < bytes.len() {
         if bytes[i] == b'#' {
             let prev = if i == 0 { b' ' } else { bytes[i - 1] };
-            let next_ok = !prev.is_ascii_alphanumeric() && prev != b'_' && prev != b'&' && prev != b'r';
+            let next_ok =
+                !prev.is_ascii_alphanumeric() && prev != b'_' && prev != b'&' && prev != b'r';
             if next_ok {
                 let mut end = i + 1;
                 while end < bytes.len() && bytes[end].is_ascii_hexdigit() {
@@ -246,7 +257,11 @@ fn find_hex_colors(text: &str) -> Vec<String> {
                 }
                 let len = end - (i + 1);
                 let after = if end < bytes.len() { bytes[end] } else { b' ' };
-                if matches!(len, 3 | 6 | 8) && !after.is_ascii_alphanumeric() && after != b'-' && after != b'_' {
+                if matches!(len, 3 | 6 | 8)
+                    && !after.is_ascii_alphanumeric()
+                    && after != b'-'
+                    && after != b'_'
+                {
                     found.push(text[i..end].to_string());
                 }
                 i = end;
@@ -270,9 +285,15 @@ fn check_border_radii(path: &Path, lower: &str, errors: &mut Vec<String>) {
                     && let Ok(px) = num.parse::<f32>()
                     && px > 2.0
                 {
-                    errors.push(format!("{}: border-radius `{tok}` exceeds 2px", path.display()));
+                    errors.push(format!(
+                        "{}: border-radius `{tok}` exceeds 2px",
+                        path.display()
+                    ));
                 } else if tok.ends_with('%') || tok.ends_with("rem") || tok.ends_with("em") {
-                    errors.push(format!("{}: border-radius `{tok}` exceeds 2px", path.display()));
+                    errors.push(format!(
+                        "{}: border-radius `{tok}` exceeds 2px",
+                        path.display()
+                    ));
                 }
             }
         }

@@ -294,13 +294,11 @@ mod tests {
 }
 
 #[test]
-fn milieu_tui_upstream_exemption_and_fork_drift_ratchet() {
+fn milieu_tui_has_zero_ratchet_exemptions() {
     let tmp = TempDirGuard::create("milieu-tui-ratchet");
     let root = tmp.path();
     fs::create_dir_all(root.join("xtask")).unwrap();
     fs::create_dir_all(root.join("crates/milieu-tui/src/upstream")).unwrap();
-    let app_ok = "let _ = Some(1).unwrap_or_default();\n".repeat(400);
-    let ui_ok = "pub fn ui() {}\n".repeat(100);
     for (rel, body) in [
         (
             "xtask/RATCHET.toml",
@@ -310,35 +308,28 @@ fn milieu_tui_upstream_exemption_and_fork_drift_ratchet() {
             "Cargo.toml",
             "[workspace]\nmembers = [\"crates/milieu-tui\"]\n",
         ),
-        ("THIRD_PARTY.md", "tau-agent\n"),
         (
             "crates/milieu-tui/Cargo.toml",
             "[package]\nname = \"milieu-tui\"\n",
         ),
-        ("crates/milieu-tui/LICENSE-MIT", "MIT\n"),
-        (
-            "crates/milieu-tui/UPSTREAM.toml",
-            "[baseline.line_counts]\n\"app.rs\" = 400\n\"ui.rs\" = 100\n",
-        ),
         ("crates/milieu-tui/src/lib.rs", "pub mod upstream;\n"),
-        ("crates/milieu-tui/src/upstream/app.rs", &app_ok),
-        ("crates/milieu-tui/src/upstream/ui.rs", &ui_ok),
+        (
+            "crates/milieu-tui/src/upstream/app.rs",
+            &"pub fn a() {}\n".repeat(400),
+        ),
     ] {
         fs::write(root.join(rel), body).unwrap();
     }
-    assert_eq!(check_ratchet(root).status, CheckStatus::Passed);
-
-    let compat = root.join("crates/milieu-tui/src/compat.rs");
-    fs::write(&compat, "pub fn x() -> u8 { None.unwrap_or_default() }\n").unwrap();
     let res = check_ratchet(root);
-    assert!(res.status == CheckStatus::Failed && res.detail.contains("silent error mask"));
-    fs::remove_file(compat).unwrap();
+    assert_eq!(res.status, CheckStatus::Failed);
+    assert!(res.detail.contains("exceeds limit 350"), "{}", res.detail);
 
-    let app_path = root.join("crates/milieu-tui/src/upstream/app.rs");
-    let ui_path = root.join("crates/milieu-tui/src/upstream/ui.rs");
-    fs::write(&app_path, "pub fn a() {}\n".repeat(1800)).unwrap();
-    fs::write(&ui_path, "pub fn u() {}\n".repeat(900)).unwrap();
-    assert!(check_ratchet(root).detail.contains("total upstream"));
-    fs::write(&app_path, "pub fn a() {}\n".repeat(2000)).unwrap();
-    assert!(check_ratchet(root).detail.contains("app.rs drift"));
+    fs::write(
+        root.join("crates/milieu-tui/src/upstream/app.rs"),
+        "pub fn x() -> u8 { None.unwrap_or_default() }\n",
+    )
+    .unwrap();
+    let res2 = check_ratchet(root);
+    assert_eq!(res2.status, CheckStatus::Failed);
+    assert!(res2.detail.contains("silent error mask"), "{}", res2.detail);
 }

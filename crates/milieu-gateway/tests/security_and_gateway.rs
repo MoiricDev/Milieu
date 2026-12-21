@@ -175,7 +175,7 @@ fn host_origin_allowlists_csp_headers_and_zero_passkey_surface() {
     );
     assert_eq!(unauth_snap.status, 401);
 
-    // Pair over HTTPS public_origin -> Secure HttpOnly SameSite=Strict cookie; test CSRF Origin.
+    // Pair over HTTPS public_origin -> Secure HttpOnly SameSite=Lax Max-Age=2592000 cookie; test CSRF Origin.
     let pair = mint_pair_via_control(&ctrl_sock, Some("https://blade.tail1234.ts.net")).unwrap();
     let paired = send_http(
         addr,
@@ -187,9 +187,58 @@ fn host_origin_allowlists_csp_headers_and_zero_passkey_surface() {
     assert_eq!(paired.status, 302);
     let set_cookie = paired.header("Set-Cookie").unwrap();
     assert!(set_cookie.contains("HttpOnly"));
-    assert!(set_cookie.contains("SameSite=Strict"));
+    assert!(set_cookie.contains("SameSite=Lax"));
+    assert!(set_cookie.contains("Max-Age=2592000"));
     assert!(set_cookie.contains("Secure"));
     let cookie = extract_session_cookie(&paired);
+
+    // Already-authenticated GET /pair?ticket=old short-circuits cleanly to 302 /.
+    let already_paired = send_http(
+        addr,
+        &format!(
+            "GET /pair?ticket=stale-old-ticket HTTP/1.1\r\nHost: blade.tail1234.ts.net\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert_eq!(already_paired.status, 302);
+    assert_eq!(already_paired.header("Location"), Some("/"));
+
+    // Prefetch-safe GET /?code=ABCD-EFGH prefills pairing gate without consuming the code,
+    // and rendered HTML contains zero inline `style=` attributes.
+    let p2 = mint_pair_via_control(&ctrl_sock, Some("https://blade.tail1234.ts.net")).unwrap();
+    assert!(p2.pair_url.contains("/?code="), "{}", p2.pair_url);
+    let prefill = send_http(
+        addr,
+        &format!(
+            "GET /?code={} HTTP/1.1\r\nHost: blade.tail1234.ts.net\r\nAccept: text/html\r\nConnection: close\r\n\r\n",
+            p2.pair_code
+        ),
+    );
+    assert_eq!(prefill.status, 200);
+    let prefill_html = prefill.body_str();
+    assert!(prefill_html.contains(&p2.pair_code), "{prefill_html}");
+    assert!(!prefill_html.contains("style=\""), "{prefill_html}");
+
+    // POST /pair with '+'-encoded space still consumes the code cleanly.
+    let plus_code = p2.pair_code.replace('-', "+");
+    let form_body = format!("code={plus_code}");
+    let post_ok = send_http(
+        addr,
+        &format!(
+            "POST /pair HTTP/1.1\r\nHost: blade.tail1234.ts.net\r\nOrigin: https://blade.tail1234.ts.net\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{form_body}",
+            form_body.len()
+        ),
+    );
+    assert_eq!(post_ok.status, 302, "{}", post_ok.body_str());
+
+    // Authenticated workspace HTML also has zero inline `style=` attributes.
+    let authed_html = send_http(
+        addr,
+        &format!(
+            "GET / HTTP/1.1\r\nHost: blade.tail1234.ts.net\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert_eq!(authed_html.status, 200);
+    assert!(!authed_html.body_str().contains("style=\""));
 
     // Cross-origin and null-Origin POST -> 403 Forbidden; matching public-origin POST (with or without default :443) -> 200 OK.
     let body = r#"{"request_id":"1","work_item_id":"1","kind":{"type":"steer","text":"hi"}}"#;
@@ -308,4 +357,25 @@ fn single_use_ticket_expiry_restart_replay_and_device_revocation() {
         ),
     );
     assert_eq!(after_revoke.status, 401);
+
+    // HTML error recovery on Accept: text/html, and 429 lockout after 5 failed exchanges.
+    for _ in 0..5 {
+        let bad = send_http(
+            addr2,
+            "POST /pair HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/html\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 14\r\nConnection: close\r\n\r\ncode=ZZZZ-ZZZZ",
+        );
+        assert_eq!(bad.status, 403);
+        assert!(bad.body_str().contains("banner-err"), "{}", bad.body_str());
+    }
+    let locked = send_http(
+        addr2,
+        "POST /pair HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/html\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 14\r\nConnection: close\r\n\r\ncode=ZZZZ-ZZZZ",
+    );
+    assert_eq!(locked.status, 429, "{}", locked.body_str());
+    assert!(locked.header("Retry-After").is_some());
+    assert!(
+        locked.body_str().contains("Too many failed"),
+        "{}",
+        locked.body_str()
+    );
 }

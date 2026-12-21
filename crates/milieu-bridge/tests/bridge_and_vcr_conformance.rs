@@ -1,9 +1,8 @@
 #![forbid(unsafe_code)]
 
-//! Independent M2.1 verifier suite for `milieu-bridge` and `milieu_bridge::vcr`:
-//! - Golden byte-stable Tau <-> HexCore translation (including `Retract` -> `Response::Messages`,
-//!   `Steer` send-only, `SoftInterrupt` `client_id` preservation, and rejected Tau ops).
+//! Independent verifier suite for `milieu-bridge` (direct typed client) and `milieu_bridge::vcr`:
 //! - `108`-byte `sun_path` validation error naming path and exact byte length.
+//! - Direct typed `Steer`, `Retract`, `SoftInterrupt`, `list_sessions`, `switch_session`.
 //! - Detach-leaves-turn-running and daemon restart (`kill -9` simulation) `seq` continuity.
 //! - Full clean-room `milieu_bridge::vcr` conformance (`docs/specs/milieu-vcr-v1.md`).
 
@@ -29,9 +28,8 @@ use milieu_bridge::vcr::{
 };
 use milieu_bridge::{
     BridgeConfig, BridgeError, CursorState, HexCoreBridge, MAX_SUN_PATH_BYTES, XdgStateStore,
-    bind_tau_listener, validate_sun_path,
+    validate_sun_path,
 };
-use milieu_core::translate_hexcore_event_to_tau;
 use serde::{Deserialize, Serialize};
 
 use bridge_vcr_support::{
@@ -66,11 +64,6 @@ fn sun_path_length_108_fails_with_path_and_byte_length() {
     assert!(msg.contains("108"), "{msg}");
     assert!(msg.contains(&path_str), "{msg}");
 
-    assert!(matches!(
-        bind_tau_listener(&exact_108),
-        Err(BridgeError::SocketPathTooLong { len: 108, .. })
-    ));
-
     let err_connect = smol::block_on(HexCoreBridge::connect(BridgeConfig {
         socket_path: exact_108.clone(),
         state_dir: Some(dir.join("state")),
@@ -87,8 +80,8 @@ fn sun_path_length_108_fails_with_path_and_byte_length() {
 }
 
 #[test]
-fn golden_tau_transcript_retract_steer_soft_interrupt_and_rejected_ops() {
-    let root = short_test_root("tau");
+fn typed_steer_retract_and_soft_interrupt_preserve_client_id() {
+    let root = short_test_root("typed");
     let sock = root.join("daemon.sock");
     let state_dir = root.join("state");
     let epoch = "0123456789abcdef0123456789abcdef";
@@ -107,34 +100,16 @@ fn golden_tau_transcript_retract_steer_soft_interrupt_and_rejected_ops() {
         assert_eq!(evs.len(), 2);
         assert_eq!(bridge.projection().provisional_text(), "hello ");
 
-        // Tau Steer translates to send-only SubmissionKind::Steer.
-        let steer_out = bridge
-            .handle_tau_line(r#"{"type":"steer","session_id":"1","text":"keep it crisp"}"#)
-            .await;
-        assert_eq!(steer_out, vec![r#"{"type":"ok"}"#]);
+        let _ = bridge
+            .submit_kind(
+                99,
+                SubmissionKind::Steer {
+                    text: String::from("keep it crisp"),
+                },
+            )
+            .await
+            .expect("submit steer");
 
-        // Rejected Tau ops return deterministic Response::Error naming HexCore.
-        for bad in [
-            r#"{"type":"login","provider":"openai"}"#,
-            r#"{"type":"execute_tool","session_id":"1","tool_name":"bash","arguments":{}}"#,
-            r#"{"type":"fire_hook","name":"h","data":{}}"#,
-            r#"{"type":"reload_plugins","session_id":"1"}"#,
-            r#"{"type":"task_create","project_name":"p","title":"t"}"#,
-        ] {
-            let out = bridge.handle_tau_line(bad).await;
-            assert_eq!(out.len(), 1, "for {bad}");
-            let v: serde_json::Value = serde_json::from_str(&out[0]).expect("valid tau json");
-            assert_eq!(v["type"], "error");
-            assert!(
-                v["message"]
-                    .as_str()
-                    .is_some_and(|m| m.to_ascii_lowercase().contains("hexcore")),
-                "error must name HexCore custody: {}",
-                out[0]
-            );
-        }
-
-        // Verify mock daemon recorded Steer and zero AbortTurn.
         {
             let st = mock.state.lock().expect("lock");
             assert!(!st.abort_seen);
@@ -143,7 +118,6 @@ fn golden_tau_transcript_retract_steer_soft_interrupt_and_rejected_ops() {
             }));
         }
 
-        // Inject Retract + SoftInterrupt into mock event stream and verify Tau projection.
         {
             let mut st = mock.state.lock().expect("lock");
             st.events.push(SequencedEvent {
@@ -176,19 +150,14 @@ fn golden_tau_transcript_retract_steer_soft_interrupt_and_rejected_ops() {
         let delta_evs = bridge.poll_once(64, Some(100)).await.expect("poll deltas");
         assert_eq!(delta_evs.len(), 3);
         assert_eq!(bridge.projection().provisional_text(), "hello ");
-
-        let retract_tau = translate_hexcore_event_to_tau(&delta_evs[1], bridge.projection());
-        let retract_val: serde_json::Value =
-            serde_json::from_str(&retract_tau[0]).expect("valid tau messages");
-        assert_eq!(retract_val["type"], "messages");
-        assert!(!retract_tau[0].contains("RETRACTED"));
-
-        let si_tau = translate_hexcore_event_to_tau(&delta_evs[2], bridge.projection());
-        assert!(
-            si_tau[0].contains("gw-1"),
-            "must preserve client_id: {:?}",
-            si_tau
-        );
+        assert!(matches!(
+            &delta_evs[2].payload,
+            EventPayload::SoftInterrupt {
+                client_id: Some(cid),
+                note,
+                ..
+            } if cid == "gw-1" && note == "phone steer"
+        ));
     });
 
     mock.kill_and_drop();
@@ -533,9 +502,7 @@ fn live_hexcore_daemon_smoke_when_hexcore_bin_set() {
 }
 
 #[test]
-fn regression_b1_b4_and_reconnect_backoff_invariants() {
-    use std::io::{BufRead, BufReader};
-
+fn regression_typed_park_switch_abort_and_reconnect_backoff() {
     let root = short_test_root("reg");
     let sock = root.join("daemon.sock");
     let state_dir = root.join("state");
@@ -585,104 +552,26 @@ fn regression_b1_b4_and_reconnect_backoff_invariants() {
         })
         .await
         .expect("connect pre-parked");
+        assert!(bridge.projection().parked().is_some());
 
-        // B1: Subscribe and GetMessages emit approval_required after messages when parked.
-        let sub = bridge
-            .handle_tau_line(r#"{"type":"subscribe","session_id":"1"}"#)
-            .await;
-        assert_eq!(sub.len(), 3, "{sub:?}");
-        assert!(sub[1].contains(r#""type":"messages""#), "{}", sub[1]);
-        assert!(
-            sub[2].contains(r#""type":"approval_required""#),
-            "{}",
-            sub[2]
-        );
-
-        let msgs = bridge
-            .handle_tau_line(r#"{"type":"get_messages","session_id":"1"}"#)
-            .await;
-        assert_eq!(msgs.len(), 2, "{msgs:?}");
-        assert!(msgs[0].contains(r#""type":"messages""#));
-        assert!(msgs[1].contains(r#""type":"approval_required""#));
-
-        // B4: "abort" -> AbortTurn and "switch_session" -> SessionSwitch.
-        let abort_res = bridge.handle_tau_line(r#"{"type":"abort"}"#).await;
-        assert!(abort_res[0].contains(r#""type":"ok""#), "{abort_res:?}");
-
-        let sw_res = bridge
-            .handle_tau_line(r#"{"type":"switch_session","session_id":"1"}"#)
-            .await;
-        assert!(
-            sw_res.iter().any(|l| l.contains(r#""type":"messages""#)),
-            "{sw_res:?}"
-        );
-        assert!(
-            sw_res
-                .iter()
-                .any(|l| l.contains(r#""type":"approval_required""#)),
-            "{sw_res:?}"
-        );
+        let _ = bridge
+            .submit_kind(101, SubmissionKind::AbortTurn { turn_id: 10 })
+            .await
+            .expect("abort");
+        bridge.switch_session("1").await.expect("switch_session");
+        assert!(bridge.projection().parked().is_some());
     });
     {
         let st = state.lock().unwrap();
-        assert!(st.abort_seen, "Tau abort must submit AbortTurn");
-        assert!(
-            st.recorded_submissions.iter().any(|s| matches!(
-                s,
-                SubmissionKind::Control {
-                    command: ControlCommand::SessionSwitch { name }
-                } if name == "1"
-            )),
-            "Tau switch_session must submit SessionSwitch: {:?}",
-            st.recorded_submissions
-        );
+        assert!(st.abort_seen);
+        assert!(st.recorded_submissions.iter().any(|s| matches!(
+            s,
+            SubmissionKind::Control {
+                command: ControlCommand::SessionSwitch { name }
+            } if name == "1"
+        )));
     }
 
-    // B1 (SnapshotRequired over serve_tau_stream) + #1 (reconnect >220ms daemon gap).
-    let (client_end, bridge_end) = UnixStream::pair().expect("UnixStream::pair");
-    state.lock().unwrap().force_snapshot_required = true;
-    let sock_c = sock.clone();
-    let state_dir_c = state_dir.clone();
-    let srv_thread = std::thread::spawn(move || {
-        smol::block_on(async move {
-            let mut b = HexCoreBridge::connect(BridgeConfig {
-                socket_path: sock_c,
-                state_dir: Some(state_dir_c),
-                client_kind: String::from("milieu-bridge-sse"),
-            })
-            .await
-            .expect("connect bridge");
-            let _ = b.serve_tau_stream(bridge_end).await;
-        });
-    });
-
-    client_end
-        .set_read_timeout(Some(Duration::from_secs(3)))
-        .unwrap();
-    let mut reader = BufReader::new(client_end.try_clone().unwrap());
-    let mut saw_msgs = false;
-    let mut saw_approval = false;
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline && !(saw_msgs && saw_approval) {
-        let mut line = String::new();
-        if reader.read_line(&mut line).unwrap_or(0) == 0 {
-            break;
-        }
-        if line.contains(r#""type":"messages""#) {
-            saw_msgs = true;
-        } else if line.contains(r#""type":"approval_required""#) && saw_msgs {
-            saw_approval = true;
-        }
-    }
-    assert!(
-        saw_msgs && saw_approval,
-        "PollDeltasSnapshotRequired resync must emit messages then approval_required"
-    );
-    drop(reader);
-    drop(client_end);
-    let _ = srv_thread.join();
-
-    // #1: Daemon killed and restarted after 220ms (> old 175ms 3-step backoff cap); reconnect succeeds.
     let mut bridge = smol::block_on(HexCoreBridge::connect(BridgeConfig {
         socket_path: sock.clone(),
         state_dir: Some(state_dir),
@@ -704,10 +593,7 @@ fn regression_b1_b4_and_reconnect_backoff_invariants() {
         bridge.sync_snapshot().await
     });
     let mock2 = delayed_daemon.join().unwrap();
-    assert!(
-        reconnected.is_ok(),
-        "bridge must survive >220ms daemon restart gap: {reconnected:?}"
-    );
+    assert!(reconnected.is_ok(), "{reconnected:?}");
     assert_eq!(bridge.stream_epoch(), "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
     mock2.kill_and_drop();
     let _ = fs::remove_dir_all(&root);

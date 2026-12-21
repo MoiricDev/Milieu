@@ -16,7 +16,7 @@ use hexcore_protocol::{
     SubmissionKind, WireErrorKind, confirm_prompt_digest_hex, decode_event, decode_response,
     encode_request,
 };
-use milieu_core::{StreamProjection, translate_hexcore_event_to_tau};
+use milieu_core::StreamProjection;
 use milieu_gateway::{GatewayConfig, mint_pair_via_control, spawn_gateway};
 
 #[test]
@@ -160,7 +160,7 @@ fn concurrent_two_client_park_approval_has_exact_single_winner() {
 }
 
 #[test]
-fn gateway_steer_forwards_client_id_and_surfaces_soft_interrupt_in_sse_and_tau() {
+fn gateway_steer_forwards_client_id_and_surfaces_soft_interrupt_in_sse() {
     let root = TempDirGuard::short("sse");
     let d_sock = root.path().join("d.sock");
     let daemon = MockHexCoreDaemon::start(d_sock.clone(), false);
@@ -227,15 +227,17 @@ fn gateway_steer_forwards_client_id_and_surfaces_soft_interrupt_in_sse_and_tau()
     }
     let event_json = data_line.expect("expected SoftInterrupt SSE data line");
     let ev = decode_event(&event_json).expect("decode SequencedEvent SSE");
-    let proj = StreamProjection::new();
-    let tau_frames = translate_hexcore_event_to_tau(&ev, &proj);
-    assert_eq!(tau_frames.len(), 1);
-    assert!(tau_frames[0].contains(&gw_client_id), "{}", tau_frames[0]);
-    assert!(
-        tau_frames[0].contains("check diff first"),
-        "{}",
-        tau_frames[0]
-    );
+    let mut proj = StreamProjection::new();
+    proj.on_hello("0123456789abcdef0123456789abcdef", 1, 0);
+    let _ = proj.apply_event(&ev).expect("apply soft interrupt");
+    assert!(matches!(
+        &ev.payload,
+        hexcore_protocol::EventPayload::SoftInterrupt {
+            client_id: Some(cid),
+            note,
+            ..
+        } if cid == &gw_client_id && note == "check diff first"
+    ));
 
     // Closing SSE connection must NEVER cancel daemon turns.
     drop(reader);

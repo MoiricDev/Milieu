@@ -9,12 +9,10 @@ use crate::scan::{
 };
 use crate::util::{
     CheckResult, CheckStatus, collect_rs_files, find_value, parse_sections, parse_string_list,
-    read_text, unquote,
+    read_text,
 };
 
 const MAX_WORKSPACE_CRATES: usize = 5;
-const MAX_APP_RS_DRIFT_LINES: usize = 1500;
-const MAX_TOTAL_UPSTREAM_DRIFT_LINES: usize = 2000;
 const FORBIDDEN_CLIENT_DEPS: &[&str] = &[
     "reqwest",
     "ureq",
@@ -97,15 +95,9 @@ fn run_check_ratchet(root: &Path) -> Result<usize, String> {
         collect_rs_files(&dir.join("src"), &mut rs_files)?;
         for file in rs_files {
             total_files += 1;
-            let rel = file
-                .strip_prefix(root)
-                .unwrap_or(&file)
-                .to_string_lossy()
-                .replace('\\', "/");
-            let is_upstream_fork = rel.starts_with("crates/milieu-tui/src/upstream/");
             let src = read_text(&file)?;
             let lines = src.lines().count();
-            if !is_upstream_fork && lines > limit {
+            if lines > limit {
                 errors.push(format!(
                     "{}: {lines} lines exceeds limit {limit}",
                     file.display()
@@ -113,9 +105,8 @@ fn run_check_ratchet(root: &Path) -> Result<usize, String> {
             }
             let scrubbed = scrub_comments_and_strings(&src);
             let code = strip_cfg_test_items(&scrubbed);
-            if !is_upstream_fork
-                && (matches!(layer, Layer::Kernel | Layer::Ports | Layer::App)
-                    || matches!(name.as_str(), "milieu-tui" | "milieu-gateway"))
+            if matches!(layer, Layer::Kernel | Layer::Ports | Layer::App)
+                || matches!(name.as_str(), "milieu-tui" | "milieu-gateway")
             {
                 for mask in &masks {
                     if code.contains(mask.as_str()) {
@@ -150,67 +141,10 @@ fn run_check_ratchet(root: &Path) -> Result<usize, String> {
             }
         }
     }
-    if members.iter().any(|(n, _)| n == "milieu-tui")
-        || root.join("crates/milieu-tui/UPSTREAM.toml").exists()
-    {
-        check_upstream_fork_drift(root, &mut errors);
-    }
     if !errors.is_empty() {
         return Err(errors.join("; "));
     }
     Ok(total_files)
-}
-
-fn check_upstream_fork_drift(root: &Path, errors: &mut Vec<String>) {
-    for req in ["crates/milieu-tui/LICENSE-MIT", "THIRD_PARTY.md"] {
-        match read_text(&root.join(req)) {
-            Ok(s) if !s.trim().is_empty() => {}
-            _ => errors.push(format!("missing or empty `{req}`")),
-        }
-    }
-    let upstream_toml = match read_text(&root.join("crates/milieu-tui/UPSTREAM.toml")) {
-        Ok(s) => s,
-        Err(err) => {
-            errors.push(err);
-            return;
-        }
-    };
-    let sections = parse_sections(&upstream_toml);
-    let Some((_, entries)) = sections.iter().find(|(s, _)| s == "baseline.line_counts") else {
-        errors.push("UPSTREAM.toml missing [baseline.line_counts]".to_string());
-        return;
-    };
-    let upstream_dir = root.join("crates/milieu-tui/src/upstream");
-    if !upstream_dir.is_dir() {
-        return;
-    }
-    let mut total_delta = 0usize;
-    for (raw_file, raw_base) in entries {
-        let file = unquote(raw_file);
-        let Ok(base) = raw_base.trim().parse::<usize>() else {
-            errors.push(format!("UPSTREAM.toml invalid baseline for `{file}`"));
-            continue;
-        };
-        let actual = match read_text(&upstream_dir.join(&file)) {
-            Ok(s) => s.lines().count(),
-            Err(err) => {
-                errors.push(err);
-                continue;
-            }
-        };
-        let delta = actual.abs_diff(base);
-        if file == "app.rs" && delta > MAX_APP_RS_DRIFT_LINES {
-            errors.push(format!(
-                "upstream app.rs drift {delta} lines exceeds max {MAX_APP_RS_DRIFT_LINES}"
-            ));
-        }
-        total_delta = total_delta.saturating_add(delta);
-    }
-    if total_delta > MAX_TOTAL_UPSTREAM_DRIFT_LINES {
-        errors.push(format!(
-            "total upstream fork drift {total_delta} lines exceeds max {MAX_TOTAL_UPSTREAM_DRIFT_LINES}"
-        ));
-    }
 }
 
 /// Matches `needle` only when not immediately preceded or followed by an ASCII alphanumeric byte

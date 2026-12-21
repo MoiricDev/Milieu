@@ -8,10 +8,7 @@ use crate::ui_discipline::check_ui_discipline;
 use crate::util::CheckStatus;
 
 fn temp_dir(label: &str) -> PathBuf {
-    let p = std::env::temp_dir().join(format!(
-        "milieu-ui-disc-{label}-{}",
-        std::process::id()
-    ));
+    let p = std::env::temp_dir().join(format!("milieu-ui-disc-{label}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&p);
     fs::create_dir_all(&p).expect("create temp dir");
     p
