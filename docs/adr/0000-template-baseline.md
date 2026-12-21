@@ -1,7 +1,7 @@
 # ADR-0000: Template Baseline Reconciliation
 
-- **Status:** Accepted
-- **Date:** 2026-12-20
+- **Status.** Accepted
+- **Date.** 2026-12-20
 
 ## Context
 
@@ -13,7 +13,7 @@
 2. **Zero-dependency `xtask`.** The template `xtask` uses only Rust `std` and small line-based TOML readers instead of `cargo metadata` or third-party crates. CI runs offline with `--locked` and fetches zero registry packages.
 3. **No private-repository dependencies in the public template.** `moiric-template` carries zero `signet-kernel` or private git pins so public CI passes without secrets. The standard documents how downstream repositories add allowlisted foundation crates with read-only deploy keys.
 4. **Release overflow checks enabled.** Root `Cargo.toml` sets `[profile.release] overflow-checks = true` (lesson from `Rattle` / `AnTT`, where silent 32-bit wraparound caused soundness bugs in optimized builds).
-5. **Placeholder name `skeleton` with `cargo xtask rename`.** New repositories rename crates, paths, and references with pure Rust rather than shell scripts.
+5. **Pure-Rust repository scaffolding and verification.** Governance automation and verification checks run in pure Rust (`xtask`) rather than ad-hoc shell scripts. Milieu instantiates this baseline with five workspace crates: `milieu-core`, `milieu-bridge`, `milieu-tui`, `milieu-gateway`, and `xtask`.
 6. **Three core agent skills with Rattle anti-gaming rules.** Adapt `boundary-review`, `fakes-and-verification`, and `jj-stack-and-pr` (updated to rebase-only), and add Rattle's anti-gaming rule and break-the-body mutation check to `fakes-and-verification`.
 
 ## Reconciliation Matrix

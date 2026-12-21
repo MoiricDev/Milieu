@@ -6,7 +6,7 @@ This repository uses colocated Jujutsu (`jj`) over Git, targets Rust `1.100.1` (
 
 Every feature or fix follows three separate commits in strict order:
 
-1. **Specification (`Trust-Boundary: specification`).** Update architecture docs, `docs/architecture/capabilities.toml`, or `docs/philosophy.md`. Do not touch implementation files in the same commit.
+1. **Specification (`Trust-Boundary: specification`).** Update `DESIGN.md`, `docs/architecture/`, `docs/specs/`, or `docs/philosophy.md`. Do not touch implementation files in the same commit.
 2. **Verifier (`Trust-Boundary: verifier`).** Add or tighten `xtask` checks, `verification/trust-boundary.toml`, `PURITY.toml`, `RATCHET.toml`, CI workflows, manifests, or `.agents/` skills. Do not touch implementation files in the same commit.
 3. **Implementation (no `Trust-Boundary:` trailer).** Modify only files under `[implementation]` paths until every verifier gate passes.
 
