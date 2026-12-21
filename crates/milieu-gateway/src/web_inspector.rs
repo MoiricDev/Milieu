@@ -93,6 +93,7 @@ pub(crate) fn push_trace_fields_html(
 <div class=\"kv-row\"><span class=\"meta\">KV cache</span><span{id_kv} class=\"mono num\" data-trace-field=\"kv\">{kv_txt}</span></div>\
 <div class=\"kv-row\"><span class=\"meta\">Cost</span><span{id_cost} class=\"mono num\" data-trace-field=\"cost\">{cost_txt}</span></div>\
 <div class=\"kv-bar\"><i{id_bar} class=\"kv-bar-fill\" data-trace-field=\"kv-bar\" data-pct=\"{pct}\"></i></div>\
+<div class=\"trace-pipeline-slot\" data-trace-pipeline=\"1\"></div>\
 <div class=\"kv-list\" data-trace-route-list=\"1\">"
         ),
     );

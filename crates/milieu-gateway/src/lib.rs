@@ -19,6 +19,7 @@ mod session_meta;
 mod session_routes;
 mod sse;
 mod telemetry;
+mod visual_routes;
 mod web;
 mod web_inspector;
 mod web_meta;
@@ -26,6 +27,7 @@ mod web_pair;
 mod web_records;
 mod web_sections;
 mod web_settings;
+mod web_visual;
 mod web_warrant;
 
 #[cfg(test)]

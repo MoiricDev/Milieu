@@ -182,16 +182,22 @@ pub(crate) fn render_inspector_pane(frame: &mut Frame<'_>, app: &MilieuApp, area
                         clip(&meta, max_text + 3),
                         t.muted(bg),
                     )));
-                    let detail = if !ev.summary.is_empty() {
-                        ev.summary.as_str()
+                    let detail = if ev.title.starts_with("visual · ") {
+                        if let Ok(doc) = graph_ir::decode_document(&ev.summary) {
+                            format!("{} ({})", doc.title, doc.spec.primary_count())
+                        } else {
+                            ev.summary.clone()
+                        }
+                    } else if !ev.summary.is_empty() {
+                        ev.summary.clone()
                     } else if let Some(art) = &ev.artifact_ref {
-                        art.as_str()
+                        art.clone()
                     } else {
-                        ""
+                        String::new()
                     };
                     if !detail.is_empty() {
                         lines.push(Line::from(Span::styled(
-                            format!("   {}", clip(detail, max_text)),
+                            format!("   {}", clip(&detail, max_text)),
                             t.muted(bg),
                         )));
                     }

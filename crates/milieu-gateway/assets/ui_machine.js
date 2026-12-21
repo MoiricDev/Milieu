@@ -460,11 +460,33 @@
 
   function matchFenceOpen(line) {
     var s = String(line || '');
-    var bt = /^\s{0,3}(`{3,})[^`]*$/.exec(s);
-    if (bt) return { ch: '`', len: bt[1].length };
-    var tl = /^\s{0,3}(~{3,}).*$/.exec(s);
-    if (tl) return { ch: '~', len: tl[1].length };
+    var bt = /^\s{0,3}(`{3,})([^`]*)$/.exec(s);
+    if (bt) {
+      var btLang = (bt[2] || '').trim().split(/\s+/)[0] || '';
+      return { ch: '`', len: bt[1].length, lang: btLang.toLowerCase() };
+    }
+    var tl = /^\s{0,3}(~{3,})(.*)$/.exec(s);
+    if (tl) {
+      var tlLang = (tl[2] || '').trim().split(/\s+/)[0] || '';
+      return { ch: '~', len: tl[1].length, lang: tlLang.toLowerCase() };
+    }
     return null;
+  }
+
+  function isVisualFenceOpen(tail) {
+    var norm = String(tail || '').replace(/\r\n/g, '\n');
+    if (!norm) return false;
+    var lines = norm.split('\n');
+    var inFence = null;
+    for (var i = 0; i < lines.length; i += 1) {
+      if (!inFence) {
+        var f = matchFenceOpen(lines[i]);
+        if (f) inFence = f;
+      } else if (isFenceClose(lines[i], inFence)) {
+        inFence = null;
+      }
+    }
+    return Boolean(inFence && inFence.lang === 'visual');
   }
 
   function isFenceClose(line, fence) {
@@ -633,6 +655,7 @@
     retractDeltas: retractDeltas,
     parseInlineMd: parseInlineMd,
     matchFenceOpen: matchFenceOpen,
+    isVisualFenceOpen: isVisualFenceOpen,
     isFenceClose: isFenceClose,
     splitStreamingMarkdownBlocks: splitStreamingMarkdownBlocks,
     virtualCloseFence: virtualCloseFence,
