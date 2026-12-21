@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::checks::{Layer, classify_layer, contains_std_import};
 use crate::manifest::parse_normal_deps_toml;
 use crate::policy::check_repo_hygiene;
-use crate::ratchet::{check_ratchet, contains_drop_call_mask, mask_comments_and_cfg_test};
+use crate::ratchet::{
+    check_ratchet, contains_boundary_token, contains_drop_call_mask, mask_comments_and_cfg_test,
+};
 use crate::scan::{scrub_comments_and_strings, strip_cfg_test_items};
 use crate::should_fail;
 use crate::trust::check_trust_boundary;
@@ -250,13 +252,17 @@ mod tests {
 }
 "#;
     let scrubbed = scrub_comments_and_strings(src);
-    let nts = strip_cfg_test_items(&scrubbed);
-    let kept = mask_comments_and_cfg_test(src, &scrubbed, &nts);
+    let kept = mask_comments_and_cfg_test(src, &scrubbed);
     assert!(kept.contains("0.0.0.0"));
     assert!(kept.contains("accounts/fireworks"));
     assert!(kept.contains("std::process::Command"));
     assert!(!kept.contains("qwen"));
     assert!(!kept.contains("echo"));
+
+    assert!(!contains_boundary_token("translatedtaurequest", "ureq"));
+    assert!(contains_boundary_token("use ureq::get;", "ureq"));
+    assert!(contains_boundary_token("let c = \"ureq\";", "ureq"));
+    assert!(contains_boundary_token("let ureq_agent = 1;", "ureq"));
 
     fs::create_dir_all(tmp.path().join("xtask")).unwrap();
     fs::write(

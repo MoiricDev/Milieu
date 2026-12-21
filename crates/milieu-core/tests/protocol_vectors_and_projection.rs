@@ -29,14 +29,14 @@ fn json_field<'a>(val: &'a Json, key: &str) -> Option<&'a Json> {
     }
 }
 
-fn json_str<'a>(val: &'a Json) -> Option<&'a str> {
+fn json_str(val: &Json) -> Option<&str> {
     match val {
         Json::Str(s) => Some(s.as_str()),
         _ => None,
     }
 }
 
-fn json_arr<'a>(val: &'a Json) -> Option<&'a [Json]> {
+fn json_arr(val: &Json) -> Option<&[Json]> {
     match val {
         Json::Array(arr) => Some(arr.as_slice()),
         _ => None,
