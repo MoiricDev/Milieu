@@ -19,19 +19,24 @@ pub(crate) fn push_head(html: &mut String, title: &str) {
     html.push_str("</title></head>");
 }
 
-pub(crate) fn push_topbar(html: &mut String, wid: u128, turn_status: &str) {
-    let led = match turn_status {
-        "parked" => "led-warn",
-        "active" => "led-ok",
-        _ => "led-ok",
+pub(crate) fn push_topbar(html: &mut String, wid: u128, turn_status: &str, is_home: bool) {
+    let led = if turn_status == "parked" {
+        "led-warn"
+    } else {
+        "led-ok"
+    };
+    let wid_lbl = if is_home {
+        String::new()
+    } else {
+        format!("#{wid} · ")
     };
     wfmt(
         html,
         format_args!(
             "<header class=\"wb-topbar\">\
 <div class=\"wb-top-left\"><span id=\"wb-conn-led\" class=\"led {led}\"></span>\
-<span class=\"wb-brand\">milieu</span>\
-<span class=\"meta mono wb-desktop-only\">#{wid} · </span>\
+<a href=\"/\" class=\"wb-brand\">milieu</a>\
+<span class=\"meta mono wb-desktop-only\">{wid_lbl}</span>\
 <span id=\"wb-status-label\" class=\"meta mono\">"
         ),
     );
@@ -39,7 +44,7 @@ pub(crate) fn push_topbar(html: &mut String, wid: u128, turn_status: &str) {
     html.push_str(
         "</span></div>\
 <div class=\"wb-top-right\">\
-<span id=\"wb-top-telemetry\" class=\"meta mono num\">— tok · KV — · —</span>\
+<span id=\"wb-top-telemetry\" class=\"meta mono num wb-desktop-only\">— tok · KV — · —</span>\
 <button type=\"button\" class=\"btn-icon wb-mobile-only\" data-open-dialog=\"dlg-sessions\" aria-label=\"Open sessions\">\
 <svg width=\"15\" height=\"15\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"square\" aria-hidden=\"true\"><path d=\"M2 4h12M2 8h12M2 12h8\"/></svg>\
 </button>\
@@ -47,21 +52,6 @@ pub(crate) fn push_topbar(html: &mut String, wid: u128, turn_status: &str) {
 <button type=\"button\" class=\"kbd wb-desktop-only\" data-open-dialog=\"dlg-palette\" aria-label=\"Open command palette\">^K</button>\
 </div></header>",
     );
-}
-
-pub(crate) fn push_sessions_rail(html: &mut String, wid: u128, turn_status: &str) {
-    wfmt(
-        html,
-        format_args!(
-            "<aside class=\"wb-rail\" aria-label=\"Sessions\">\
-<div class=\"wb-pane-hdr\"><span class=\"meta\">Sessions</span><span id=\"wb-sess-count\" class=\"meta mono num\">1</span></div>\
-<div id=\"wb-sessions-list\" class=\"wb-scroll wb-rail-list\">\
-<button type=\"button\" class=\"sess-row is-active\" data-work-item=\"{wid}\">\
-<span class=\"sess-info\"><span class=\"sess-name\">session-{wid}</span><span class=\"meta mono num\">"
-        ),
-    );
-    push_html_escaped(html, turn_status);
-    html.push_str("</span></span><span class=\"led led-ok\"></span></button></div></aside>");
 }
 
 pub(crate) fn push_stage(
@@ -84,16 +74,14 @@ pub(crate) fn push_stage(
 <div id=\"wb-stream\" class=\"wb-scroll wb-stream\">"
         ),
     );
-    let any = push_snapshot_records(html, snap);
-    if !any {
+    if !push_snapshot_records(html, snap) {
         html.push_str(
-            "<div class=\"wb-empty\"><h1 class=\"wb-empty-title\">Milieu Workbench</h1>\
-<p class=\"meta\">Connected to HexCore daemon over UDS. Submit a prompt or open command palette (<code>^K</code>).</p></div>",
+            "<div class=\"wb-empty\"><h1 class=\"wb-empty-title\">New Session</h1>\
+<p class=\"meta\">Submit a prompt or open command palette (<code>^K</code>).</p></div>",
         );
     }
-    html.push_str("</div>");
     html.push_str(
-        "<div id=\"wb-diff-view\" class=\"wb-scroll wb-stream\" hidden></div>\
+        "</div><div id=\"wb-diff-view\" class=\"wb-scroll wb-stream\" hidden></div>\
 <form id=\"wb-composer\" class=\"wb-composer\">\
 <div class=\"wb-composer-meta wb-desktop-only\">\
 <div class=\"wb-lanes\"><span class=\"meta\">Lane</span>\
@@ -111,7 +99,18 @@ pub(crate) fn push_stage(
     );
 }
 
-pub(crate) fn push_inspector(html: &mut String, wid: u128, cursor_seq: u64, turn_status: &str) {
+pub(crate) fn push_inspector(
+    html: &mut String,
+    wid: u128,
+    cursor_seq: u64,
+    turn_status: &str,
+    is_home: bool,
+) {
+    let wid_txt = if is_home {
+        String::from("—")
+    } else {
+        format!("#{wid}")
+    };
     wfmt(
         html,
         format_args!(
@@ -124,7 +123,7 @@ pub(crate) fn push_inspector(html: &mut String, wid: u128, cursor_seq: u64, turn
 </div>\
 <div id=\"wb-insp-body\" class=\"wb-scroll wb-insp-body\">\
 <div class=\"kv-list\" data-ipanel=\"trace\">\
-<div class=\"kv-row\"><span class=\"meta\">Work item</span><span class=\"mono num\">#{wid}</span></div>\
+<div class=\"kv-row\"><span class=\"meta\">Work item</span><span class=\"mono num\">{wid_txt}</span></div>\
 <div class=\"kv-row\"><span class=\"meta\">Cursor seq</span><span id=\"wb-seq\" class=\"mono num\">{cursor_seq}</span></div>\
 <div class=\"kv-row\"><span class=\"meta\">Turn state</span><span id=\"wb-turn-state\" class=\"mono\">"
         ),
@@ -142,7 +141,7 @@ pub(crate) fn push_inspector(html: &mut String, wid: u128, cursor_seq: u64, turn
 <div class=\"kv-row\"><span class=\"meta\">CSP style-src</span><span class=\"mono ok-txt\">self</span></div>\
 <div class=\"kv-row\"><span class=\"meta\">Cookie policy</span><span class=\"mono\">SameSite=Lax</span></div>\
 </div>\
-<div class=\"kv-list\" data-ipanel=\"runs\" hidden><div id=\"wb-runs-list\" class=\"kv-list\"><span class=\"meta\">Loading sessions…</span></div></div>\
+<div class=\"kv-list\" data-ipanel=\"runs\" hidden><div id=\"wb-runs-list\" class=\"kv-list\"><span class=\"meta\">No runs yet.</span></div></div>\
 <div class=\"kv-list\" data-ipanel=\"controls\" hidden>\
 <div class=\"kv-row\"><span class=\"meta\">Theme</span><button type=\"button\" class=\"btn\" data-theme-toggle=\"1\">Toggle</button></div>\
 <div class=\"kv-row\"><span class=\"meta\">Palette</span><button type=\"button\" class=\"btn\" data-open-dialog=\"dlg-palette\">Open ^K</button></div>\
@@ -166,18 +165,16 @@ pub(crate) fn push_mobile_nav_and_dialogs(html: &mut String, turn_status: &str) 
 <button type=\"button\" class=\"wb-bnav\" data-open-dialog=\"dlg-runs\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"square\" aria-hidden=\"true\"><rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\"/><path d=\"M6.5 5.5l4 2.5-4 2.5z\"/></svg><span>Runs</span></button>\
 <button type=\"button\" class=\"wb-bnav\" data-open-dialog=\"dlg-palette\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"square\" aria-hidden=\"true\"><path d=\"M4 5l3 3-3 3M8.5 11H12\"/></svg><span>Cmd</span></button>\
 </nav>\
-<dialog id=\"dlg-sessions\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Sessions\"><div class=\"wb-sheet-hdr\"><span class=\"wb-sheet-title\">Sessions</span><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-sessions\" aria-label=\"Close\">✕</button></div><div id=\"wb-mobile-sessions\" class=\"wb-sheet-body\"></div></dialog>\
+<dialog id=\"dlg-sessions\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Sessions\"><div class=\"wb-sheet-hdr\"><span class=\"wb-sheet-title\">Sessions</span><div class=\"wb-sheet-actions\"><button type=\"button\" class=\"btn-ghost meta mono\" data-new-session=\"1\">+ New</button><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-sessions\" aria-label=\"Close\">✕</button></div></div><div id=\"wb-mobile-sessions\" class=\"wb-sheet-body\"><span class=\"meta\">No sessions yet.</span></div></dialog>\
 <dialog id=\"dlg-inspector\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Trace\"><div class=\"wb-sheet-hdr\"><span class=\"wb-sheet-title\">Trace &amp; Evidence</span><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-inspector\" aria-label=\"Close\">✕</button></div><div id=\"wb-mobile-trace\" class=\"wb-sheet-body\"></div></dialog>\
-<dialog id=\"dlg-runs\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Runs\"><div class=\"wb-sheet-hdr\"><span class=\"wb-sheet-title\">Runs</span><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-runs\" aria-label=\"Close\">✕</button></div><div id=\"wb-mobile-runs\" class=\"wb-sheet-body\"></div></dialog>\
+<dialog id=\"dlg-runs\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Runs\"><div class=\"wb-sheet-hdr\"><span class=\"wb-sheet-title\">Runs</span><div class=\"wb-sheet-actions\"><button type=\"button\" class=\"btn-ghost meta mono\" data-new-session=\"1\">+ New</button><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-runs\" aria-label=\"Close\">✕</button></div></div><div id=\"wb-mobile-runs\" class=\"wb-sheet-body\"><span class=\"meta\">No runs yet.</span></div></dialog>\
 <dialog id=\"dlg-palette\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Command palette\"><div class=\"wb-sheet-hdr\"><input id=\"wb-palette-in\" type=\"text\" class=\"input wb-palette-in\" placeholder=\"Filter /cmd or @file…\"><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-palette\" aria-label=\"Close\">✕</button></div><div id=\"wb-palette-list\" class=\"wb-sheet-body\"></div></dialog>"
         ),
     );
 }
 
 fn push_snapshot_records(html: &mut String, snap: Option<&Json>) -> bool {
-    let Some(doc) = snap else {
-        return false;
-    };
+    let Some(doc) = snap else { return false };
     let mut any = false;
     if let Some(records) = doc.field("visible_records").and_then(Json::as_array) {
         for rec in records {

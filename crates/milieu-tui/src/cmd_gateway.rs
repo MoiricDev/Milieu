@@ -6,13 +6,14 @@ use std::time::Duration;
 use milieu_gateway::{
     GatewayConfig, default_daemon_socket_path, default_gateway_control_socket_path,
     list_devices_via_control, mint_pair_via_control, render_terminal_qr, resolve_gateway_state_dir,
-    revoke_device_via_control, spawn_gateway,
+    resolve_spindle_socket, revoke_device_via_control, spawn_gateway,
 };
 
 pub(crate) fn run_gateway(args: &[String]) -> Result<(), String> {
     let mut bind_addr = String::from("127.0.0.1:7420");
     let mut socket_path: Option<PathBuf> = None;
     let mut control_socket: Option<PathBuf> = None;
+    let mut spindle_socket: Option<PathBuf> = None;
     let mut allow_hosts = env_hosts("MILIEU_GATEWAY_HOSTS");
     let mut public_origin = non_empty_env("MILIEU_GATEWAY_PUBLIC_ORIGIN");
 
@@ -57,9 +58,16 @@ pub(crate) fn run_gateway(args: &[String]) -> Result<(), String> {
                     .ok_or("--public-origin requires an origin URL argument")?;
                 public_origin = Some(val.clone());
             }
+            "--spindle-socket" => {
+                i += 1;
+                let val = args
+                    .get(i)
+                    .ok_or("--spindle-socket requires a path argument")?;
+                spindle_socket = Some(PathBuf::from(val));
+            }
             "--help" | "-h" => {
                 println!(
-                    "Usage: milieu gateway [--bind 127.0.0.1:7420] [--socket <daemon.sock>] [--control-socket <gateway.sock>] [--allow-host <host[:port]>]... [--public-origin <https://...>]"
+                    "Usage: milieu gateway [--bind 127.0.0.1:7420] [--socket <daemon.sock>] [--control-socket <gateway.sock>] [--spindle-socket <spindle.sock>] [--allow-host <host[:port]>]... [--public-origin <https://...>]"
                 );
                 return Ok(());
             }
@@ -89,6 +97,7 @@ pub(crate) fn run_gateway(args: &[String]) -> Result<(), String> {
     cfg.bind_addr = bind_addr;
     cfg.allow_hosts = allow_hosts;
     cfg.public_origin = public_origin;
+    cfg.spindle_socket_path = resolve_spindle_socket(spindle_socket.as_deref());
 
     let handle = spawn_gateway(cfg).map_err(|e| e.to_string())?;
     println!(

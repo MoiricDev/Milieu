@@ -4,6 +4,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html, body {
   margin: 0;
   padding: 0;
@@ -240,6 +244,8 @@ code {
 .wb-brand {
   font-size: 13px;
   font-weight: 600;
+  color: var(--fg-primary);
+  text-decoration: none;
 }
 .wb-grid {
   display: grid;
@@ -309,7 +315,57 @@ code {
   justify-content: space-between;
   gap: 8px;
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
+}
+.wb-empty-note {
+  padding: 8px;
+  display: block;
+}
+.wb-sheet-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.wb-home {
+  padding: 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.wb-home-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.wb-home-copy p {
+  margin: 0;
+}
+.wb-home-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.wb-home-label {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.wb-home-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-panel);
+}
+.wb-home-list .sess-row + .sess-row {
+  border-top: 1px solid var(--border-hairline);
+}
+.wb-home-list .sess-row {
+  padding: 12px;
+  min-height: 44px;
 }
 .sess-row.is-active {
   background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
@@ -402,6 +458,42 @@ code {
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: break-word;
+}
+.msg-body p {
+  margin: 0 0 8px;
+}
+.msg-body p:last-child,
+.msg-body ul:last-child,
+.msg-body pre:last-child {
+  margin-bottom: 0;
+}
+.msg-body ul {
+  margin: 0 0 8px;
+  padding-left: 18px;
+}
+.msg-body li {
+  margin-bottom: 2px;
+}
+.msg-body code {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  border-radius: 2px;
+  padding: 0 4px;
+  color: var(--fg-primary);
+}
+.msg-body pre {
+  margin: 0 0 8px;
+  padding: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  border-radius: 2px;
+  overflow-x: auto;
+  white-space: pre;
+}
+.msg-body pre code {
+  background: transparent;
+  border: 0;
+  padding: 0;
 }
 .msg[data-streaming="true"] .msg-body {
   color: var(--fg-muted);
@@ -622,6 +714,7 @@ dialog.wb-sheet::backdrop {
 @media (max-width: 767px) {
   .wb-desktop-only { display: none; }
   .wb-mobile-only { display: flex; }
+  #wb-top-telemetry { display: none; }
   .wb-shell {
     grid-template-rows: calc(36px + env(safe-area-inset-top, 0px)) minmax(0, 1fr) calc(48px + env(safe-area-inset-bottom, 0px));
   }

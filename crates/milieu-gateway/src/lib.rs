@@ -16,6 +16,7 @@ mod qr;
 mod routes;
 mod server;
 mod sse;
+mod telemetry;
 mod web;
 mod web_pair;
 mod web_sections;
@@ -36,6 +37,7 @@ use serde::{Deserialize, Serialize};
 pub use control::{list_devices_via_control, mint_pair_via_control, revoke_device_via_control};
 pub use qr::render_terminal_qr;
 pub use server::{GatewayHandle, spawn_gateway};
+pub use telemetry::resolve_spindle_socket;
 pub use web::render_workspace_html;
 
 /// Maximum Unix socket path length in bytes (`sockaddr_un::sun_path`).
@@ -50,6 +52,7 @@ pub struct GatewayConfig {
     pub state_dir: PathBuf,
     pub allow_hosts: Vec<String>,
     pub public_origin: Option<String>,
+    pub spindle_socket_path: Option<PathBuf>,
     pub max_connections: usize,
     pub io_timeout: Duration,
     pub ticket_ttl: Duration,
@@ -71,6 +74,7 @@ impl GatewayConfig {
             state_dir,
             allow_hosts: Vec::new(),
             public_origin: None,
+            spindle_socket_path: None,
             max_connections: 32,
             io_timeout: Duration::from_secs(10),
             ticket_ttl: Duration::from_secs(120),

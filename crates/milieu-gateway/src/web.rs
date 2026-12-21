@@ -5,8 +5,7 @@ use hexcore_protocol::json::Json;
 use crate::diff_deck::{push_html_escaped, wfmt};
 use crate::web_pair::render_pair_gate_html;
 use crate::web_sections::{
-    push_head, push_inspector, push_mobile_nav_and_dialogs, push_sessions_rail, push_stage,
-    push_topbar,
+    push_head, push_inspector, push_mobile_nav_and_dialogs, push_stage, push_topbar,
 };
 
 pub(crate) struct StaticAsset {
@@ -59,8 +58,23 @@ pub fn render_workspace_html(
     if !authenticated {
         return render_pair_gate_html(None, None);
     }
-    let parsed = snapshot_json.and_then(|raw| Json::parse(raw).ok());
-    let snap = parsed.as_ref();
+    render_home_html(snapshot_json, None, active_work_item_id)
+}
+
+pub(crate) fn render_home_html(
+    snapshot_json: Option<&str>,
+    sessions_json: Option<&str>,
+    active_work_item_id: Option<u128>,
+) -> String {
+    let parsed_snap = snapshot_json.and_then(|raw| Json::parse(raw).ok());
+    let snap = parsed_snap.as_ref();
+    let parsed_sess = sessions_json.and_then(|raw| Json::parse(raw).ok());
+    let sessions = parsed_sess
+        .as_ref()
+        .and_then(|d| d.field("sessions"))
+        .and_then(Json::as_array);
+
+    let is_home = active_work_item_id.is_none() && snap.is_none();
     let wid = active_work_item_id
         .or_else(|| {
             snap.and_then(|d| d.field("work_item_id"))
@@ -75,29 +89,115 @@ pub fn render_workspace_html(
     {
         cursor_seq = v;
     }
-    let turn_status = snap
-        .and_then(|d| d.field("turn_status"))
-        .and_then(Json::as_str)
-        .unwrap_or("idle");
+    let turn_status = if is_home {
+        "home"
+    } else {
+        snap.and_then(|d| d.field("turn_status"))
+            .and_then(Json::as_str)
+            .unwrap_or("idle")
+    };
+    let view = if is_home { "home" } else { "session" };
 
     let mut html = String::with_capacity(8192);
     wfmt(
         &mut html,
         format_args!(
-            "<!doctype html><html lang=\"en\" data-theme=\"dark\" data-cursor-seq=\"{cursor_seq}\" data-turn-status=\""
+            "<!doctype html><html lang=\"en\" data-theme=\"dark\" data-view=\"{view}\" data-cursor-seq=\"{cursor_seq}\" data-turn-status=\""
         ),
     );
     push_html_escaped(&mut html, turn_status);
     wfmt(&mut html, format_args!("\" data-work-item-id=\"{wid}\">"));
     push_head(&mut html, "Milieu Workbench");
     html.push_str("<body><div class=\"wb-shell\">");
-    push_topbar(&mut html, wid, turn_status);
+    push_topbar(&mut html, wid, turn_status, is_home);
     html.push_str("<div class=\"wb-grid\">");
-    push_sessions_rail(&mut html, wid, turn_status);
-    push_stage(&mut html, snap, wid, cursor_seq, turn_status);
-    push_inspector(&mut html, wid, cursor_seq, turn_status);
+    push_sessions_rail(&mut html, wid, turn_status, sessions, is_home);
+    if is_home {
+        push_home_stage(&mut html, sessions);
+    } else {
+        push_stage(&mut html, snap, wid, cursor_seq, turn_status);
+    }
+    push_inspector(&mut html, wid, cursor_seq, turn_status, is_home);
     html.push_str("</div>");
     push_mobile_nav_and_dialogs(&mut html, turn_status);
     html.push_str("<script src=\"/pocket.js\" defer></script><script src=\"/app.js\" defer></script></div></body></html>");
     html
+}
+
+fn push_session_rows(html: &mut String, sessions: Option<&[Json]>, active_wid: Option<u128>) {
+    let Some(list) = sessions.filter(|l| !l.is_empty()) else {
+        html.push_str("<span class=\"meta wb-empty-note\">No sessions yet.</span>");
+        return;
+    };
+    for s in list {
+        let id = s
+            .field("work_item_id")
+            .and_then(Json::as_str)
+            .unwrap_or("1");
+        let name = s.field("name").and_then(Json::as_str).unwrap_or("session");
+        let status = s
+            .field("turn_status")
+            .and_then(Json::as_str)
+            .unwrap_or("idle");
+        let is_active = active_wid.is_some_and(|w| w.to_string() == id);
+        let active_cls = if is_active { " is-active" } else { "" };
+        let led_cls = match status {
+            "parked" => "led-warn",
+            "active" => "led-ok",
+            _ => "led-muted",
+        };
+        html.push_str("<a class=\"sess-row");
+        html.push_str(active_cls);
+        html.push_str("\" href=\"/?work_item_id=");
+        push_html_escaped(html, id);
+        html.push_str("\"><span class=\"sess-info\"><span class=\"sess-name\">");
+        push_html_escaped(html, name);
+        html.push_str("</span><span class=\"meta mono num\">#");
+        push_html_escaped(html, id);
+        html.push_str(" · ");
+        push_html_escaped(html, status);
+        wfmt(
+            html,
+            format_args!("</span></span><span class=\"led {led_cls}\"></span></a>"),
+        );
+    }
+}
+
+fn push_sessions_rail(
+    html: &mut String,
+    wid: u128,
+    _turn_status: &str,
+    sessions: Option<&[Json]>,
+    is_home: bool,
+) {
+    let count = sessions.map_or(0, |l| l.len());
+    let active = if is_home { None } else { Some(wid) };
+    wfmt(
+        html,
+        format_args!(
+            "<aside class=\"wb-rail\" aria-label=\"Sessions\">\
+<div class=\"wb-pane-hdr\"><span class=\"meta\">Sessions <span id=\"wb-sess-count\" class=\"mono num\">{count}</span></span>\
+<button type=\"button\" class=\"btn-ghost meta mono\" data-new-session=\"1\" aria-label=\"New session\">+ New</button></div>\
+<div id=\"wb-sessions-list\" class=\"wb-scroll wb-rail-list\">"
+        ),
+    );
+    push_session_rows(html, sessions, active);
+    html.push_str("</div></aside>");
+}
+
+fn push_home_stage(html: &mut String, sessions: Option<&[Json]>) {
+    html.push_str(
+        "<main class=\"wb-stage\">\
+<div class=\"wb-pane-hdr wb-desktop-only\"><span class=\"wb-stage-title\">Home</span><span class=\"badge badge-ok mono\">Connected</span></div>\
+<div id=\"wb-home\" class=\"wb-scroll wb-home\">\
+<div class=\"wb-home-hdr\">\
+<div class=\"wb-home-copy\"><h1 class=\"wb-empty-title\">Milieu Workbench</h1>\
+<p class=\"meta\">Connected to HexCore daemon over UDS.</p></div>\
+<button type=\"button\" class=\"btn btn-accent\" data-new-session=\"1\">+ New Session</button>\
+</div>\
+<div class=\"wb-home-sec\"><div class=\"wb-home-label meta\">Sessions</div>\
+<div id=\"wb-home-sessions\" class=\"wb-home-list\">",
+    );
+    push_session_rows(html, sessions, None);
+    html.push_str("</div></div></div></main>");
 }
