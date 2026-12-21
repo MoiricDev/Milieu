@@ -96,12 +96,19 @@
       });
     }
     if (action.type === 'TURN_SUBMIT_ERR') {
-      return copy(state, {
-        turnOp: 'idle',
-        turnStatus: 'error',
-        showStop: false,
-        error: String(action.message || 'Failed to send message')
-      });
+      var msg = String(action.message || 'Failed to send message');
+      var low = msg.toLowerCase();
+      var patch = { turnOp: 'idle', error: msg };
+      if (low.indexOf('already active') !== -1) {
+        patch.turnStatus = 'active';
+        patch.showStop = true;
+        patch.lane = 'steer';
+      } else if (low.indexOf('parked') !== -1) {
+        patch.turnStatus = 'parked';
+        patch.showStop = false;
+        patch.parked = true;
+      }
+      return copy(state, patch);
     }
     if (action.type === 'SSE_CONN_STATE') {
       return copy(state, { connState: action.state === 'open' ? 'open' : 'reconnecting' });

@@ -125,7 +125,7 @@ pub(crate) fn render_home_html(
     push_inspector(&mut html, wid, cursor_seq, turn_status, is_home);
     html.push_str("</div>");
     push_mobile_nav_and_dialogs(&mut html, turn_status, is_home);
-    html.push_str("<script src=\"/pocket.js?v=8\" defer></script><script src=\"/ui_machine.js?v=8\" defer></script><script src=\"/app.js?v=8\" defer></script></div></body></html>");
+    html.push_str("<script src=\"/pocket.js?v=9\" defer></script><script src=\"/ui_machine.js?v=9\" defer></script><script src=\"/app.js?v=9\" defer></script></div></body></html>");
     html
 }
 
