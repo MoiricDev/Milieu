@@ -1,0 +1,16 @@
+[package]
+name = "milieu-visual"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+version.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "Pure-Rust two-tier visual renderer (HTML/CSS Tier 1 + graphlay Tier 2 SVG) for graph-ir"
+
+[dependencies]
+graph-ir.workspace = true
+graphlay.workspace = true
+
+[lints]
+workspace = true

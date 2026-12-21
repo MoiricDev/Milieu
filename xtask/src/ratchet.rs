@@ -12,7 +12,7 @@ use crate::util::{
     read_text,
 };
 
-const MAX_WORKSPACE_CRATES: usize = 5;
+const MAX_WORKSPACE_CRATES: usize = 6;
 const FORBIDDEN_CLIENT_DEPS: &[&str] = &[
     "reqwest",
     "ureq",
