@@ -1,39 +1,39 @@
-/* Milieu Pocket Deck UI tokens (warm obsidian Light & Dark palettes). */
-:root[data-theme="light"]{
-  --hx-canvas: #F4EFE8;
-  --hx-surface: #FFFDF9;
-  --hx-elev: #EEE4D9;
-  --hx-border: #D8C9B9;
-  --hx-border-strong: #8A7664;
-  --hx-text: #342820;
-  --hx-muted: #6E5B4C;
-  --hx-primary: #A85F32;
-  --hx-on-primary: #FFFDF9;
-  --hx-primary-text: #9A5329;
-  --hx-soft: #F2E1D2;
-  --hx-amber: #95652D;
-  --hx-copper: #955B43;
-  --hx-ok: #356F4C;
-  --hx-warn: #93621E;
-  --hx-crit: #AD4840;
-  --hx-info: #506C85;
+/* Canonical DESIGN.md 10-token palette (single source of truth for web/mobile). */
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: #0F1012;
+  --bg-panel: #16181C;
+  --bg-elevated: #1E2127;
+  --fg-primary: #E6E1D8;
+  --fg-muted: #948F86;
+  --border-hairline: #2A2E36;
+  --accent-primary: #E86A24;
+  --state-ok: #4FA870;
+  --state-warn: #D99B26;
+  --state-err: #D94E4E;
 }
-:root[data-theme="dark"]{
-  --hx-canvas: #201A17;
-  --hx-surface: #29211C;
-  --hx-elev: #352920;
-  --hx-border: #554438;
-  --hx-border-strong: #8F7A69;
-  --hx-text: #E9DDD1;
-  --hx-muted: #B9A99A;
-  --hx-primary: #E7A16C;
-  --hx-on-primary: #2A1B10;
-  --hx-primary-text: #E7A16C;
-  --hx-soft: #3A2A1E;
-  --hx-amber: #D8A45E;
-  --hx-copper: #B97850;
-  --hx-ok: #83B99A;
-  --hx-warn: #D9B16D;
-  --hx-crit: #D58B83;
-  --hx-info: #9CAFC1;
+
+[data-theme="warm-light"] {
+  color-scheme: light;
+  --bg-canvas: #F4EFE6;
+  --bg-panel: #EBE4D8;
+  --bg-elevated: #E0D7C7;
+  --fg-primary: #1C1A17;
+  --fg-muted: #5C574F;
+  --border-hairline: #CFC6B6;
+  --accent-primary: #C84F0E;
+  --state-ok: #267A46;
+  --state-warn: #A66F08;
+  --state-err: #B52B2B;
+}
+
+:root {
+  --font-sans: "IBM Plex Sans", "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "IBM Plex Mono", ui-monospace, monospace;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
 }

@@ -17,6 +17,8 @@ mod routes;
 mod server;
 mod sse;
 mod web;
+mod web_pair;
+mod web_sections;
 
 #[cfg(test)]
 mod tests;

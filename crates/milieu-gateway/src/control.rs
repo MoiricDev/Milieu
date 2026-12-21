@@ -143,7 +143,7 @@ pub(crate) fn handle_control_client(
                             || format!("http://{bound_addr}"),
                             |s| s.trim_end_matches('/').to_owned(),
                         );
-                    let pair_url = format!("{base}/pair?ticket={ticket}");
+                    let pair_url = format!("{base}/?code={pair_code}");
                     ControlResponse {
                         ok: true,
                         error: None,

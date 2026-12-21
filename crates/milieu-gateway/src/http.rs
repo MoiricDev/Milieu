@@ -22,6 +22,7 @@ pub(crate) struct HttpRequest {
     pub(crate) session_cookie: Option<String>,
     pub(crate) last_event_id: Option<u64>,
     pub(crate) https_proto: bool,
+    pub(crate) accept_html: bool,
     pub(crate) body: Vec<u8>,
 }
 
@@ -109,6 +110,7 @@ pub(crate) fn read_http_request(
     let mut session_cookie: Option<String> = None;
     let mut last_event_id: Option<u64> = None;
     let mut https_proto = false;
+    let mut accept_html = false;
 
     for (count, line) in lines.enumerate() {
         if count >= MAX_HEADERS {
@@ -158,6 +160,11 @@ pub(crate) fn read_http_request(
                 https_proto = true;
             }
             "x-forwarded-proto" => {}
+            "accept" => {
+                if val.to_ascii_lowercase().contains("text/html") {
+                    accept_html = true;
+                }
+            }
             _ => {}
         }
     }
@@ -195,6 +202,7 @@ pub(crate) fn read_http_request(
         session_cookie,
         last_event_id,
         https_proto,
+        accept_html,
         body,
     })
 }
@@ -245,6 +253,30 @@ pub(crate) fn query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
         }
     }
     None
+}
+
+pub(crate) fn decode_form_value(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < bytes.len() => {
+                if let Ok(val) =
+                    u8::from_str_radix(&raw[i + 1..i + 3], 16)
+                {
+                    out.push(val);
+                    i += 2;
+                } else {
+                    out.push(b'%');
+                }
+            }
+            b => out.push(b),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn find_header_end(buf: &[u8]) -> Option<usize> {
