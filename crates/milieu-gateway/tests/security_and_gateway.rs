@@ -132,7 +132,7 @@ fn host_origin_allowlists_csp_headers_and_zero_passkey_surface() {
     assert!(csp.contains("script-src 'self'"));
     assert!(!csp.contains("'unsafe-inline'"));
     assert_eq!(root_resp.header("X-Content-Type-Options"), Some("nosniff"));
-    assert_eq!(root_resp.header("Referrer-Policy"), Some("no-referrer"));
+    assert_eq!(root_resp.header("Referrer-Policy"), Some("same-origin"));
     assert_eq!(root_resp.header("Cache-Control"), Some("no-store"));
 
     for path in ["/", "/pocket", "/app.js", "/pocket.js"] {
@@ -191,7 +191,7 @@ fn host_origin_allowlists_csp_headers_and_zero_passkey_surface() {
     assert!(set_cookie.contains("Secure"));
     let cookie = extract_session_cookie(&paired);
 
-    // Cross-origin POST -> 403 Forbidden; matching public-origin POST -> 200 OK.
+    // Cross-origin and null-Origin POST -> 403 Forbidden; matching public-origin POST (with or without default :443) -> 200 OK.
     let body = r#"{"request_id":"1","work_item_id":"1","kind":{"type":"steer","text":"hi"}}"#;
     let bad_origin = send_http(
         addr,
@@ -202,10 +202,19 @@ fn host_origin_allowlists_csp_headers_and_zero_passkey_surface() {
     );
     assert_eq!(bad_origin.status, 403);
 
+    let null_origin = send_http(
+        addr,
+        &format!(
+            "POST /api/v1/submit HTTP/1.1\r\nHost: blade.tail1234.ts.net\r\nOrigin: null\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        ),
+    );
+    assert_eq!(null_origin.status, 403);
+
     let ok_origin = send_http(
         addr,
         &format!(
-            "POST /api/v1/submit HTTP/1.1\r\nHost: blade.tail1234.ts.net\r\nOrigin: https://blade.tail1234.ts.net\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "POST /api/v1/submit HTTP/1.1\r\nHost: blade.tail1234.ts.net\r\nOrigin: https://blade.tail1234.ts.net:443\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         ),
     );
