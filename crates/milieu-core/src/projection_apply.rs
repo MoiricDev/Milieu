@@ -36,6 +36,8 @@ pub(crate) fn apply_snapshot_inner(
     proj.head_seq = *snapshot_seq;
     proj.turn_status = *turn_status;
     proj.visible_records = visible_records.clone();
+    proj.committed_turns.clear();
+    proj.turn_cost_uusd = None;
     proj.delta_log.clear();
 
     if let Some(inf) = in_flight {
@@ -219,6 +221,8 @@ pub(crate) fn apply_event_inner(
                 proj.provisional_reasoning.clear();
                 proj.delta_log.clear();
                 proj.turn_cost_uusd = None;
+                proj.visible_records.clear();
+                proj.committed_turns.clear();
             }
             Ok(ProjectionStepOutcome::Applied)
         }

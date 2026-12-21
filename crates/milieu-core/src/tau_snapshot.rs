@@ -129,6 +129,9 @@ pub fn encode_tau_messages_snapshot(projection: &StreamProjection) -> String {
             out.push_str(r#","reasoning":"#);
             push_quoted(&mut out, projection.provisional_reasoning());
         }
+        if let Some(turn_id) = projection.active_turn_id() {
+            out.push_str(&format!(r#","turn_id":{turn_id}"#));
+        }
         out.push_str(r#","provisional":true}"#);
     }
 
