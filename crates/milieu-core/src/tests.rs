@@ -4,6 +4,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use hexcore_protocol::json::Json;
 use hexcore_protocol::{
     ApprovalPayload, ControlCommand, EventPayload, InFlightTurn, ResponseResult, SequencedEvent,
     SoftInterruptSource, StopReason, SubmissionKind, TurnDoneStatus, TurnLifecycleStatus,
@@ -61,9 +62,42 @@ fn snapshot_and_control_switch_update_projection_cleanly() {
             text: String::from("working"),
             reasoning: Some(String::from("think")),
         }),
-        parked: Some(parked_ev),
+        parked: Some(parked_ev.clone()),
     })
     .unwrap();
+
+    let tau_parked = translate_hexcore_event_to_tau(&parked_ev, &proj);
+    assert_eq!(tau_parked.len(), 1);
+    let parked_json = Json::parse(&tau_parked[0]).expect("valid approval_required JSON");
+    assert_eq!(
+        parked_json.field("type").and_then(Json::as_str),
+        Some("approval_required")
+    );
+    assert_eq!(
+        parked_json
+            .field("canonical_args_json")
+            .and_then(Json::as_str),
+        Some(args)
+    );
+    let recomputed = confirm_prompt_digest_hex(
+        parked_json.field("rule_id").and_then(Json::as_str).unwrap(),
+        parked_json
+            .field("tool_name")
+            .and_then(Json::as_str)
+            .unwrap(),
+        parked_json
+            .field("canonical_args_json")
+            .and_then(Json::as_str)
+            .unwrap(),
+        parked_json
+            .field("confirm_prompt")
+            .and_then(Json::as_str)
+            .unwrap(),
+    );
+    assert_eq!(
+        Some(recomputed.as_str()),
+        parked_json.field("digest").and_then(Json::as_str)
+    );
 
     assert_eq!(proj.snapshot_seq(), 5);
     assert_eq!(proj.head_seq(), 5);

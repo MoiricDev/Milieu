@@ -225,6 +225,8 @@ fn encode_turn_parked(
     push_quoted(&mut out, &approval.tool_name);
     out.push_str(r#","rule_id":"#);
     push_quoted(&mut out, &approval.rule_id);
+    out.push_str(r#","canonical_args_json":"#);
+    push_quoted(&mut out, &approval.canonical_args_json);
     out.push_str(r#","confirm_prompt":"#);
     push_quoted(&mut out, &approval.confirm_prompt);
     if let Some(path) = &approval.target_path {
