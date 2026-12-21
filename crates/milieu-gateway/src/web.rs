@@ -27,6 +27,10 @@ pub(crate) fn lookup_static_asset(path: &str) -> Option<StaticAsset> {
             content_type: "application/javascript; charset=utf-8",
             bytes: include_bytes!("../assets/app.js"),
         }),
+        "/ui_machine.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/ui_machine.js"),
+        }),
         "/pocket.js" => Some(StaticAsset {
             content_type: "application/javascript; charset=utf-8",
             bytes: include_bytes!("../assets/pocket.js"),
@@ -110,6 +114,7 @@ pub(crate) fn render_home_html(
     push_head(&mut html, "Milieu Workbench");
     html.push_str("<body><div class=\"wb-shell\">");
     push_topbar(&mut html, wid, turn_status, is_home);
+    html.push_str("<div id=\"wb-error-banner\" class=\"banner banner-err wb-global-banner\" hidden><span id=\"wb-error-txt\" class=\"mono meta\"></span><button type=\"button\" class=\"btn-ghost\" data-clear-error=\"1\" aria-label=\"Dismiss error\">✕</button></div>");
     html.push_str("<div class=\"wb-grid\">");
     push_sessions_rail(&mut html, wid, turn_status, sessions, is_home);
     if is_home {
@@ -119,8 +124,8 @@ pub(crate) fn render_home_html(
     }
     push_inspector(&mut html, wid, cursor_seq, turn_status, is_home);
     html.push_str("</div>");
-    push_mobile_nav_and_dialogs(&mut html, turn_status);
-    html.push_str("<script src=\"/pocket.js\" defer></script><script src=\"/app.js\" defer></script></div></body></html>");
+    push_mobile_nav_and_dialogs(&mut html, turn_status, is_home);
+    html.push_str("<script src=\"/pocket.js?v=5\" defer></script><script src=\"/ui_machine.js?v=5\" defer></script><script src=\"/app.js?v=5\" defer></script></div></body></html>");
     html
 }
 

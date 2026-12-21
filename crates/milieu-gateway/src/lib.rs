@@ -15,11 +15,13 @@ mod policy;
 mod qr;
 mod routes;
 mod server;
+mod session_routes;
 mod sse;
 mod telemetry;
 mod web;
 mod web_pair;
 mod web_sections;
+mod web_settings;
 
 #[cfg(test)]
 mod tests;

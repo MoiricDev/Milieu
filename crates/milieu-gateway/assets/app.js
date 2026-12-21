@@ -1,7 +1,8 @@
-/* Milieu Workbench client behavior (zero inline styles, CSP-clean). */
+/* Milieu Workbench client driven by pure Sans-I/O MilieuSM state machines (zero inline styles). */
 (function () {
   'use strict';
 
+  var SM = window.MilieuSM;
   var root = document.documentElement;
   var streamEl = document.getElementById('wb-stream');
   var diffViewEl = document.getElementById('wb-diff-view');
@@ -18,52 +19,75 @@
   var statusLabel = document.getElementById('wb-status-label');
   var turnStateEl = document.getElementById('wb-turn-state');
 
-  var view = root.getAttribute('data-view') || 'session';
-  var isHome = view === 'home';
-  var wid = root.getAttribute('data-work-item-id') || '1';
+  var savedTheme = 'dark';
+  try { savedTheme = localStorage.getItem('milieu-theme') || 'dark'; } catch (_) {}
+  if (savedTheme !== 'dark' && savedTheme !== 'warm-light') savedTheme = 'dark';
+
+  var state = SM.createInitialState({
+    view: root.getAttribute('data-view') || 'session',
+    wid: root.getAttribute('data-work-item-id') || '1',
+    turnStatus: root.getAttribute('data-turn-status') || 'idle',
+    theme: savedTheme
+  });
   var cursorSeq = Number(root.getAttribute('data-cursor-seq') || '0');
-  var activeLane = 'immediate';
   var observedFiles = new Set();
   var activeAnchor = '';
   var lastSessions = [];
+  var lastModels = [];
+  var activeModelId = '';
   var localReqSeq = 0;
+  var hadDisconnect = false;
 
   var activeArticle = null;
   var activeTurnId = null;
   var activeRawText = '';
   var activeRawReasoning = '';
 
-  function saveTheme(mode) {
-    root.setAttribute('data-theme', mode);
-    try { localStorage.setItem('milieu-theme', mode); } catch (_) {}
+  function dispatch(action) {
+    state = SM.reduce(state, action);
+    syncChrome();
+    return state;
+  }
+
+  function syncChrome() {
+    root.setAttribute('data-theme', state.theme);
+    try { localStorage.setItem('milieu-theme', state.theme); } catch (_) {}
     document.querySelectorAll('[data-theme-toggle]').forEach(function (b) {
-      b.textContent = mode === 'dark' ? 'Obsidian' : 'Paper';
+      b.textContent = state.theme === 'dark' ? 'Obsidian' : 'Paper';
     });
-  }
-
-  (function initTheme() {
-    var saved = 'dark';
-    try { saved = localStorage.getItem('milieu-theme') || 'dark'; } catch (_) {}
-    if (saved !== 'dark' && saved !== 'warm-light') saved = 'dark';
-    saveTheme(saved);
-  })();
-
-  function showError(msg) {
     if (errorBar && errorTxt) {
-      errorTxt.textContent = String(msg || 'Request failed');
-      errorBar.hidden = false;
-    } else if (statusLabel) {
-      statusLabel.textContent = String(msg || 'error');
+      errorTxt.textContent = state.error;
+      errorBar.hidden = !state.error;
     }
-  }
-
-  function clearError() {
-    if (errorBar) errorBar.hidden = true;
-  }
-
-  function setStatus(txt) {
-    if (statusLabel) statusLabel.textContent = txt;
-    if (turnStateEl) turnStateEl.textContent = txt;
+    if (statusLabel) statusLabel.textContent = state.turnStatus;
+    if (turnStateEl) turnStateEl.textContent = state.turnStatus;
+    if (stopBtn) stopBtn.hidden = !state.showStop;
+    if (connLed) {
+      connLed.className = 'led ' + (state.connState === 'reconnecting' ? 'led-warn' : (state.parked ? 'led-warn' : 'led-ok'));
+    }
+    document.querySelectorAll('[data-lane]').forEach(function (b) {
+      b.classList.toggle('is-active', b.getAttribute('data-lane') === state.lane);
+    });
+    document.querySelectorAll('[data-new-session]').forEach(function (b) {
+      var busy = state.sessionOp === 'creating';
+      b.disabled = busy;
+      if (busy) {
+        if (!b.getAttribute('data-orig-label')) b.setAttribute('data-orig-label', b.textContent);
+        b.textContent = 'Creating…';
+      } else if (b.getAttribute('data-orig-label')) {
+        b.textContent = b.getAttribute('data-orig-label');
+      }
+    });
+    document.querySelectorAll('[data-setting-status]').forEach(function (el) {
+      el.textContent = state.settingNotice;
+    });
+    document.querySelectorAll('[data-nobars-wrap]').forEach(function (el) {
+      var show = state.posturePending === 'no-bars' || state.confirmedNobars;
+      el.hidden = !show;
+    });
+    document.querySelectorAll('[data-confirm-nobars]').forEach(function (cb) {
+      cb.checked = state.confirmedNobars;
+    });
   }
 
   function isNearBottom() {
@@ -83,22 +107,17 @@
 
   function activeSessionWid() {
     var act = lastSessions.find(function (s) { return s.active; });
-    return act ? String(act.work_item_id) : wid;
+    return act ? String(act.work_item_id) : state.wid;
   }
 
-  function submitOpRaw(targetWid, kindObj) {
-    return fetch('/api/v1/submit', {
+  function postJson(url, payload) {
+    return fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        request_id: nextReqId(),
-        work_item_id: String(targetWid),
-        kind: kindObj
-      })
+      body: JSON.stringify(payload)
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (data) {
-        var ok = r.ok && data.ok !== false;
-        return { ok: ok, status: r.status, data: data };
+        return { ok: r.ok && data.ok !== false, status: r.status, data: data };
       });
     }).catch(function (err) {
       return { ok: false, status: 0, data: { error: { detail: String(err) } } };
@@ -106,25 +125,24 @@
   }
 
   function submitOp(kindObj, targetWidOverride) {
-    var target = targetWidOverride ? String(targetWidOverride) : wid;
-    return submitOpRaw(target, kindObj).then(function (res) {
+    var target = targetWidOverride ? String(targetWidOverride) : state.wid;
+    var payload = { request_id: nextReqId(), work_item_id: target, kind: kindObj };
+    return postJson('/api/v1/submit', payload).then(function (res) {
       if (res.ok) return res;
       var code = res.data && res.data.error ? res.data.error.code : '';
       if (code === 'inactive_work_item') {
-        var sess = lastSessions.find(function (s) { return String(s.work_item_id) === String(target); });
-        var curActive = (res.data.error && res.data.error.active_work_item_id) || activeSessionWid();
-        if (sess && sess.name && String(curActive) !== String(target)) {
-          return submitOpRaw(curActive, {
-            type: 'control',
-            command: { op: 'session_switch', name: sess.name }
-          }).then(function (sw) {
-            if (!sw.ok) return sw;
-            return submitOpRaw(target, kindObj);
-          });
-        }
+        return postJson('/api/v1/sessions/switch', { work_item_id: target }).then(function (sw) {
+          if (!sw.ok) return sw;
+          payload.request_id = nextReqId();
+          return postJson('/api/v1/submit', payload);
+        });
       }
       return res;
     });
+  }
+
+  function errDetail(res, fallback) {
+    return (res.data && res.data.error && res.data.error.detail) || (fallback + ' (HTTP ' + res.status + ')');
   }
 
   function appendInlineMd(parent, text) {
@@ -134,15 +152,9 @@
     while ((m = re.exec(text)) !== null) {
       if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
       var tok = m[0];
-      if (tok.startsWith('**')) {
-        var strong = document.createElement('strong');
-        strong.textContent = tok.slice(2, -2);
-        parent.appendChild(strong);
-      } else {
-        var code = document.createElement('code');
-        code.textContent = tok.slice(1, -1);
-        parent.appendChild(code);
-      }
+      var el = document.createElement(tok.startsWith('**') ? 'strong' : 'code');
+      el.textContent = tok.startsWith('**') ? tok.slice(2, -2) : tok.slice(1, -1);
+      parent.appendChild(el);
       last = re.lastIndex;
     }
     if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
@@ -157,10 +169,7 @@
       if (line.trim().startsWith('```')) {
         var codeLines = [];
         i += 1;
-        while (i < lines.length && !lines[i].trim().startsWith('```')) {
-          codeLines.push(lines[i]);
-          i += 1;
-        }
+        while (i < lines.length && !lines[i].trim().startsWith('```')) { codeLines.push(lines[i]); i += 1; }
         i += 1;
         var pre = document.createElement('pre');
         var codeEl = document.createElement('code');
@@ -206,8 +215,7 @@
   }
 
   function removeEmptyBanner() {
-    if (!streamEl) return;
-    var empty = streamEl.querySelector('.wb-empty');
+    var empty = streamEl ? streamEl.querySelector('.wb-empty') : null;
     if (empty) empty.remove();
   }
 
@@ -233,11 +241,7 @@
     if (activeArticle && String(activeTurnId) === String(turnId)) return activeArticle;
     removeEmptyBanner();
     var existing = streamEl.querySelector('.msg-asst[data-streaming="true"]');
-    if (existing) {
-      activeArticle = existing;
-      activeTurnId = turnId;
-      return existing;
-    }
+    if (existing) { activeArticle = existing; activeTurnId = turnId; return existing; }
     var art = document.createElement('article');
     art.className = 'msg msg-asst';
     art.setAttribute('data-streaming', 'true');
@@ -259,7 +263,7 @@
     return art;
   }
 
-  function sealStreamingArticle(finalStatus) {
+  function sealStreamingArticle() {
     if (!activeArticle) {
       var found = streamEl ? streamEl.querySelector('.msg-asst[data-streaming="true"]') : null;
       if (!found) return;
@@ -268,11 +272,7 @@
       activeRawText = bodyExisting ? (bodyExisting.textContent || '') : '';
     }
     var body = activeArticle.querySelector('[data-role="body"]');
-    if (body) {
-      body.textContent = '';
-      body.appendChild(formatMarkdown(activeRawText));
-      body.setAttribute('data-md-done', '1');
-    }
+    if (body) { body.textContent = ''; body.appendChild(formatMarkdown(activeRawText)); body.setAttribute('data-md-done', '1'); }
     var hdr = activeArticle.querySelector('.meta');
     if (hdr) hdr.textContent = 'Assistant';
     var thSum = activeArticle.querySelector('[data-role="thinking"] summary span');
@@ -282,7 +282,6 @@
     activeTurnId = null;
     activeRawText = '';
     activeRawReasoning = '';
-    setStatus(finalStatus || 'sealed');
   }
 
   function upsertToolCard(p) {
@@ -304,14 +303,11 @@
       var prev = document.createElement('span');
       prev.className = 'meta mono tool-preview';
       prev.setAttribute('data-role', 'preview');
-      sum.appendChild(glyph);
-      sum.appendChild(name);
-      sum.appendChild(prev);
+      sum.appendChild(glyph); sum.appendChild(name); sum.appendChild(prev);
       var det = document.createElement('div');
       det.className = 'tool-detail mono meta';
       det.setAttribute('data-role', 'detail');
-      card.appendChild(sum);
-      card.appendChild(det);
+      card.appendChild(sum); card.appendChild(det);
       streamEl.appendChild(card);
     }
     var g = card.querySelector('[data-role="glyph"]');
@@ -337,14 +333,13 @@
       if (seqEl) seqEl.textContent = String(cursorSeq);
     }
     var p = (msg && msg.payload) ? msg.payload : msg;
+    dispatch({ type: 'SSE_EVENT', event: p });
     var kind = p.type || '';
     if (kind === 'turn_started') {
-      clearError();
-      setStatus('active');
       ensureStreamingArticle(p.turn_id);
-    } else if (kind === 'reasoning_delta') {
+    } else if (kind === 'reasoning_delta' && p.delta) {
       var artR = ensureStreamingArticle(p.turn_id);
-      if (artR && p.delta) {
+      if (artR) {
         activeRawReasoning += String(p.delta);
         var th = artR.querySelector('[data-role="thinking"]');
         if (!th) {
@@ -359,18 +354,16 @@
           s.appendChild(st);
           var d = document.createElement('div');
           d.className = 'tool-detail mono meta';
-          th.appendChild(s);
-          th.appendChild(d);
-          var bRef = artR.querySelector('[data-role="body"]');
-          artR.insertBefore(th, bRef || null);
+          th.appendChild(s); th.appendChild(d);
+          artR.insertBefore(th, artR.querySelector('[data-role="body"]') || null);
         }
         var det = th.querySelector('.tool-detail');
         if (det) det.textContent = activeRawReasoning;
         scrollToBottom(false);
       }
-    } else if (kind === 'text_delta') {
+    } else if (kind === 'text_delta' && p.delta) {
       var artT = ensureStreamingArticle(p.turn_id);
-      if (artT && p.delta) {
+      if (artT) {
         var near = isNearBottom();
         activeRawText += String(p.delta);
         var b = artT.querySelector('[data-role="body"]');
@@ -389,23 +382,19 @@
       var tEl = document.getElementById('wb-tokens');
       var kEl = document.getElementById('wb-kv');
       var cEl = document.getElementById('wb-cost');
-      var barEl = document.getElementById('wb-kv-bar');
       var topEl = document.getElementById('wb-top-telemetry');
-      var tok = p.total_tokens || 0;
-      var kv = p.kv_total_pct || 0;
+      var tok = state.telemetry.tokens != null ? state.telemetry.tokens : 0;
+      var kv = state.telemetry.kvPct != null ? state.telemetry.kvPct : 0;
       if (tEl) tEl.textContent = String(tok);
       if (kEl) kEl.textContent = String(kv) + '%';
-      if (cEl && p.turn_cost_uusd != null) cEl.textContent = '$' + (p.turn_cost_uusd / 1000000).toFixed(4);
+      if (cEl && state.telemetry.costUusd != null) cEl.textContent = '$' + (state.telemetry.costUusd / 1000000).toFixed(4);
       if (topEl) topEl.textContent = tok + ' tok · KV ' + kv + '%';
-      if (barEl) barEl.setAttribute('aria-valuenow', String(kv));
-    } else if (kind === 'turn_done') {
-      sealStreamingArticle(p.status || 'sealed');
-      loadSessions();
-    } else if (kind === 'turn_stopped') {
-      sealStreamingArticle('stopped');
+    } else if (kind === 'turn_done' || kind === 'turn_stopped') {
+      sealStreamingArticle();
       loadSessions();
     } else if (kind === 'control_applied') {
       loadSessions();
+      loadModels();
     } else if (kind === 'turn_parked') {
       var dot = document.getElementById('wb-diff-dot');
       if (dot) dot.hidden = false;
@@ -413,40 +402,16 @@
     }
   }
 
-  function buildSessionLink(s, showActive) {
-    var link = document.createElement('a');
-    link.href = '/?work_item_id=' + encodeURIComponent(String(s.work_item_id));
-    var isActive = showActive && !isHome && String(s.work_item_id) === String(wid);
-    link.className = 'sess-row' + (isActive ? ' is-active' : '');
-    var ledCls = s.turn_status === 'parked' ? 'led-warn' : (s.turn_status === 'active' ? 'led-ok' : 'led-muted');
-    var info = document.createElement('span');
-    info.className = 'sess-info';
-    var name = document.createElement('span');
-    name.className = 'sess-name';
-    name.textContent = s.name || ('session-' + s.work_item_id);
-    var meta = document.createElement('span');
-    meta.className = 'meta mono num';
-    meta.textContent = '#' + s.work_item_id + ' · ' + (s.turn_status || 'idle');
-    info.appendChild(name);
-    info.appendChild(meta);
-    var led = document.createElement('span');
-    led.className = 'led ' + ledCls;
-    link.appendChild(info);
-    link.appendChild(led);
-    return link;
-  }
-
   function renderSessions() {
     var countEl = document.getElementById('wb-sess-count');
     if (countEl) countEl.textContent = String(lastSessions.length);
-    var targets = [
+    [
       { id: 'wb-sessions-list', empty: 'No sessions yet.', active: true },
       { id: 'wb-mobile-sessions', empty: 'No sessions yet.', active: true },
       { id: 'wb-home-sessions', empty: 'No sessions yet.', active: false },
       { id: 'wb-runs-list', empty: 'No runs yet.', active: true },
       { id: 'wb-mobile-runs', empty: 'No runs yet.', active: true }
-    ];
-    targets.forEach(function (t) {
+    ].forEach(function (t) {
       var el = document.getElementById(t.id);
       if (!el) return;
       el.textContent = '';
@@ -457,67 +422,128 @@
         el.appendChild(note);
         return;
       }
-      lastSessions.forEach(function (s) { el.appendChild(buildSessionLink(s, t.active)); });
+      lastSessions.forEach(function (s) {
+        var link = document.createElement('a');
+        link.href = '/?work_item_id=' + encodeURIComponent(String(s.work_item_id));
+        var isAct = t.active && state.view !== 'home' && String(s.work_item_id) === state.wid;
+        link.className = 'sess-row' + (isAct ? ' is-active' : '');
+        var ledCls = s.turn_status === 'parked' ? 'led-warn' : (s.turn_status === 'active' ? 'led-ok' : 'led-muted');
+        var info = document.createElement('span');
+        info.className = 'sess-info';
+        var nm = document.createElement('span');
+        nm.className = 'sess-name';
+        nm.textContent = s.name || ('session-' + s.work_item_id);
+        var mt = document.createElement('span');
+        mt.className = 'meta mono num';
+        mt.textContent = '#' + s.work_item_id + ' · ' + (s.turn_status || 'idle');
+        info.appendChild(nm); info.appendChild(mt);
+        var led = document.createElement('span');
+        led.className = 'led ' + ledCls;
+        link.appendChild(info); link.appendChild(led);
+        el.appendChild(link);
+      });
     });
-  }
-
-  function extractSessions(data) {
-    if (!data) return [];
-    if (Array.isArray(data.sessions)) return data.sessions;
-    if (data.result && Array.isArray(data.result.sessions)) return data.result.sessions;
-    return [];
   }
 
   function loadSessions() {
     return fetch('/api/v1/sessions')
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (data) {
-        if (data) { lastSessions = extractSessions(data); renderSessions(); }
+        if (data) {
+          lastSessions = Array.isArray(data.sessions) ? data.sessions : ((data.result && Array.isArray(data.result.sessions)) ? data.result.sessions : []);
+          renderSessions();
+        }
         return lastSessions;
       })
       .catch(function () { return lastSessions; });
   }
 
-  function pollForNewSession(known, name, triesLeft) {
-    return loadSessions().then(function (list) {
-      var created = list.find(function (s) { return s.name === name; })
-        || list.find(function (s) { return !known.has(String(s.work_item_id)); });
-      if (created && created.work_item_id != null) {
-        window.location.href = '/?work_item_id=' + encodeURIComponent(String(created.work_item_id));
+  function renderModels() {
+    document.querySelectorAll('[data-setting="model"]').forEach(function (sel) {
+      sel.textContent = '';
+      if (!lastModels.length) {
+        var opt0 = document.createElement('option');
+        opt0.value = '';
+        opt0.textContent = 'No models reported';
+        sel.appendChild(opt0);
         return;
       }
-      if (triesLeft <= 1) {
-        showError('Session created but did not appear in list yet. Refresh to view.');
-        return;
-      }
-      return new Promise(function (resolve) { setTimeout(resolve, 150); })
-        .then(function () { return pollForNewSession(known, name, triesLeft - 1); });
+      lastModels.forEach(function (m) {
+        var opt = document.createElement('option');
+        opt.value = m.model_id;
+        var label = String(m.display_name || m.model_id).split('/').pop();
+        if (m.context_window) label += ' (' + Math.round(m.context_window / 1024) + 'k)';
+        opt.textContent = label;
+        opt.selected = m.model_id === activeModelId;
+        sel.appendChild(opt);
+      });
     });
   }
 
+  function loadModels() {
+    return fetch('/api/v1/models')
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        if (data && Array.isArray(data.models)) {
+          lastModels = data.models;
+          activeModelId = data.active_model_id || '';
+          renderModels();
+        }
+      })
+      .catch(function () {});
+  }
+
   function createNewSession() {
-    clearError();
-    loadSessions().then(function (curList) {
-      var known = new Set(curList.map(function (s) { return String(s.work_item_id); }));
-      var stamp = new Date().toISOString().slice(11, 19).replace(/:/g, '');
-      var name = 'session-' + stamp + '-' + String((++localReqSeq) % 100);
-      var target = activeSessionWid();
-      submitOp({ type: 'control', command: { op: 'session_new', name: name } }, target)
-        .then(function (res) {
-          if (!res.ok) {
-            var d = res.data && res.data.error ? res.data.error.detail : '';
-            showError(d || ('Failed to create session (HTTP ' + res.status + ')'));
-            return;
-          }
-          pollForNewSession(known, name, 10);
-        });
+    if (state.sessionOp !== 'idle') return;
+    dispatch({ type: 'SESSION_CREATE_START' });
+    postJson('/api/v1/sessions/new', {}).then(function (res) {
+      if (!res.ok || !res.data || !res.data.work_item_id) {
+        dispatch({ type: 'SESSION_CREATE_ERR', message: errDetail(res, 'Failed to create session') });
+        return;
+      }
+      dispatch({ type: 'SESSION_CREATE_OK', wid: res.data.work_item_id });
+      window.location.href = '/?work_item_id=' + encodeURIComponent(String(res.data.work_item_id));
     });
+  }
+
+  function applySetting(setting, value) {
+    dispatch({ type: 'SETTING_APPLY_START', setting: setting, value: value });
+    if (setting === 'posture' && value === 'no-bars' && !state.confirmedNobars) return;
+    var cmd;
+    if (setting === 'model') cmd = { op: 'switch_model', model_id: value };
+    else if (setting === 'reasoning') cmd = { op: 'set_reasoning', effort: value };
+    else if (setting === 'posture') cmd = { op: 'set_posture', posture: value, confirmed_nobars: value === 'no-bars' && state.confirmedNobars };
+    else return;
+
+    document.querySelectorAll('[data-setting="' + setting + '"]').forEach(function (el) { el.value = value; });
+    submitOp({ type: 'control', command: cmd }, activeSessionWid()).then(function (res) {
+      if (!res.ok) dispatch({ type: 'SETTING_APPLY_ERR', message: errDetail(res, 'Failed to update ' + setting) });
+      else {
+        if (setting === 'model') activeModelId = value;
+        dispatch({ type: 'SETTING_APPLY_OK', notice: 'Saved ' + setting + ': ' + value.split('/').pop() });
+      }
+    });
+  }
+
+  function openSingleDialog(id) {
+    document.querySelectorAll('dialog[open]').forEach(function (d) { if (d.id !== id && d.close) d.close(); });
+    var dlg = document.getElementById(id);
+    if (!dlg || !dlg.showModal) return;
+    if (id === 'dlg-palette') { collectObservedFiles(); renderPalette(); }
+    if (id === 'dlg-inspector') {
+      var src = document.querySelector('[data-ipanel="trace"]');
+      var dst = document.getElementById('wb-mobile-trace');
+      if (src && dst) dst.innerHTML = src.innerHTML;
+    }
+    if (id === 'dlg-sessions' || id === 'dlg-runs') loadSessions();
+    if (id === 'dlg-settings') loadModels();
+    dispatch({ type: 'DIALOG_OPEN', id: id });
+    dlg.showModal();
   }
 
   function collectObservedFiles() {
     document.querySelectorAll('[data-steer-anchor]').forEach(function (el) {
-      var raw = el.getAttribute('data-steer-anchor') || '';
-      var clean = raw.split(':L')[0];
+      var clean = (el.getAttribute('data-steer-anchor') || '').split(':L')[0];
       if (clean.startsWith('@')) observedFiles.add(clean);
     });
   }
@@ -528,77 +554,85 @@
     var items = [
       { label: '/new', hint: 'session', run: createNewSession },
       { label: '/home', hint: 'view', run: function () { window.location.href = '/'; } },
-      { label: '/steer', hint: 'lane', run: function () { setLane('steer'); } },
-      { label: '/immediate', hint: 'lane', run: function () { setLane('immediate'); } },
-      { label: '/followup', hint: 'lane', run: function () { setLane('followup'); } },
-      { label: '/theme', hint: 'toggle', run: function () { saveTheme(root.getAttribute('data-theme') === 'dark' ? 'warm-light' : 'dark'); } }
+      { label: '/settings', hint: 'dialog', run: function () { openSingleDialog('dlg-settings'); } },
+      { label: '/steer', hint: 'lane', run: function () { dispatch({ type: 'SET_LANE', lane: 'steer' }); } },
+      { label: '/immediate', hint: 'lane', run: function () { dispatch({ type: 'SET_LANE', lane: 'immediate' }); } },
+      { label: '/followup', hint: 'lane', run: function () { dispatch({ type: 'SET_LANE', lane: 'followup' }); } },
+      { label: '/theme', hint: 'toggle', run: function () { dispatch({ type: 'SET_THEME', theme: state.theme === 'dark' ? 'warm-light' : 'dark' }); } }
     ];
     observedFiles.forEach(function (f) {
-      items.push({ label: f, hint: 'file', run: function () {
-        if (inputEl) { inputEl.value = (inputEl.value ? inputEl.value + ' ' : '') + f + ' '; inputEl.focus(); }
-      } });
+      items.push({ label: f, hint: 'file', run: function () { if (inputEl) { inputEl.value = (inputEl.value ? inputEl.value + ' ' : '') + f + ' '; inputEl.focus(); } } });
     });
     paletteList.textContent = '';
     items.filter(function (it) { return !q || it.label.toLowerCase().includes(q); }).forEach(function (it) {
       var b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'palette-item';
-      var l = document.createElement('span');
-      l.className = 'mono';
-      l.textContent = it.label;
-      var h = document.createElement('span');
-      h.className = 'meta mono';
-      h.textContent = it.hint;
-      b.appendChild(l);
-      b.appendChild(h);
+      b.type = 'button'; b.className = 'palette-item';
+      var l = document.createElement('span'); l.className = 'mono'; l.textContent = it.label;
+      var h = document.createElement('span'); h.className = 'meta mono'; h.textContent = it.hint;
+      b.appendChild(l); b.appendChild(h);
       b.addEventListener('click', function () {
-        var dlg = document.getElementById('dlg-palette');
-        if (dlg && dlg.close) dlg.close();
+        var d = document.getElementById('dlg-palette');
+        if (d && d.close) d.close();
+        dispatch({ type: 'DIALOG_CLOSE', id: 'dlg-palette' });
         it.run();
       });
       paletteList.appendChild(b);
     });
   }
 
-  function setLane(lane) {
-    activeLane = lane;
-    document.querySelectorAll('[data-lane]').forEach(function (b) {
-      b.classList.toggle('is-active', b.getAttribute('data-lane') === lane);
-    });
-  }
-
-  function syncMobileTrace() {
-    var src = document.querySelector('[data-ipanel="trace"]');
-    var dst = document.getElementById('wb-mobile-trace');
-    if (src && dst) dst.innerHTML = src.innerHTML;
-  }
+  document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (!t) return;
+    if (t.hasAttribute('data-confirm-nobars')) {
+      dispatch({ type: 'SETTING_CONFIRM_NOBARS', checked: t.checked });
+      if (t.checked && state.posturePending === 'no-bars') applySetting('posture', 'no-bars');
+    } else if (t.hasAttribute('data-setting')) {
+      applySetting(t.getAttribute('data-setting'), t.value);
+    }
+  });
 
   document.addEventListener('click', function (e) {
     var t = e.target.closest('button, [data-steer-anchor]');
     if (!t) return;
     if (t.hasAttribute('data-theme-toggle')) {
-      saveTheme(root.getAttribute('data-theme') === 'dark' ? 'warm-light' : 'dark');
+      dispatch({ type: 'SET_THEME', theme: state.theme === 'dark' ? 'warm-light' : 'dark' });
     } else if (t.hasAttribute('data-new-session')) {
       createNewSession();
     } else if (t.hasAttribute('data-clear-error')) {
-      clearError();
+      dispatch({ type: 'CLEAR_ERROR' });
     } else if (t.hasAttribute('data-lane')) {
-      setLane(t.getAttribute('data-lane'));
+      dispatch({ type: 'SET_LANE', lane: t.getAttribute('data-lane') });
+    } else if (t.hasAttribute('data-compact-zone2')) {
+      var pct = Number(t.getAttribute('data-compact-zone2') || '50');
+      dispatch({ type: 'SETTING_APPLY_START', setting: 'compact', value: String(pct) });
+      submitOp({ type: 'control', command: { op: 'compact_zone2', target_pct: pct } }, activeSessionWid()).then(function (r) {
+        if (r.ok) dispatch({ type: 'SETTING_APPLY_OK', notice: 'Compacted context' });
+        else dispatch({ type: 'SETTING_APPLY_ERR', message: errDetail(r, 'Compact failed') });
+      });
+    } else if (t.hasAttribute('data-undo-turn')) {
+      dispatch({ type: 'SETTING_APPLY_START', setting: 'undo', value: '1' });
+      submitOp({ type: 'control', command: { op: 'undo_turn' } }, activeSessionWid()).then(function (r) {
+        if (r.ok) window.location.reload();
+        else dispatch({ type: 'SETTING_APPLY_ERR', message: errDetail(r, 'Undo failed') });
+      });
     } else if (t.hasAttribute('data-itab')) {
       var tab = t.getAttribute('data-itab');
+      if (tab === 'settings') loadModels();
       document.querySelectorAll('[data-itab]').forEach(function (b) {
         var on = b.getAttribute('data-itab') === tab;
         b.classList.toggle('is-active', on);
         b.setAttribute('aria-selected', on ? 'true' : 'false');
       });
-      document.querySelectorAll('[data-ipanel]').forEach(function (p) {
-        p.hidden = p.getAttribute('data-ipanel') !== tab;
-      });
+      document.querySelectorAll('[data-ipanel]').forEach(function (p) { p.hidden = p.getAttribute('data-ipanel') !== tab; });
     } else if (t.hasAttribute('data-mtab')) {
       var mode = t.getAttribute('data-mtab');
-      document.querySelectorAll('[data-mtab]').forEach(function (b) {
-        b.classList.toggle('is-active', b.getAttribute('data-mtab') === mode);
-      });
+      if (state.view === 'home' && mode === 'stream') {
+        if (lastSessions.length) window.location.href = '/?work_item_id=' + encodeURIComponent(activeSessionWid());
+        else openSingleDialog('dlg-sessions');
+        return;
+      }
+      dispatch({ type: 'MOBILE_TAB_SELECT', tab: mode });
+      document.querySelectorAll('[data-mtab]').forEach(function (b) { b.classList.toggle('is-active', b.getAttribute('data-mtab') === mode); });
       if (streamEl && diffViewEl) {
         var showDiff = mode === 'diff';
         streamEl.hidden = showDiff;
@@ -609,50 +643,34 @@
         }
       }
     } else if (t.hasAttribute('data-open-dialog')) {
-      var id = t.getAttribute('data-open-dialog');
-      var dlg = document.getElementById(id);
-      if (id === 'dlg-palette') { collectObservedFiles(); renderPalette(); }
-      if (id === 'dlg-inspector') syncMobileTrace();
-      if (id === 'dlg-sessions' || id === 'dlg-runs') loadSessions();
-      if (dlg && dlg.showModal) dlg.showModal();
+      openSingleDialog(t.getAttribute('data-open-dialog'));
     } else if (t.hasAttribute('data-close-dialog')) {
-      var cdlg = document.getElementById(t.getAttribute('data-close-dialog'));
+      var cid = t.getAttribute('data-close-dialog');
+      var cdlg = document.getElementById(cid);
       if (cdlg && cdlg.close) cdlg.close();
+      dispatch({ type: 'DIALOG_CLOSE', id: cid });
     } else if (t.hasAttribute('data-clear-anchor')) {
       activeAnchor = '';
       if (anchorBar) anchorBar.hidden = true;
     } else if (t.hasAttribute('data-steer-anchor')) {
       activeAnchor = t.getAttribute('data-steer-anchor') || '';
       if (anchorTxt && anchorBar) { anchorTxt.textContent = activeAnchor; anchorBar.hidden = false; }
-      setLane('steer');
+      dispatch({ type: 'SET_LANE', lane: 'steer' });
       if (inputEl) inputEl.focus();
     } else if (t.hasAttribute('data-approve')) {
-      submitOp({
-        type: 'resolve_park',
-        turn_id: Number(t.getAttribute('data-approve')),
-        expected_seq: Number(t.getAttribute('data-seq')),
-        approved: true,
-        approved_digest: t.getAttribute('data-digest') || '',
-        scope: 'once'
-      }).then(function (r) { if (r.ok) window.location.reload(); else showError('Approve failed'); });
+      submitOp({ type: 'resolve_park', turn_id: Number(t.getAttribute('data-approve')), expected_seq: Number(t.getAttribute('data-seq')), approved: true, approved_digest: t.getAttribute('data-digest') || '', scope: 'once' }).then(function (r) {
+        if (r.ok) window.location.reload(); else dispatch({ type: 'TURN_SUBMIT_ERR', message: errDetail(r, 'Approve failed') });
+      });
     } else if (t.hasAttribute('data-approve-session')) {
-      var scope = t.getAttribute('data-scope');
-      if (!scope) return;
-      submitOp({
-        type: 'resolve_park',
-        turn_id: Number(t.getAttribute('data-approve-session')),
-        expected_seq: Number(t.getAttribute('data-seq')),
-        approved: true,
-        approved_digest: t.getAttribute('data-digest') || '',
-        scope: scope
-      }).then(function (r) { if (r.ok) window.location.reload(); else showError('Approve failed'); });
+      var sc = t.getAttribute('data-scope');
+      if (!sc) return;
+      submitOp({ type: 'resolve_park', turn_id: Number(t.getAttribute('data-approve-session')), expected_seq: Number(t.getAttribute('data-seq')), approved: true, approved_digest: t.getAttribute('data-digest') || '', scope: sc }).then(function (r) {
+        if (r.ok) window.location.reload(); else dispatch({ type: 'TURN_SUBMIT_ERR', message: errDetail(r, 'Approve failed') });
+      });
     } else if (t.hasAttribute('data-reject')) {
-      submitOp({
-        type: 'resolve_park',
-        turn_id: Number(t.getAttribute('data-reject')),
-        expected_seq: Number(t.getAttribute('data-seq')),
-        approved: false
-      }).then(function (r) { if (r.ok) window.location.reload(); else showError('Deny failed'); });
+      submitOp({ type: 'resolve_park', turn_id: Number(t.getAttribute('data-reject')), expected_seq: Number(t.getAttribute('data-seq')), approved: false }).then(function (r) {
+        if (r.ok) window.location.reload(); else dispatch({ type: 'TURN_SUBMIT_ERR', message: errDetail(r, 'Deny failed') });
+      });
     } else if (t.hasAttribute('data-hunk-prev') || t.hasAttribute('data-hunk-next')) {
       var deck = t.closest('[data-hunk-deck]');
       if (!deck) return;
@@ -660,9 +678,7 @@
       var idx = Number(deck.getAttribute('data-hunk-idx') || '0');
       var next = t.hasAttribute('data-hunk-next') ? (idx + 1) % count : (idx - 1 + count) % count;
       deck.setAttribute('data-hunk-idx', String(next));
-      deck.querySelectorAll('[data-hunk-slide]').forEach(function (s) {
-        s.hidden = Number(s.getAttribute('data-hunk-slide')) !== next;
-      });
+      deck.querySelectorAll('[data-hunk-slide]').forEach(function (s) { s.hidden = Number(s.getAttribute('data-hunk-slide')) !== next; });
       var ctr = deck.querySelector('[data-hunk-counter]');
       if (ctr) ctr.textContent = (next + 1) + ' / ' + count;
     }
@@ -670,7 +686,9 @@
 
   if (paletteIn) paletteIn.addEventListener('input', renderPalette);
   if (stopBtn) stopBtn.addEventListener('click', function () {
-    submitOp({ type: 'abort_turn', turn_id: Number(activeTurnId || 0) });
+    submitOp({ type: 'abort_turn', turn_id: Number(activeTurnId || 0) }).then(function (r) {
+      if (!r.ok) dispatch({ type: 'TURN_SUBMIT_ERR', message: errDetail(r, 'Stop failed') });
+    });
   });
   if (composerForm && inputEl) {
     inputEl.addEventListener('keydown', function (e) {
@@ -683,26 +701,17 @@
     composerForm.addEventListener('submit', function (e) {
       e.preventDefault();
       var txt = inputEl.value.trim();
-      if (!txt) return;
-      clearError();
+      if (!txt || state.turnOp === 'sending') return;
       if (activeAnchor) txt = activeAnchor + ' ' + txt;
-      inputEl.value = '';
-      activeAnchor = '';
+      inputEl.value = ''; activeAnchor = '';
       if (anchorBar) anchorBar.hidden = true;
+      var laneSent = state.lane;
       appendUserMessage(txt);
-      setStatus('sending');
-      var kind = activeLane === 'steer'
-        ? { type: 'steer', text: txt }
-        : activeLane === 'followup'
-          ? { type: 'followup', text: txt }
-          : { type: 'new_turn', text: txt };
+      dispatch({ type: 'TURN_SUBMIT_START' });
+      var kind = laneSent === 'steer' ? { type: 'steer', text: txt } : (laneSent === 'followup' ? { type: 'followup', text: txt } : { type: 'new_turn', text: txt });
       submitOp(kind).then(function (res) {
-        if (!res.ok) {
-          var detail = res.data && res.data.error ? res.data.error.detail : '';
-          showError(detail || ('Send failed (HTTP ' + res.status + ')'));
-          setStatus('error');
-          return;
-        }
+        if (!res.ok) { dispatch({ type: 'TURN_SUBMIT_ERR', message: errDetail(res, 'Send failed') }); return; }
+        dispatch({ type: 'TURN_SUBMIT_OK', lane: laneSent });
         loadSessions();
       });
     });
@@ -712,10 +721,8 @@
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       var dlg = document.getElementById('dlg-palette');
-      if (dlg) {
-        if (dlg.open) dlg.close();
-        else { collectObservedFiles(); renderPalette(); dlg.showModal(); if (paletteIn) paletteIn.focus(); }
-      }
+      if (dlg && dlg.open) { dlg.close(); dispatch({ type: 'DIALOG_CLOSE', id: 'dlg-palette' }); }
+      else openSingleDialog('dlg-palette');
     }
   });
 
@@ -726,19 +733,22 @@
         var r = dialog.getBoundingClientRect();
         if (ev.clientY < r.top || ev.clientY > r.bottom || ev.clientX < r.left || ev.clientX > r.right) {
           dialog.close();
+          dispatch({ type: 'DIALOG_CLOSE', id: dialog.id });
         }
       });
     });
   }
 
-  if (!isHome) {
+  if (state.view !== 'home') {
     try {
-      var es = new EventSource('/api/v1/events?work_item_id=' + encodeURIComponent(wid) + '&since_seq=' + cursorSeq);
+      var es = new EventSource('/api/v1/events?work_item_id=' + encodeURIComponent(state.wid) + '&since_seq=' + cursorSeq);
       es.onopen = function () {
-        if (connLed) connLed.className = 'led led-ok';
+        if (hadDisconnect) { window.location.reload(); return; }
+        dispatch({ type: 'SSE_CONN_STATE', state: 'open' });
       };
       es.onerror = function () {
-        if (connLed) connLed.className = 'led led-warn';
+        hadDisconnect = true;
+        dispatch({ type: 'SSE_CONN_STATE', state: 'reconnecting' });
       };
       es.addEventListener('surface', function (ev) {
         try { handleSurfaceEvent(JSON.parse(ev.data)); } catch (_) {}
@@ -752,8 +762,10 @@
     } catch (_) {}
   }
 
+  syncChrome();
   renderAllMarkdown();
   scrollToBottom(true);
   loadSessions();
+  loadModels();
   collectObservedFiles();
 })();
