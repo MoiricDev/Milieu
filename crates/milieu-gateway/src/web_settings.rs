@@ -39,6 +39,7 @@ pub(crate) fn push_settings_controls_html(
         html,
         format_args!(
             "</select></label>\
+<div class=\"setting-note meta mono\" data-model-note=\"1\" hidden></div>\
 <label class=\"setting-row\"><span class=\"meta\">Reasoning</span>\
 <select class=\"input setting-select mono\" data-setting=\"reasoning\" id=\"{id_prefix}-reasoning\" aria-label=\"Reasoning effort\">"
         ),
