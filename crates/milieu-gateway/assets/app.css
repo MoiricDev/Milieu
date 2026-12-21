@@ -781,6 +781,9 @@ dialog.wb-sheet::backdrop {
   .wb-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+  .wb-rail, .wb-inspector { display: none; }
+  .wb-input, #wb-send-btn, #wb-stop-btn { min-height: 44px; }
+  .warrant-actions .btn { min-height: 44px; flex: 1; }
   .setting-select {
     max-width: none;
     width: 65%;

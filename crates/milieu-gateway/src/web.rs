@@ -125,8 +125,25 @@ pub(crate) fn render_home_html(
     push_inspector(&mut html, wid, cursor_seq, turn_status, is_home);
     html.push_str("</div>");
     push_mobile_nav_and_dialogs(&mut html, turn_status, is_home);
-    html.push_str("<script src=\"/pocket.js?v=5\" defer></script><script src=\"/ui_machine.js?v=5\" defer></script><script src=\"/app.js?v=5\" defer></script></div></body></html>");
+    html.push_str("<script src=\"/pocket.js?v=6\" defer></script><script src=\"/ui_machine.js?v=6\" defer></script><script src=\"/app.js?v=6\" defer></script></div></body></html>");
     html
+}
+
+pub(crate) fn short_id(raw: &str) -> String {
+    let chars: Vec<char> = raw.chars().collect();
+    if chars.len() > 10 {
+        let mut out = String::with_capacity(11);
+        for c in &chars[..4] {
+            out.push(*c);
+        }
+        out.push('…');
+        for c in &chars[chars.len() - 4..] {
+            out.push(*c);
+        }
+        out
+    } else {
+        raw.to_string()
+    }
 }
 
 fn push_session_rows(html: &mut String, sessions: Option<&[Json]>, active_wid: Option<u128>) {
@@ -158,7 +175,7 @@ fn push_session_rows(html: &mut String, sessions: Option<&[Json]>, active_wid: O
         html.push_str("\"><span class=\"sess-info\"><span class=\"sess-name\">");
         push_html_escaped(html, name);
         html.push_str("</span><span class=\"meta mono num\">#");
-        push_html_escaped(html, id);
+        push_html_escaped(html, &short_id(id));
         html.push_str(" · ");
         push_html_escaped(html, status);
         wfmt(

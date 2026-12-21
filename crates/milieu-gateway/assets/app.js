@@ -402,6 +402,11 @@
     }
   }
 
+  function shortId(raw) {
+    var s = String(raw);
+    return s.length > 10 ? s.slice(0, 4) + '…' + s.slice(-4) : s;
+  }
+
   function renderSessions() {
     var countEl = document.getElementById('wb-sess-count');
     if (countEl) countEl.textContent = String(lastSessions.length);
@@ -432,10 +437,10 @@
         info.className = 'sess-info';
         var nm = document.createElement('span');
         nm.className = 'sess-name';
-        nm.textContent = s.name || ('session-' + s.work_item_id);
+        nm.textContent = s.name || ('session-' + shortId(s.work_item_id));
         var mt = document.createElement('span');
         mt.className = 'meta mono num';
-        mt.textContent = '#' + s.work_item_id + ' · ' + (s.turn_status || 'idle');
+        mt.textContent = '#' + shortId(s.work_item_id) + ' · ' + (s.turn_status || 'idle');
         info.appendChild(nm); info.appendChild(mt);
         var led = document.createElement('span');
         led.className = 'led ' + ledCls;
