@@ -156,24 +156,67 @@
   }
 
   function appendInlineMd(parent, text) {
-    var re = /(\*\*[^*\n]+\*\*|`[^`\n]+`)/g;
+    var re = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|\*[^*\s\n](?:[^*\n]*[^*\s\n])?\*)/g;
     var last = 0;
     var m;
     while ((m = re.exec(text)) !== null) {
       if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
       var tok = m[0];
-      if (tok.startsWith('**')) {
-        var strong = document.createElement('strong');
-        appendInlineMd(strong, tok.slice(2, -2));
-        parent.appendChild(strong);
-      } else {
+      if (tok.startsWith('`')) {
         var code = document.createElement('code');
         code.textContent = tok.slice(1, -1);
         parent.appendChild(code);
+      } else if (tok.startsWith('**')) {
+        var strong = document.createElement('strong');
+        appendInlineMd(strong, tok.slice(2, -2));
+        parent.appendChild(strong);
+      } else if (tok.startsWith('[')) {
+        var lm = /^\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)$/.exec(tok);
+        if (lm) {
+          var a = document.createElement('a');
+          a.href = lm[2];
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          appendInlineMd(a, lm[1]);
+          parent.appendChild(a);
+        } else {
+          parent.appendChild(document.createTextNode(tok));
+        }
+      } else {
+        var em = document.createElement('em');
+        appendInlineMd(em, tok.slice(1, -1));
+        parent.appendChild(em);
       }
       last = re.lastIndex;
     }
     if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+  }
+
+  function isTableSep(line) {
+    return /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(line || '');
+  }
+
+  function splitTableRow(line) {
+    return String(line || '').trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(function (c) {
+      return c.trim();
+    });
+  }
+
+  function isTableStart(lines, idx) {
+    return idx + 1 < lines.length && lines[idx].indexOf('|') !== -1 && isTableSep(lines[idx + 1]);
+  }
+
+  function isBlockStart(lines, idx) {
+    var line = lines[idx];
+    var trimmed = line.trim();
+    return !trimmed
+      || trimmed.startsWith('```')
+      || /^#{1,4}\s+/.test(trimmed)
+      || /^\s*([-*_])\1{2,}\s*$/.test(line)
+      || /^\s*>\s?/.test(line)
+      || /^\s*[-*]\s+/.test(line)
+      || /^\s*\d+\.\s+/.test(line)
+      || isTableStart(lines, idx);
   }
 
   function formatMarkdown(raw) {
@@ -182,7 +225,11 @@
     var i = 0;
     while (i < lines.length) {
       var line = lines[i];
-      if (line.trim().startsWith('```')) {
+      var trimmed = line.trim();
+      var hm;
+      if (!trimmed) {
+        i += 1;
+      } else if (trimmed.startsWith('```')) {
         var codeLines = [];
         i += 1;
         while (i < lines.length && !lines[i].trim().startsWith('```')) { codeLines.push(lines[i]); i += 1; }
@@ -192,6 +239,60 @@
         codeEl.textContent = codeLines.join('\n');
         pre.appendChild(codeEl);
         frag.appendChild(pre);
+      } else if ((hm = /^(#{1,4})\s+(.+)$/.exec(trimmed))) {
+        var isTop = hm[1].length <= 2;
+        var h = document.createElement(isTop ? 'h2' : 'h3');
+        h.className = isTop ? 'md-h' : 'md-h3';
+        appendInlineMd(h, hm[2]);
+        frag.appendChild(h);
+        i += 1;
+      } else if (/^\s*([-*_])\1{2,}\s*$/.test(line)) {
+        var hr = document.createElement('hr');
+        hr.className = 'md-hr';
+        frag.appendChild(hr);
+        i += 1;
+      } else if (isTableStart(lines, i)) {
+        var wrap = document.createElement('div');
+        wrap.className = 'md-table-wrap';
+        var tbl = document.createElement('table');
+        tbl.className = 'md-table';
+        var thead = document.createElement('thead');
+        var hrRow = document.createElement('tr');
+        splitTableRow(lines[i]).forEach(function (cell) {
+          var th = document.createElement('th');
+          appendInlineMd(th, cell);
+          hrRow.appendChild(th);
+        });
+        thead.appendChild(hrRow);
+        tbl.appendChild(thead);
+        i += 2;
+        var tbody = document.createElement('tbody');
+        while (i < lines.length && lines[i].trim() && lines[i].indexOf('|') !== -1) {
+          var tr = document.createElement('tr');
+          splitTableRow(lines[i]).forEach(function (cell) {
+            var td = document.createElement('td');
+            appendInlineMd(td, cell);
+            tr.appendChild(td);
+          });
+          tbody.appendChild(tr);
+          i += 1;
+        }
+        tbl.appendChild(tbody);
+        wrap.appendChild(tbl);
+        frag.appendChild(wrap);
+      } else if (/^\s*>\s?/.test(line)) {
+        var bq = document.createElement('blockquote');
+        bq.className = 'md-quote';
+        var qLines = [];
+        while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+          qLines.push(lines[i].replace(/^\s*>\s?/, ''));
+          i += 1;
+        }
+        qLines.forEach(function (ql, idx) {
+          if (idx > 0) bq.appendChild(document.createElement('br'));
+          appendInlineMd(bq, ql);
+        });
+        frag.appendChild(bq);
       } else if (/^\s*[-*]\s+/.test(line)) {
         var ul = document.createElement('ul');
         while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
@@ -201,11 +302,18 @@
           i += 1;
         }
         frag.appendChild(ul);
-      } else if (!line.trim()) {
-        i += 1;
+      } else if (/^\s*\d+\.\s+/.test(line)) {
+        var ol = document.createElement('ol');
+        while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+          var oli = document.createElement('li');
+          appendInlineMd(oli, lines[i].replace(/^\s*\d+\.\s+/, ''));
+          ol.appendChild(oli);
+          i += 1;
+        }
+        frag.appendChild(ol);
       } else {
         var pLines = [];
-        while (i < lines.length && lines[i].trim() && !lines[i].trim().startsWith('```') && !/^\s*[-*]\s+/.test(lines[i])) {
+        while (i < lines.length && !isBlockStart(lines, i)) {
           pLines.push(lines[i]);
           i += 1;
         }
