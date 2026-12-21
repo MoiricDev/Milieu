@@ -220,3 +220,56 @@ fn markdown_routes_visual_fences_through_tui_visual_renderer() {
         "raw JSON leaked into TUI: {joined}"
     );
 }
+
+#[test]
+fn settled_emit_visual_tool_call_renders_card_without_raw_json() {
+    let inner = r#"{"title":"Turn Lifecycle","spec":{"kind":"pipeline","direction":"lr","steps":[{"id":"i","label":"Ingress","status":"ok"},{"id":"v","label":"Verify","status":"active"}]}}"#;
+    let outer = format!(
+        "{{\"ok\":true,\"kind\":\"pipeline\",\"title\":\"Turn Lifecycle\",\"count\":2,\"visual_json\":{}}}",
+        inner
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .chars()
+            .fold(String::from("\""), |mut a, c| {
+                a.push(c);
+                a
+            })
+            + "\""
+    );
+    let mut app = milieu_tui::MilieuApp::new();
+    let ev = hexcore_protocol::SequencedEvent {
+        seq: 1,
+        work_item_id: 1,
+        payload: hexcore_protocol::EventPayload::ToolCallCard {
+            turn_id: 1,
+            call_id: String::from("tc-7"),
+            tool_name: String::from("emit_visual"),
+            args_preview: String::from("{}"),
+            running: false,
+            duration_ms: Some(2),
+            output_preview: outer,
+            truncated: None,
+            exit_code: Some(0),
+            stdout_sha256: None,
+            diff_preview: None,
+        },
+    };
+    app.apply_protocol_event(&ev);
+    let backend = TestBackend::new(80, 24);
+    let mut term = Terminal::new(backend).expect("terminal");
+    term.draw(|f| app.draw(f)).expect("draw");
+    let buf = term.backend().buffer();
+    let screen: String = (0..24)
+        .map(|y| (0..80).map(|x| buf[(x, y)].symbol()).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        screen.contains("Turn Lifecycle"),
+        "missing title:\n{screen}"
+    );
+    assert!(screen.contains("Ingress"), "missing step:\n{screen}");
+    assert!(
+        !screen.contains("visual_json"),
+        "raw visual_json leaked:\n{screen}"
+    );
+}

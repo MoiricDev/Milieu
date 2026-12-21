@@ -133,6 +133,47 @@ fn visual_render_endpoint_enforces_auth_validation_and_size_limit() {
 }
 
 #[test]
+fn ssr_renders_settled_emit_visual_tool_calls_as_visual_cards() {
+    let inner = r#"{"title":"Turn Lifecycle","spec":{"kind":"pipeline","direction":"lr","steps":[{"id":"i","label":"Ingress","status":"ok"},{"id":"v","label":"Verify","status":"active"}]}}"#;
+    let outer = serde_json::json!({
+        "ok": true,
+        "kind": "pipeline",
+        "title": "Turn Lifecycle",
+        "count": 2,
+        "visual_json": inner,
+    });
+    let snap = serde_json::json!({
+        "work_item_id": "42",
+        "snapshot_seq": 5,
+        "turn_status": "sealed",
+        "visible_records": [
+            {
+                "kind": "tool_call_proposed",
+                "tool_call_id": 7,
+                "tool_name": "emit_visual",
+                "concrete_args_json": inner
+            },
+            {
+                "kind": "tool_call_settled",
+                "tool_call_id": 7,
+                "inline_preview": outer.to_string()
+            }
+        ]
+    });
+    let html = render_workspace_html(true, Some(&snap.to_string()), Some(42));
+    assert!(
+        html.contains("class=\"visual-card\""),
+        "card missing: {html}"
+    );
+    assert!(html.contains("data-vg-seed=\""), "seed missing: {html}");
+    assert!(html.contains("Turn Lifecycle"), "title missing");
+    assert!(
+        !html.contains("visual_json"),
+        "raw visual_json leaked into SSR HTML"
+    );
+}
+
+#[test]
 fn ui_machine_detects_open_visual_fence() {
     let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("manifest");
     let script = format!(
