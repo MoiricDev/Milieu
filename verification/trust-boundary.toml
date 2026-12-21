@@ -22,6 +22,7 @@ paths = [
     "xtask/",
     "verification/",
     "crates/milieu-core/PURITY.toml",
+    "crates/milieu-visual/PURITY.toml",
     "THIRD_PARTY.md",
     "crates/*/tests/",
     ".github/workflows/",
@@ -36,6 +37,7 @@ paths = [
 [implementation]
 paths = [
     "crates/milieu-core/src/",
+    "crates/milieu-visual/src/",
     "crates/milieu-bridge/src/",
     "crates/milieu-tui/src/",
     "crates/milieu-gateway/src/",

@@ -272,7 +272,7 @@ mod tests {
     )
     .unwrap();
     let mut members = String::new();
-    for idx in 0..6 {
+    for idx in 0..7 {
         let dir = tmp.path().join(format!("crates/c{idx}/src"));
         fs::create_dir_all(&dir).unwrap();
         fs::write(
@@ -290,7 +290,7 @@ mod tests {
     .unwrap();
     let res = check_ratchet(tmp.path());
     assert_eq!(res.status, CheckStatus::Failed);
-    assert!(res.detail.contains("max 5"), "{}", res.detail);
+    assert!(res.detail.contains("max 6"), "{}", res.detail);
 }
 
 #[test]

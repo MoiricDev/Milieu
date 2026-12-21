@@ -6,8 +6,10 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
+graph-ir.workspace = true
 hexcore-protocol.workspace = true
 milieu-core.workspace = true
+milieu-visual.workspace = true
 nix = { workspace = true, features = ["socket"] }
 serde.workspace = true
 serde_json.workspace = true

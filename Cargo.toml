@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/milieu-core",
+    "crates/milieu-visual",
     "crates/milieu-bridge",
     "crates/milieu-tui",
     "crates/milieu-gateway",
@@ -9,6 +10,7 @@ members = [
 ]
 default-members = [
     "crates/milieu-core",
+    "crates/milieu-visual",
     "crates/milieu-bridge",
     "crates/milieu-tui",
     "crates/milieu-gateway",
@@ -27,8 +29,11 @@ description = "First-party human-agent workbench (Ratatui TUI, UDS bridge, loopb
 unsafe_code = "deny"
 
 [workspace.dependencies]
-hexcore-protocol = { git = "https://github.com/MoiricDev/HexCore.git", rev = "eeb092cfdd9b5581469a5c5d8e62209bc32b8024" }
+graph-ir = { git = "https://github.com/MoiricDev/HexCore.git", rev = "2d6891d8b80856910d44850ac710a96a9a230139" }
+graphlay = { version = "0.5.0", default-features = false }
+hexcore-protocol = { git = "https://github.com/MoiricDev/HexCore.git", rev = "2d6891d8b80856910d44850ac710a96a9a230139" }
 milieu-core = { path = "crates/milieu-core" }
+milieu-visual = { path = "crates/milieu-visual" }
 milieu-bridge = { path = "crates/milieu-bridge" }
 milieu-gateway = { path = "crates/milieu-gateway" }
 serde = { version = "1", features = ["derive"] }

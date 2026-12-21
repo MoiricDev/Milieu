@@ -34,7 +34,7 @@ pub(crate) fn classify_layer(root: &Path, name: &str, dir: &Path) -> Result<Laye
         Ok(Layer::Adapter)
     } else if name == "milieu-tui" || name.ends_with("-cli") {
         Ok(Layer::Cli)
-    } else if name.ends_with("-ports") {
+    } else if name == "milieu-visual" || name.ends_with("-ports") {
         Ok(Layer::Ports)
     } else if name.ends_with("-app") || name.ends_with("-runtime") {
         Ok(Layer::App)
