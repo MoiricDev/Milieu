@@ -1,12 +1,12 @@
 [package]
-name = "milieu-ports"
+name = "milieu-core"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 version.workspace = true
 
 [dependencies]
-milieu-kernel.workspace = true
+hexcore-protocol.workspace = true
 
 [lints]
 workspace = true
