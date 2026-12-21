@@ -39,4 +39,5 @@ paths = [
     "crates/milieu-core/src/",
     "crates/milieu-bridge/src/",
     "crates/milieu-tui/src/",
+    "crates/milieu-gateway/src/",
 ]

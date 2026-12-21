@@ -115,7 +115,7 @@ fn run_check_ratchet(root: &Path) -> Result<usize, String> {
             let code = strip_cfg_test_items(&scrubbed);
             if !is_upstream_fork
                 && (matches!(layer, Layer::Kernel | Layer::Ports | Layer::App)
-                    || name == "milieu-tui")
+                    || matches!(name.as_str(), "milieu-tui" | "milieu-gateway"))
             {
                 for mask in &masks {
                     if code.contains(mask.as_str()) {

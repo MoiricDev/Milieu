@@ -4,12 +4,14 @@ members = [
     "crates/milieu-core",
     "crates/milieu-bridge",
     "crates/milieu-tui",
+    "crates/milieu-gateway",
     "xtask",
 ]
 default-members = [
     "crates/milieu-core",
     "crates/milieu-bridge",
     "crates/milieu-tui",
+    "crates/milieu-gateway",
 ]
 
 [workspace.package]
@@ -26,6 +28,7 @@ hexcore-protocol = { git = "https://github.com/MoiricDev/HexCore.git", rev = "fd
 milieu-core = { path = "crates/milieu-core" }
 milieu-bridge = { path = "crates/milieu-bridge" }
 milieu-tui = { path = "crates/milieu-tui" }
+milieu-gateway = { path = "crates/milieu-gateway" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 smol = "2"
