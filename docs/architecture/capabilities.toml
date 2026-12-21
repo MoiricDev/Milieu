@@ -7,21 +7,45 @@ owner = "milieu-core::StreamProjection"
 layer = "kernel"
 status = "active"
 api_surface = "milieu_core::StreamProjection"
-cli_command = "milieu-cli tail"
-consumers = ["milieu-bridge", "milieu-cli"]
+cli_command = "milieu tail"
+consumers = ["milieu-bridge", "milieu-tui"]
 
 [capabilities.uds-bridge]
 owner = "milieu-bridge::HexCoreBridge"
 layer = "adapter"
 status = "active"
 api_surface = "milieu_bridge::HexCoreBridge"
-cli_command = "milieu-cli approve"
-consumers = ["milieu-cli"]
+cli_command = "milieu bridge"
+consumers = ["milieu-tui"]
 
 [capabilities.clean-room-vcr]
 owner = "milieu-bridge::vcr::VcrStore"
 layer = "adapter"
 status = "active"
 api_surface = "milieu_bridge::vcr::VcrStore"
-cli_command = "milieu-cli"
+cli_command = "milieu"
 consumers = ["milieu-bridge"]
+
+[capabilities.tau-tui-fork]
+owner = "milieu-tui::MilieuApp"
+layer = "cli"
+status = "active"
+api_surface = "milieu_tui::MilieuApp"
+cli_command = "milieu tui"
+consumers = ["milieu-tui"]
+
+[capabilities.approval-overlay]
+owner = "milieu-tui::ApprovalOverlayState"
+layer = "cli"
+status = "active"
+api_surface = "milieu_tui::ApprovalOverlayState"
+cli_command = "milieu approve"
+consumers = ["milieu-tui"]
+
+[capabilities.provisional-retract-ui]
+owner = "milieu-tui::MilieuUiState"
+layer = "cli"
+status = "active"
+api_surface = "milieu_tui::MilieuUiState"
+cli_command = "milieu tui"
+consumers = ["milieu-tui"]

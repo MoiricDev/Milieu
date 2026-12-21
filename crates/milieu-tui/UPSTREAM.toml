@@ -1,0 +1,18 @@
+[upstream]
+repository = "https://github.com/tau-agent/tau.git"
+commit = "20aed338ea6ce4c152e292c8fd811ab0b84827ed"
+tag = "tau-agent-tui-v0.1.1"
+license = "MIT"
+copyright = "Copyright (c) 2026 Kaspar Schleiser <kaspar@schleiser.de>"
+upstream_paths = ["crates/tau-agent-tui/src/**", "crates/tau-agent-tui/themes/**"]
+
+[baseline.line_counts]
+"app.rs" = 7650
+"ui.rs" = 2433
+"render.rs" = 1477
+"markdown.rs" = 1421
+"lib.rs" = 1145
+"theme.rs" = 483
+"message.rs" = 329
+"events.rs" = 99
+"settings.rs" = 89
