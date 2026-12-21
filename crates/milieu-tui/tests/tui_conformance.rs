@@ -14,10 +14,10 @@ mod tui_conformance_support;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{Event as TerminalEvent, KeyCode};
+use crossterm::event::{Event as TerminalEvent, KeyCode, KeyEvent, KeyModifiers};
 use hexcore_protocol::{
-    ApprovalPayload, ApprovalScope, EventPayload, SequencedEvent, SubmissionKind,
-    confirm_prompt_digest_hex,
+    ApprovalPayload, ApprovalScope, EventPayload, SequencedEvent, SessionInfo, SubmissionKind,
+    TurnLifecycleStatus, confirm_prompt_digest_hex,
 };
 use milieu_bridge::vcr::{CassetteKey, VcrConfig, VcrMode, VcrStore};
 use milieu_bridge::{BridgeConfig, BridgeError, MAX_SUN_PATH_BYTES};
@@ -561,5 +561,221 @@ fn zero_flag_unix_stream_pair_bridge_roundtrip_paste_detach_and_vcr_replay() {
         )),
         "expected NewTurn submission from pasted composer input: {:?}",
         st.recorded_submissions
+    );
+}
+
+#[test]
+fn regression_b1_b3_b4_and_provisional_turn_id_continuity() {
+    use std::process::Command;
+
+    let root = TempDirGuard::short("treg");
+    let sock_path = root.path().join("d.sock");
+    let daemon = ScriptedUdsDaemon::start(sock_path.clone());
+    let args = r#"{"rel_path":"src/lib.rs"}"#;
+    let prompt = "Allow write?";
+    let digest = confirm_prompt_digest_hex("rule-write", "write_file", args, prompt);
+    {
+        let mut st = daemon.state.lock().unwrap();
+        st.sessions.push(SessionInfo {
+            work_item_id: 1,
+            name: String::from("default"),
+            model_id: String::from("local-mock"),
+            active: true,
+            turn_status: TurnLifecycleStatus::Parked,
+            created_ms: 1,
+            last_activity_ms: 2,
+            parked_seq: Some(5),
+        });
+        st.parked = Some(SequencedEvent {
+            seq: 5,
+            work_item_id: 1,
+            payload: EventPayload::TurnParked {
+                turn_id: 7,
+                reason_summary: String::from("pre-parked"),
+                expires_ms: Some(1_900_000_000_000),
+                approval: ApprovalPayload {
+                    rule_id: String::from("rule-write"),
+                    tool_name: String::from("write_file"),
+                    canonical_args_json: String::from(args),
+                    confirm_prompt: String::from(prompt),
+                    target_path: Some(String::from("src/lib.rs")),
+                    unified_diff: Some(String::from("line1\nline2\nline3\nline4")),
+                    command_preview: None,
+                    digest: digest.clone(),
+                },
+            },
+        });
+    }
+
+    // B3: `milieu tui --work-item nonexistent` fails cleanly before enabling raw mode.
+    let bad_cli = Command::new(env!("CARGO_BIN_EXE_milieu"))
+        .args([
+            "tui",
+            "--socket",
+            sock_path.to_str().unwrap(),
+            "--work-item",
+            "nonexistent",
+        ])
+        .output()
+        .expect("run milieu tui --work-item nonexistent");
+    assert!(!bad_cli.status.success());
+    let stderr = String::from_utf8_lossy(&bad_cli.stderr).to_ascii_lowercase();
+    assert!(stderr.contains("unknown work item"), "{stderr}");
+
+    // B1: Attaching to an already-parked daemon enters ActiveView::Approval automatically.
+    let handle = spawn_in_process_bridge(BridgeConfig {
+        socket_path: sock_path,
+        state_dir: Some(root.path().join("state")),
+        client_kind: String::from("milieu-tui-b1"),
+    })
+    .expect("spawn bridge for parked daemon");
+    let mut app = MilieuApp::new();
+    app.attach_bridge(handle).expect("attach parked bridge");
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        let _ = app.pump_bridge_once().expect("pump bridge");
+        if app.active_view() == ActiveView::Approval {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(app.active_view(), ActiveView::Approval);
+
+    // B4.2: diff_scroll keys (j/k) scroll diff; handle_resolve_park_error queues get_messages;
+    // stale snapshot clears approval_overlay back to Chat.
+    app.handle_terminal_event(key(KeyCode::Char('j')));
+    assert_eq!(app.approval_overlay().unwrap().diff_scroll(), 1);
+    app.handle_terminal_event(key(KeyCode::Char('k')));
+    assert_eq!(app.approval_overlay().unwrap().diff_scroll(), 0);
+
+    app.handle_resolve_park_error("stale_park", "expired");
+    assert_eq!(app.active_view(), ActiveView::Chat);
+    assert!(app.approval_overlay().is_none());
+    let out_lines = app.take_outbound_tau_lines();
+    assert!(
+        out_lines
+            .iter()
+            .any(|l| l.contains(r#""type":"get_messages""#)),
+        "{out_lines:?}"
+    );
+
+    // Re-arm approval and verify stale `messages` snapshot clears it cleanly.
+    app.apply_tau_line(&approval_frame_json(ApprovalFrameArgs {
+        seq: 5,
+        tool_name: "write_file",
+        rule_id: "rule-write",
+        canonical_args_json: Some(args),
+        confirm_prompt: prompt,
+        digest: &digest,
+        target_path: Some("src/lib.rs"),
+        unified_diff: Some("+ok"),
+        command_preview: None,
+    }))
+    .unwrap();
+    assert_eq!(app.active_view(), ActiveView::Approval);
+    app.apply_tau_line(r#"{"type":"messages","messages":[]}"#)
+        .unwrap();
+    assert_eq!(app.active_view(), ActiveView::Chat);
+    assert!(app.approval_overlay().is_none());
+
+    // B4.1: CompactionSummary ("system" role in messages) -> archived fold + F3/z cycling.
+    app.apply_tau_line(
+        r#"{"type":"messages","messages":[{"role":"system","content":"Summary 1\nHIDDEN_COMPACT_BODY_1"},{"role":"system","content":"Summary 2\nHIDDEN_COMPACT_BODY_2"}]}"#,
+    )
+    .unwrap();
+    assert_eq!(app.ui_state().archived_blocks.len(), 2);
+    let collapsed = buffer_text(&render_buffer(&app, 100, 26));
+    assert!(!collapsed.contains("HIDDEN_COMPACT_BODY_1"));
+    assert!(!collapsed.contains("HIDDEN_COMPACT_BODY_2"));
+
+    app.handle_terminal_event(key(KeyCode::F(3)));
+    let exp2 = buffer_text(&render_buffer(&app, 100, 26));
+    assert!(exp2.contains("HIDDEN_COMPACT_BODY_2"), "{exp2}");
+    app.handle_terminal_event(key(KeyCode::F(3)));
+    app.handle_terminal_event(key(KeyCode::Char('z')));
+    let exp1 = buffer_text(&render_buffer(&app, 100, 26));
+    assert!(exp1.contains("HIDDEN_COMPACT_BODY_1"), "{exp1}");
+
+    // B4.3: Runs step states + Enter switches work item (sending switch_session).
+    app.set_work_items(vec![
+        WorkItemView {
+            work_item_id: String::from("1"),
+            name: String::from("default"),
+            model_id: String::from("local-mock"),
+            active: true,
+            turn_status: String::from("idle"),
+        },
+        WorkItemView {
+            work_item_id: String::from("2"),
+            name: String::from("branch-wi"),
+            model_id: String::from("local-mock"),
+            active: false,
+            turn_status: String::from("idle"),
+        },
+    ]);
+    app.apply_tau_line(
+        r#"{"type":"workflow_progress","turn_id":2,"workflow":"eng","label":"Step 2","completed_steps":1,"total_steps":3,"steps":[{"name":"Build","status":"done"},{"name":"Test","status":"active"},{"name":"Ship","status":"queued"}]}"#,
+    )
+    .unwrap();
+    app.open_runs_view();
+    let runs_buf = buffer_text(&render_buffer(&app, 100, 28));
+    for badge in ["[done]", "[active]", "[queued]", "Build", "Test", "Ship"] {
+        assert!(
+            runs_buf.contains(badge),
+            "Runs missing `{badge}`:\n{runs_buf}"
+        );
+    }
+    app.handle_terminal_event(key(KeyCode::Down));
+    app.handle_terminal_event(key(KeyCode::Enter));
+    assert_eq!(app.active_view(), ActiveView::Chat);
+    assert!(
+        app.status_notice()
+            .unwrap_or("")
+            .contains("Switched to work item 2")
+    );
+    let sw_lines = app.take_outbound_tau_lines();
+    assert!(
+        sw_lines.iter().any(
+            |l| l.contains(r#""type":"switch_session""#) && l.contains(r#""work_item_id":"2""#)
+        ),
+        "{sw_lines:?}"
+    );
+
+    // #3: Restored provisional turn_id continuity across deltas & Retract.
+    app.apply_tau_line(
+        r#"{"type":"messages","messages":[{"role":"assistant","content":"prefix ","turn_id":42,"provisional":true}]}"#,
+    )
+    .unwrap();
+    assert_eq!(app.ui_state().active_turn_id, Some(42));
+    app.apply_tau_line(r#"{"type":"text_delta","turn_id":42,"delta":"suffix","provisional":true}"#)
+        .unwrap();
+    let cont_buf = buffer_text(&render_buffer(&app, 100, 24));
+    assert!(cont_buf.contains("prefix suffix"), "{cont_buf}");
+
+    // B4.4: Esc / Ctrl+C while turn active emits abort + ToolCall.truncated renders cleanly.
+    app.handle_terminal_event(key(KeyCode::Esc));
+    let esc_lines = app.take_outbound_tau_lines();
+    assert!(
+        esc_lines.iter().any(|l| l.contains(r#""type":"abort""#)),
+        "{esc_lines:?}"
+    );
+    app.handle_terminal_event(TerminalEvent::Key(KeyEvent::new(
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL,
+    )));
+    let ctrl_c_lines = app.take_outbound_tau_lines();
+    assert!(
+        ctrl_c_lines.iter().any(|l| l.contains(r#""type":"abort""#)),
+        "{ctrl_c_lines:?}"
+    );
+    app.apply_tau_line(
+        r#"{"type":"tool_call","turn_id":42,"running":false,"call_id":"tc-1","tool_name":"shell_exec","args_preview":"{}","output_preview":"head","truncated":{"spilled_ref":"spill://7","omitted_bytes":1024}}"#,
+    )
+    .unwrap();
+    let tc_buf = buffer_text(&render_buffer(&app, 100, 24));
+    assert!(
+        tc_buf.contains("1024B omitted") && tc_buf.contains("spill://7"),
+        "{tc_buf}"
     );
 }

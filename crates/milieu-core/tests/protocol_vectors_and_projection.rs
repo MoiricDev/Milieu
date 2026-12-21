@@ -12,14 +12,17 @@ use std::process::Command;
 
 use hexcore_protocol::json::Json;
 use hexcore_protocol::{
-    ApprovalPayload, ApprovalScope, EventPayload, SequencedEvent, SubmissionKind, TurnDoneStatus,
-    TurnLifecycleStatus, TurnStopReason, confirm_prompt_digest_hex, decode_event, decode_frame,
-    encode_event, encode_frame, sha256_hex,
+    ApprovalPayload, ApprovalScope, ControlCommand, EventPayload, InFlightTurn, ResponseResult,
+    SequencedEvent, SessionCardCount, SubmissionKind, ToolOutputTruncated, TurnDoneStatus,
+    TurnLifecycleStatus, TurnStopReason, VisibleRecord, VisibleRecordKind, WorkflowStepState,
+    WorkflowStepStatus, confirm_prompt_digest_hex, decode_event, decode_frame, encode_event,
+    encode_frame, sha256_hex,
 };
 use milieu_core::{
     BoundedJsonlReader, DEFAULT_MAX_DECODED_BYTES, JsonlError, ProjectionStepOutcome,
-    StreamProjection, TauInbound, TranslatedTauRequest, classify_tool_scope, parse_tau_request,
-    translate_hexcore_event_to_tau, translate_tau_request,
+    StreamProjection, TauInbound, TranslatedTauRequest, classify_tool_scope,
+    encode_tau_messages_snapshot, parse_tau_request, translate_hexcore_event_to_tau,
+    translate_tau_request,
 };
 
 fn json_field<'a>(val: &'a Json, key: &str) -> Option<&'a Json> {
@@ -429,4 +432,196 @@ fn bounded_jsonl_reader_rejects_10x_oversize_without_oom() {
         vec![String::from("{\"a\":1}")]
     );
     assert_eq!(strict_reader.finish(), Err(JsonlError::IncompleteLine));
+}
+
+#[test]
+fn regression_b2_b4_and_provisional_turn_id_snapshot_invariants() {
+    let epoch = String::from("0123456789abcdef0123456789abcdef");
+    let mut proj = StreamProjection::new();
+    let ev = |seq: u64, work_item_id: u128, payload: EventPayload| SequencedEvent {
+        seq,
+        work_item_id,
+        payload,
+    };
+
+    proj.apply_event(&ev(1, 1, EventPayload::TurnStarted { turn_id: 1 }))
+        .unwrap();
+    proj.apply_event(&ev(
+        2,
+        1,
+        EventPayload::TextDelta {
+            turn_id: 1,
+            delta: String::from("turn one"),
+        },
+    ))
+    .unwrap();
+    proj.apply_event(&ev(
+        3,
+        1,
+        EventPayload::RuntimeTelemetry {
+            turn_id: 1,
+            total_tokens: 10,
+            input_tokens: 4,
+            cached_tokens: 0,
+            output_tokens: 6,
+            tokens_per_sec: 10,
+            kv_z1_pct: 1,
+            kv_z2_pct: 1,
+            kv_z3_pct: 0,
+            kv_total_pct: 1,
+            zone2_ctx_pct: 1,
+            turn_cost_uusd: Some(25_000),
+        },
+    ))
+    .unwrap();
+    proj.apply_event(&ev(
+        4,
+        1,
+        EventPayload::TurnDone {
+            turn_id: 1,
+            success: true,
+            stop_reason: TurnStopReason::Completed,
+            pending_soft_interrupts: 0,
+            status: TurnDoneStatus::Sealed,
+        },
+    ))
+    .unwrap();
+    assert_eq!(proj.committed_turns().len(), 1);
+    assert_eq!(proj.format_cost_label(), "$0.02");
+
+    // B2a: Same-epoch snapshot clears prior committed_turns and turn_cost_uusd + #3 turn_id in provisional snapshot.
+    proj.apply_snapshot_response(&ResponseResult::Snapshot {
+        snapshot_seq: 10,
+        stream_epoch: epoch.clone(),
+        work_item_id: 1,
+        turn_status: TurnLifecycleStatus::Active,
+        active_head: None,
+        visible_records: vec![VisibleRecord {
+            id: 1,
+            seq: 10,
+            parent_id: None,
+            turn_id: Some(2),
+            payload: VisibleRecordKind::UserMessage {
+                content: String::from("hi"),
+            },
+        }],
+        in_flight: Some(InFlightTurn {
+            turn_id: 9,
+            text: String::from("draft"),
+            reasoning: Some(String::from("plan")),
+        }),
+        parked: None,
+    })
+    .unwrap();
+    assert!(proj.committed_turns().is_empty());
+    assert_eq!(proj.format_cost_label(), "—");
+    let snap_msg = encode_tau_messages_snapshot(&proj);
+    assert!(
+        snap_msg.contains(r#""turn_id":9"#) && snap_msg.contains(r#""provisional":true"#),
+        "{snap_msg}"
+    );
+
+    // B2b: ControlApplied switching active_work_item_id clears prior visible_records and committed_turns.
+    proj.apply_event(&ev(
+        11,
+        1,
+        EventPayload::TurnDone {
+            turn_id: 9,
+            success: true,
+            stop_reason: TurnStopReason::Completed,
+            pending_soft_interrupts: 0,
+            status: TurnDoneStatus::Sealed,
+        },
+    ))
+    .unwrap();
+    assert_eq!(proj.committed_turns().len(), 1);
+    proj.apply_event(&ev(
+        12,
+        2,
+        EventPayload::ControlApplied {
+            command: ControlCommand::SessionSwitch {
+                name: String::from("other"),
+            },
+            ok: true,
+            active_session: String::from("other"),
+            sessions: vec![String::from("other")],
+            session_cards: vec![SessionCardCount {
+                name: String::from("other"),
+                cards: 0,
+            }],
+            summary: String::from("switched"),
+            zone2_pct: None,
+            reasoning_effort: None,
+            active_work_item_id: 2,
+        },
+    ))
+    .unwrap();
+    assert!(proj.visible_records().is_empty());
+    assert!(proj.committed_turns().is_empty());
+
+    // B4: ToolCallCard.truncated and WorkflowProgress.steps serialization.
+    let tc_frames = translate_hexcore_event_to_tau(
+        &ev(
+            13,
+            2,
+            EventPayload::ToolCallCard {
+                turn_id: 3,
+                running: false,
+                call_id: String::from("c-1"),
+                tool_name: String::from("shell_exec"),
+                args_preview: String::from("{}"),
+                exit_code: Some(0),
+                duration_ms: Some(5),
+                stdout_sha256: None,
+                diff_preview: None,
+                output_preview: String::from("out"),
+                truncated: Some(ToolOutputTruncated {
+                    spilled_ref: String::from("spill://9"),
+                    omitted_bytes: 2048,
+                }),
+            },
+        ),
+        &proj,
+    );
+    assert!(
+        tc_frames[0].contains(r#""truncated":{"spilled_ref":"spill://9","omitted_bytes":2048}"#),
+        "{}",
+        tc_frames[0]
+    );
+
+    let wf_frames = translate_hexcore_event_to_tau(
+        &ev(
+            14,
+            2,
+            EventPayload::WorkflowProgress {
+                turn_id: 3,
+                workflow: String::from("eng"),
+                label: String::from("Verify"),
+                completed_steps: 1,
+                total_steps: 3,
+                steps: vec![
+                    WorkflowStepStatus {
+                        label: String::from("Build"),
+                        state: WorkflowStepState::Done,
+                    },
+                    WorkflowStepStatus {
+                        label: String::from("Test"),
+                        state: WorkflowStepState::Active,
+                    },
+                    WorkflowStepStatus {
+                        label: String::from("Sign"),
+                        state: WorkflowStepState::Queued,
+                    },
+                ],
+            },
+        ),
+        &proj,
+    );
+    assert!(
+        wf_frames[0].contains(
+            r#""steps":[{"name":"Build","status":"done"},{"name":"Test","status":"active"},{"name":"Sign","status":"queued"}]"#
+        ),
+        "{}",
+        wf_frames[0]
+    );
 }

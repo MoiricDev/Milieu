@@ -16,9 +16,13 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use hexcore_protocol::{EventPayload, SequencedEvent, SoftInterruptSource, SubmissionKind};
+use hexcore_protocol::{
+    ApprovalPayload, ControlCommand, EventPayload, SequencedEvent, SoftInterruptSource,
+    SubmissionKind, TurnLifecycleStatus, confirm_prompt_digest_hex,
+};
 use milieu_bridge::vcr::{
     ArtifactKind, ByteLimit, CassetteKey, EscapedBytes, MAX_CASSETTE_BYTES, VcrConfig, VcrError,
     VcrMode, VcrStore, request_mismatch,
@@ -525,5 +529,186 @@ fn live_hexcore_daemon_smoke_when_hexcore_bin_set() {
     });
     let _ = d2.kill();
     let _ = d2.wait();
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn regression_b1_b4_and_reconnect_backoff_invariants() {
+    use std::io::{BufRead, BufReader};
+
+    let root = short_test_root("reg");
+    let sock = root.join("daemon.sock");
+    let state_dir = root.join("state");
+    let epoch_1 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let args = r#"{"rel_path":"src/lib.rs"}"#;
+    let prompt = "Allow write?";
+    let digest = confirm_prompt_digest_hex("rule-write", "write_file", args, prompt);
+    let parked_ev = SequencedEvent {
+        seq: 5,
+        work_item_id: 1,
+        payload: EventPayload::TurnParked {
+            turn_id: 10,
+            reason_summary: String::from("parked write"),
+            expires_ms: Some(1_900_000_000_000),
+            approval: ApprovalPayload {
+                rule_id: String::from("rule-write"),
+                tool_name: String::from("write_file"),
+                canonical_args_json: String::from(args),
+                confirm_prompt: String::from(prompt),
+                target_path: Some(String::from("src/lib.rs")),
+                unified_diff: Some(String::from("+ok")),
+                command_preview: None,
+                digest,
+            },
+        },
+    };
+
+    let state = sample_initial_state(epoch_1);
+    {
+        let mut st = state.lock().unwrap();
+        st.turn_status = TurnLifecycleStatus::Parked;
+        st.snapshot_seq = 5;
+        st.parked = Some(parked_ev);
+        st.events.push(SequencedEvent {
+            seq: 5,
+            work_item_id: 1,
+            payload: EventPayload::TurnStarted { turn_id: 10 },
+        });
+    }
+    let mock1 = MockDaemon::start(sock.clone(), Arc::clone(&state));
+
+    smol::block_on(async {
+        let mut bridge = HexCoreBridge::connect(BridgeConfig {
+            socket_path: sock.clone(),
+            state_dir: Some(state_dir.clone()),
+            client_kind: String::from("milieu-bridge-reg"),
+        })
+        .await
+        .expect("connect pre-parked");
+
+        // B1: Subscribe and GetMessages emit approval_required after messages when parked.
+        let sub = bridge
+            .handle_tau_line(r#"{"type":"subscribe","session_id":"1"}"#)
+            .await;
+        assert_eq!(sub.len(), 3, "{sub:?}");
+        assert!(sub[1].contains(r#""type":"messages""#), "{}", sub[1]);
+        assert!(
+            sub[2].contains(r#""type":"approval_required""#),
+            "{}",
+            sub[2]
+        );
+
+        let msgs = bridge
+            .handle_tau_line(r#"{"type":"get_messages","session_id":"1"}"#)
+            .await;
+        assert_eq!(msgs.len(), 2, "{msgs:?}");
+        assert!(msgs[0].contains(r#""type":"messages""#));
+        assert!(msgs[1].contains(r#""type":"approval_required""#));
+
+        // B4: "abort" -> AbortTurn and "switch_session" -> SessionSwitch.
+        let abort_res = bridge.handle_tau_line(r#"{"type":"abort"}"#).await;
+        assert!(abort_res[0].contains(r#""type":"ok""#), "{abort_res:?}");
+
+        let sw_res = bridge
+            .handle_tau_line(r#"{"type":"switch_session","session_id":"1"}"#)
+            .await;
+        assert!(
+            sw_res.iter().any(|l| l.contains(r#""type":"messages""#)),
+            "{sw_res:?}"
+        );
+        assert!(
+            sw_res
+                .iter()
+                .any(|l| l.contains(r#""type":"approval_required""#)),
+            "{sw_res:?}"
+        );
+    });
+    {
+        let st = state.lock().unwrap();
+        assert!(st.abort_seen, "Tau abort must submit AbortTurn");
+        assert!(
+            st.recorded_submissions.iter().any(|s| matches!(
+                s,
+                SubmissionKind::Control {
+                    command: ControlCommand::SessionSwitch { name }
+                } if name == "1"
+            )),
+            "Tau switch_session must submit SessionSwitch: {:?}",
+            st.recorded_submissions
+        );
+    }
+
+    // B1 (SnapshotRequired over serve_tau_stream) + #1 (reconnect >220ms daemon gap).
+    let (client_end, bridge_end) = UnixStream::pair().expect("UnixStream::pair");
+    state.lock().unwrap().force_snapshot_required = true;
+    let sock_c = sock.clone();
+    let state_dir_c = state_dir.clone();
+    let srv_thread = std::thread::spawn(move || {
+        smol::block_on(async move {
+            let mut b = HexCoreBridge::connect(BridgeConfig {
+                socket_path: sock_c,
+                state_dir: Some(state_dir_c),
+                client_kind: String::from("milieu-bridge-sse"),
+            })
+            .await
+            .expect("connect bridge");
+            let _ = b.serve_tau_stream(bridge_end).await;
+        });
+    });
+
+    client_end
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let mut reader = BufReader::new(client_end.try_clone().unwrap());
+    let mut saw_msgs = false;
+    let mut saw_approval = false;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline && !(saw_msgs && saw_approval) {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+            break;
+        }
+        if line.contains(r#""type":"messages""#) {
+            saw_msgs = true;
+        } else if line.contains(r#""type":"approval_required""#) && saw_msgs {
+            saw_approval = true;
+        }
+    }
+    assert!(
+        saw_msgs && saw_approval,
+        "PollDeltasSnapshotRequired resync must emit messages then approval_required"
+    );
+    drop(reader);
+    drop(client_end);
+    let _ = srv_thread.join();
+
+    // #1: Daemon killed and restarted after 220ms (> old 175ms 3-step backoff cap); reconnect succeeds.
+    let mut bridge = smol::block_on(HexCoreBridge::connect(BridgeConfig {
+        socket_path: sock.clone(),
+        state_dir: Some(state_dir),
+        client_kind: String::from("milieu-bridge-backoff"),
+    }))
+    .expect("connect before restart");
+    mock1.kill_and_drop();
+
+    let sock_delayed = sock.clone();
+    let delayed_daemon = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(220));
+        MockDaemon::start(
+            sock_delayed,
+            sample_restarted_state("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+        )
+    });
+    let reconnected = smol::block_on(async {
+        bridge.poll_once(16, Some(10)).await?;
+        bridge.sync_snapshot().await
+    });
+    let mock2 = delayed_daemon.join().unwrap();
+    assert!(
+        reconnected.is_ok(),
+        "bridge must survive >220ms daemon restart gap: {reconnected:?}"
+    );
+    assert_eq!(bridge.stream_epoch(), "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    mock2.kill_and_drop();
     let _ = fs::remove_dir_all(&root);
 }
