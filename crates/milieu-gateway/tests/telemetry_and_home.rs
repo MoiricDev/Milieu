@@ -287,3 +287,96 @@ fn spindle_telemetry_sends_framed_v2_json_and_strips_secrets() {
     assert!(saw_started, "expected gateway_started log frame");
     assert!(saw_metric, "expected milieu.http.requests metric frame");
 }
+
+#[test]
+fn submit_assigns_epoch_seeded_monotonic_request_ids() {
+    let root = TempDirGuard::short("reqid");
+    let d_sock = root.path().join("d.sock");
+    let _daemon = MockHexCoreDaemon::start(d_sock.clone(), false);
+    let ctrl_sock = root.path().join("rt/gateway.sock");
+    let state_dir = root.path().join("state");
+
+    let mut cfg = GatewayConfig::new(d_sock, ctrl_sock.clone(), state_dir);
+    cfg.bind_addr = String::from("127.0.0.1:0");
+    let gw = spawn_gateway(cfg).expect("spawn gateway");
+    let addr = gw.bound_addr();
+
+    let pair = mint_pair_via_control(&ctrl_sock, None).expect("mint pair");
+    let paired = send_http(
+        addr,
+        &format!(
+            "GET /pair?ticket={} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+            pair.ticket
+        ),
+    );
+    assert_eq!(paired.status, 302);
+    let cookie = extract_session_cookie(&paired);
+
+    let body = r#"{"work_item_id":"1","kind":{"type":"steer","text":"first"}}"#;
+    let r1 = send_http(
+        addr,
+        &format!(
+            "POST /api/v1/submit HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1:{}\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            addr.port(),
+            body.len()
+        ),
+    );
+    assert_eq!(r1.status, 200, "{}", r1.body_str());
+    let j1: serde_json::Value = serde_json::from_str(&r1.body_str()).expect("json r1");
+    let id1: u128 = j1["request_id"]
+        .as_str()
+        .expect("request_id string")
+        .parse()
+        .expect("u128");
+
+    let r2 = send_http(
+        addr,
+        &format!(
+            "POST /api/v1/submit HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1:{}\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            addr.port(),
+            body.len()
+        ),
+    );
+    assert_eq!(r2.status, 200, "{}", r2.body_str());
+    let j2: serde_json::Value = serde_json::from_str(&r2.body_str()).expect("json r2");
+    let id2: u128 = j2["request_id"]
+        .as_str()
+        .expect("request_id string")
+        .parse()
+        .expect("u128");
+
+    assert!(
+        id1 >= 1_000_000_000_000,
+        "expected epoch-seeded request_id >= 1e12, got {id1}"
+    );
+    assert!(
+        id2 > id1,
+        "expected strictly increasing ids: {id1} vs {id2}"
+    );
+}
+
+#[test]
+fn app_js_handles_flat_sse_streaming_events_and_sw_bumped() {
+    let js = include_str!("../assets/app.js");
+    assert!(
+        !js.contains("var p = msg.payload || {};"),
+        "app.js must not drop flat hexcore-protocol SSE events"
+    );
+    for ev in [
+        "turn_started",
+        "reasoning_delta",
+        "text_delta",
+        "retract",
+        "tool_call_card",
+        "runtime_telemetry",
+        "turn_done",
+        "control_applied",
+    ] {
+        assert!(js.contains(ev), "app.js missing SSE handler for `{ev}`");
+    }
+    let sw = include_str!("../assets/sw.js");
+    assert!(
+        !sw.contains("milieu-workbench-v3"),
+        "sw.js cache version must be bumped past milieu-workbench-v3"
+    );
+}
