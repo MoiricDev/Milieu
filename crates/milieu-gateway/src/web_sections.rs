@@ -16,11 +16,11 @@ pub(crate) fn push_head(html: &mut String, title: &str) {
         "<head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content\">\
 <meta name=\"theme-color\" content=\"#0F1012\">\
-<script src=\"/theme.js?v=11\"></script>\
-<link rel=\"manifest\" href=\"/manifest.webmanifest?v=11\">\
-<link rel=\"icon\" href=\"/icon.svg?v=11\" type=\"image/svg+xml\">\
-<link rel=\"stylesheet\" href=\"/tokens.css?v=11\">\
-<link rel=\"stylesheet\" href=\"/app.css?v=11\"><title>",
+<script src=\"/theme.js?v=12\"></script>\
+<link rel=\"manifest\" href=\"/manifest.webmanifest?v=12\">\
+<link rel=\"icon\" href=\"/icon.svg?v=12\" type=\"image/svg+xml\">\
+<link rel=\"stylesheet\" href=\"/tokens.css?v=12\">\
+<link rel=\"stylesheet\" href=\"/app.css?v=12\"><title>",
     );
     push_html_escaped(html, title);
     html.push_str("</title></head>");
@@ -58,6 +58,9 @@ pub(crate) fn push_topbar(
     push_html_escaped(html, &meta.title);
     html.push_str("</span><span id=\"wb-status-label\" class=\"meta mono\">");
     push_html_escaped(html, turn_status);
+    let prof_slug = crate::web_settings::normalize_profile_slug(&meta.model_id);
+    html.push_str("</span><span id=\"wb-profile-badge\" class=\"badge mono wb-desktop-only\" data-active-profile=\"1\">");
+    push_html_escaped(html, prof_slug);
     html.push_str("</span></div><div class=\"wb-top-right\"><span id=\"wb-top-telemetry\" class=\"meta mono num wb-desktop-only\">");
     push_html_escaped(html, &top_tel);
     html.push_str(

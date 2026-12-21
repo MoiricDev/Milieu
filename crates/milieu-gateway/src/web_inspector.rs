@@ -73,10 +73,13 @@ pub(crate) fn push_trace_fields_html(
     let id_kv = if with_ids { " id=\"wb-kv\"" } else { "" };
     let id_cost = if with_ids { " id=\"wb-cost\"" } else { "" };
     let id_bar = if with_ids { " id=\"wb-kv-bar\"" } else { "" };
+    let id_prof = if with_ids { " id=\"wb-profile\"" } else { "" };
+    let prof_slug = crate::web_settings::normalize_profile_slug(&meta.model_id);
     wfmt(
         html,
         format_args!(
             "<div class=\"kv-row\"><span class=\"meta\">Work item</span><span class=\"mono num\" data-trace-field=\"wid\">{wid_txt}</span></div>\
+<div class=\"kv-row\"><span class=\"meta\">Profile</span><span{id_prof} class=\"mono\" data-trace-field=\"profile\">{prof_slug}</span></div>\
 <div class=\"kv-row\"><span class=\"meta\">Cursor seq</span><span{id_seq} class=\"mono num\" data-trace-field=\"seq\">{cursor_seq}</span></div>\
 <div class=\"kv-row\"><span class=\"meta\">Turn state</span><span{id_state} class=\"mono\" data-trace-field=\"turn-state\">"
         ),
@@ -89,9 +92,37 @@ pub(crate) fn push_trace_fields_html(
 <div class=\"kv-row\"><span class=\"meta\">Tokens</span><span{id_tok} class=\"mono num\" data-trace-field=\"tokens\">{tok_txt}</span></div>\
 <div class=\"kv-row\"><span class=\"meta\">KV cache</span><span{id_kv} class=\"mono num\" data-trace-field=\"kv\">{kv_txt}</span></div>\
 <div class=\"kv-row\"><span class=\"meta\">Cost</span><span{id_cost} class=\"mono num\" data-trace-field=\"cost\">{cost_txt}</span></div>\
-<div class=\"kv-bar\"><i{id_bar} class=\"kv-bar-fill\" data-trace-field=\"kv-bar\" data-pct=\"{pct}\"></i></div>"
+<div class=\"kv-bar\"><i{id_bar} class=\"kv-bar-fill\" data-trace-field=\"kv-bar\" data-pct=\"{pct}\"></i></div>\
+<div class=\"kv-list\" data-trace-route-list=\"1\">"
         ),
     );
+    for ev in meta
+        .evidence
+        .iter()
+        .filter(|e| e.title.starts_with("profile ·"))
+    {
+        push_evidence_card_html(html, ev);
+    }
+    html.push_str("</div>");
+}
+
+fn push_evidence_card_html(html: &mut String, ev: &EvidenceItem) {
+    let badge = if ev.admission == "checked" {
+        "badge badge-ok mono"
+    } else {
+        "badge badge-warn mono"
+    };
+    html.push_str("<div class=\"ev-row\"><div class=\"ev-hdr\"><span class=\"mono ev-title\">");
+    push_html_escaped(html, &ev.title);
+    wfmt(html, format_args!("</span><span class=\"{badge}\">"));
+    push_html_escaped(html, &ev.admission);
+    html.push_str("</span></div><div class=\"meta mono ev-sum\">");
+    push_html_escaped(html, &ev.summary);
+    if let Some(ex) = &ev.exit_label {
+        html.push_str(" · ");
+        push_html_escaped(html, ex);
+    }
+    html.push_str("</div></div>");
 }
 
 pub(crate) fn push_evidence_list_html(html: &mut String, items: &[EvidenceItem], with_id: bool) {
@@ -110,24 +141,7 @@ pub(crate) fn push_evidence_list_html(html: &mut String, items: &[EvidenceItem],
         );
     } else {
         for ev in items {
-            let badge = if ev.admission == "checked" {
-                "badge badge-ok mono"
-            } else {
-                "badge badge-warn mono"
-            };
-            html.push_str(
-                "<div class=\"ev-row\"><div class=\"ev-hdr\"><span class=\"mono ev-title\">",
-            );
-            push_html_escaped(html, &ev.title);
-            wfmt(html, format_args!("</span><span class=\"{badge}\">"));
-            push_html_escaped(html, &ev.admission);
-            html.push_str("</span></div><div class=\"meta mono ev-sum\">");
-            push_html_escaped(html, &ev.summary);
-            if let Some(ex) = &ev.exit_label {
-                html.push_str(" · ");
-                push_html_escaped(html, ex);
-            }
-            html.push_str("</div></div>");
+            push_evidence_card_html(html, ev);
         }
     }
     html.push_str("</div>");

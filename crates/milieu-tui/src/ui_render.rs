@@ -104,12 +104,16 @@ fn render_top_bar(frame: &mut Frame<'_>, app: &MilieuApp, area: Rect, wide: bool
         Span::styled(
             if wide {
                 format!(
-                    " · {status} · {} · {}",
+                    " · {status} · {} · {} · {}",
+                    app.ui_state.profile_label,
                     t.mode.label(),
                     app.ui_state.cost_label
                 )
             } else {
-                format!(" · {status} · {}", app.ui_state.cost_label)
+                format!(
+                    " · {status} · {} · {}",
+                    app.ui_state.profile_label, app.ui_state.cost_label
+                )
             },
             t.muted(t.bg_panel),
         ),

@@ -121,6 +121,10 @@ pub(crate) fn render_inspector_pane(frame: &mut Frame<'_>, app: &MilieuApp, area
                 ]));
             }
             lines.push(Line::from(vec![
+                Span::styled(" profile ", t.muted(bg)),
+                Span::styled(app.ui_state.profile_label.clone(), t.fg(t.fg_primary, bg)),
+            ]));
+            lines.push(Line::from(vec![
                 Span::styled(" kv    ", t.muted(bg)),
                 Span::styled(app.ui_state.kv_label.clone(), t.fg(t.fg_primary, bg)),
             ]));
@@ -128,6 +132,26 @@ pub(crate) fn render_inspector_pane(frame: &mut Frame<'_>, app: &MilieuApp, area
                 Span::styled(" cost  ", t.muted(bg)),
                 Span::styled(app.ui_state.cost_label.clone(), t.fg(t.fg_primary, bg)),
             ]));
+            if let Some(route_ev) = app
+                .evidence_items
+                .iter()
+                .rev()
+                .find(|ev| ev.title.starts_with("profile ·"))
+            {
+                let mut rest = route_ev.summary.as_str();
+                while !rest.is_empty() && lines.len() < usize::from(area.height) {
+                    let take_chars = max_text.max(1);
+                    let end = rest
+                        .char_indices()
+                        .nth(take_chars)
+                        .map_or(rest.len(), |(idx, _)| idx);
+                    lines.push(Line::from(Span::styled(
+                        format!("   {}", &rest[..end]),
+                        t.muted(bg),
+                    )));
+                    rest = &rest[end..];
+                }
+            }
         }
         InspectorTab::Evidence => {
             if app.evidence_items.is_empty() {

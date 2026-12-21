@@ -78,12 +78,26 @@ pub struct EvidenceItemView {
     pub exit_label: Option<String>,
 }
 
+/// Normalizes a daemon profile/model slug to a canonical System Profile (`runner`, `tandem`, `arbiter`).
+#[must_use]
+pub(crate) fn normalize_profile_slug(raw: &str) -> &'static str {
+    let t = raw.trim();
+    if t.eq_ignore_ascii_case("tandem") {
+        "tandem"
+    } else if t.eq_ignore_ascii_case("arbiter") {
+        "arbiter"
+    } else {
+        "runner"
+    }
+}
+
 /// High-level observable UI state for `MilieuApp`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MilieuUiState {
     pub active_view: ActiveView,
     pub active_turn_id: Option<u64>,
     pub is_provisional: bool,
+    pub profile_label: String,
     pub cost_label: String,
     pub status_notice: Option<String>,
     pub archived_blocks: Vec<ArchivedBlock>,
@@ -173,6 +187,7 @@ impl MilieuApp {
                 active_view: ActiveView::Chat,
                 active_turn_id: None,
                 is_provisional: false,
+                profile_label: String::from("runner"),
                 cost_label: String::from("—"),
                 status_notice: None,
                 archived_blocks: Vec::new(),

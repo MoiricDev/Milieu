@@ -766,6 +766,26 @@
     });
   }
 
+  function buildEvidenceCard(ev) {
+    var row = document.createElement('div');
+    row.className = 'ev-row';
+    var hdr = document.createElement('div');
+    hdr.className = 'ev-hdr';
+    var title = document.createElement('span');
+    title.className = 'mono ev-title';
+    title.textContent = ev.title || 'Evidence';
+    var badge = document.createElement('span');
+    badge.className = 'badge mono ' + (ev.admission === 'checked' ? 'badge-ok' : 'badge-warn');
+    badge.textContent = ev.admission || 'checked';
+    hdr.appendChild(title); hdr.appendChild(badge);
+    var sum = document.createElement('div');
+    sum.className = 'meta mono ev-sum';
+    var tail = ev.exitLabel ? (' · ' + ev.exitLabel) : '';
+    sum.textContent = (ev.summary || '') + tail;
+    row.appendChild(hdr); row.appendChild(sum);
+    return row;
+  }
+
   function renderSessionEvidence() {
     document.querySelectorAll('[data-evidence-list]').forEach(function (el) {
       el.textContent = '';
@@ -777,23 +797,16 @@
         return;
       }
       sessionEvidence.forEach(function (ev) {
-        var row = document.createElement('div');
-        row.className = 'ev-row';
-        var hdr = document.createElement('div');
-        hdr.className = 'ev-hdr';
-        var title = document.createElement('span');
-        title.className = 'mono ev-title';
-        title.textContent = ev.title || 'Evidence';
-        var badge = document.createElement('span');
-        badge.className = 'badge mono ' + (ev.admission === 'checked' ? 'badge-ok' : 'badge-warn');
-        badge.textContent = ev.admission || 'checked';
-        hdr.appendChild(title); hdr.appendChild(badge);
-        var sum = document.createElement('div');
-        sum.className = 'meta mono ev-sum';
-        var tail = ev.exitLabel ? (' · ' + ev.exitLabel) : '';
-        sum.textContent = (ev.summary || '') + tail;
-        row.appendChild(hdr); row.appendChild(sum);
-        el.appendChild(row);
+        el.appendChild(buildEvidenceCard(ev));
+      });
+    });
+    var routeCards = sessionEvidence.filter(function (ev) {
+      return String(ev.title || '').indexOf('profile ·') === 0;
+    });
+    document.querySelectorAll('[data-trace-route-list]').forEach(function (el) {
+      el.textContent = '';
+      routeCards.slice(-4).forEach(function (ev) {
+        el.appendChild(buildEvidenceCard(ev));
       });
     });
   }
@@ -1109,13 +1122,17 @@
   }
 
   function renderModels() {
-    var selectedModel = state.modelId;
+    var selectedModel = state.modelId || 'runner';
+    var activeSlug = SM.normalizeProfileSlug ? SM.normalizeProfileSlug(selectedModel) : selectedModel;
+    document.querySelectorAll('[data-trace-field="profile"], [data-active-profile]').forEach(function (el) {
+      el.textContent = activeSlug;
+    });
     document.querySelectorAll('[data-setting="model"]').forEach(function (sel) {
       sel.textContent = '';
       if (!lastModels.length) {
         var opt0 = document.createElement('option');
-        opt0.value = selectedModel || '';
-        opt0.textContent = selectedModel ? SM.formatModelLabel(selectedModel) : (modelsLoadFailed ? 'Models unavailable' : 'No models reported');
+        opt0.value = activeSlug;
+        opt0.textContent = SM.formatModelLabel(activeSlug);
         sel.appendChild(opt0);
         sel.value = opt0.value;
         return;
@@ -1136,15 +1153,15 @@
     document.querySelectorAll('[data-model-note]').forEach(function (el) {
       el.classList.remove('warn-txt', 'err-txt');
       if (modelsLoadFailed) {
-        el.textContent = 'Model catalog unavailable — check daemon connection.';
+        el.textContent = 'Profile catalog unavailable — check daemon connection.';
         el.classList.add('warn-txt');
         el.hidden = false;
       } else if (modelsLoaded && lastModels.length === 0) {
-        el.textContent = 'No healthy models reported by daemon.';
+        el.textContent = 'No healthy profiles reported by daemon.';
         el.classList.add('warn-txt');
         el.hidden = false;
       } else if (modelsLoaded && lastModels.length === 1) {
-        el.textContent = 'Single healthy model active.';
+        el.textContent = 'Single profile active on current provider.';
         el.hidden = false;
       } else {
         el.textContent = '';
@@ -1220,7 +1237,8 @@
         });
         syncSettingSelects();
       } else if (lastRejectedSeq < myAttempt) {
-        dispatch({ type: 'SETTING_APPLY_OK', setting: setting, value: value, notice: 'Saved ' + setting + ': ' + SM.formatModelLabel(value) });
+        var settingLabel = setting === 'model' ? 'profile' : setting;
+        dispatch({ type: 'SETTING_APPLY_OK', setting: setting, value: value, notice: 'Saved ' + settingLabel + ': ' + SM.formatModelLabel(value) });
       }
     });
   }

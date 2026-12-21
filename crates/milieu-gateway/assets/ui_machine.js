@@ -54,7 +54,7 @@
       confirmedNobars: false,
       undoArmed: false,
       error: '',
-      modelId: String(cfg.modelId || ''),
+      modelId: String(cfg.modelId || 'runner'),
       reasoning: String(cfg.reasoning || 'auto'),
       posture: String(cfg.posture || 'ask-edits'),
       telemetry: {
@@ -581,6 +581,18 @@
     return norm + '\n' + closer;
   }
 
+  var SYSTEM_PROFILES = {
+    runner: 'Runner · Fast Sticky Execution',
+    tandem: 'Tandem · Pooled Runner + Synthesis',
+    arbiter: 'Arbiter · Cross-Family Verification'
+  };
+
+  function normalizeProfileSlug(raw) {
+    var s = String(raw || '').trim().toLowerCase();
+    if (s === 'tandem' || s === 'arbiter' || s === 'runner') return s;
+    return 'runner';
+  }
+
   function stripModelPrefix(raw) {
     var s = String(raw || '').trim();
     if (!s) return '';
@@ -590,22 +602,21 @@
   }
 
   function formatModelLabel(m) {
-    if (!m) return '';
-    if (typeof m === 'string') return stripModelPrefix(m);
+    if (!m) return SYSTEM_PROFILES.runner;
+    if (typeof m === 'string') {
+      var key = m.trim().toLowerCase();
+      if (SYSTEM_PROFILES[key]) return SYSTEM_PROFILES[key];
+      return stripModelPrefix(m);
+    }
+    var idKey = String(m.model_id || '').trim().toLowerCase();
+    if (SYSTEM_PROFILES[idKey]) {
+      var cleanDisplay = String(m.display_name || '').trim();
+      if (cleanDisplay && cleanDisplay.indexOf('accounts/') === -1) return cleanDisplay;
+      return SYSTEM_PROFILES[idKey];
+    }
     var raw = String(m.display_name || m.model_id || '').trim();
     var label = stripModelPrefix(raw);
     if (!label && m.model_id) label = stripModelPrefix(m.model_id);
-    var badge = String(m.badge || m.tier || '').trim();
-    if (badge && label.toLowerCase().indexOf(badge.toLowerCase()) === -1) {
-      label += ' [' + badge + ']';
-    } else if (m.model_id && m.display_name) {
-      var idLow = String(m.model_id).toLowerCase();
-      var lblLow = label.toLowerCase();
-      ['spot', 'flex'].forEach(function (tag) {
-        var re = new RegExp('(^|[^a-z0-9])' + tag + '([^a-z0-9]|$)');
-        if (re.test(idLow) && !re.test(lblLow)) label += ' [' + tag + ']';
-      });
-    }
     if (m.context_window) {
       label += ' (' + Math.round(Number(m.context_window) / 1024) + 'k)';
     }
@@ -626,6 +637,7 @@
     splitStreamingMarkdownBlocks: splitStreamingMarkdownBlocks,
     virtualCloseFence: virtualCloseFence,
     formatModelLabel: formatModelLabel,
+    normalizeProfileSlug: normalizeProfileSlug,
     kvPctBucket: kvPctBucket,
     isMidTurnStatus: isMidTurnStatus
   };
