@@ -11,9 +11,10 @@ use std::time::Duration;
 
 use crossterm::event::{Event as TerminalEvent, KeyCode, KeyEvent, KeyModifiers};
 use hexcore_protocol::{
-    ErrorCode, EventPayload, Lane, PROTOCOL_MAJOR, PROTOCOL_MINOR, RequestOp, ResponseBody,
-    ResponseEnvelope, ResponseResult, SequencedEvent, SubmissionKind, TurnDoneStatus,
-    TurnLifecycleStatus, TurnStopReason, WireError, WireErrorKind, decode_request, encode_response,
+    ErrorCode, EventPayload, InFlightTurn, Lane, PROTOCOL_MAJOR, PROTOCOL_MINOR, RequestOp,
+    ResponseBody, ResponseEnvelope, ResponseResult, SequencedEvent, SessionInfo, SubmissionKind,
+    TurnDoneStatus, TurnLifecycleStatus, TurnStopReason, WireError, WireErrorKind, decode_request,
+    encode_response,
 };
 use milieu_tui::MilieuApp;
 use ratatui::Terminal;
@@ -108,6 +109,8 @@ pub struct MockDaemonState {
     pub events: Vec<SequencedEvent>,
     pub next_seq: u64,
     pub next_turn_id: u64,
+    pub parked: Option<SequencedEvent>,
+    pub sessions: Vec<SessionInfo>,
     pub abort_seen: bool,
     pub recorded_submissions: Vec<SubmissionKind>,
 }
@@ -132,6 +135,8 @@ impl ScriptedUdsDaemon {
             events: Vec::new(),
             next_seq: 1,
             next_turn_id: 1,
+            parked: None,
+            sessions: Vec::new(),
             abort_seen: false,
             recorded_submissions: Vec::new(),
         }));
@@ -251,17 +256,37 @@ fn handle_client(
         } else {
             let mut st = state.lock().expect("lock state");
             match req.op {
-                RequestOp::Snapshot { work_item_id } => ResponseEnvelope {
+                RequestOp::Snapshot { work_item_id } => {
+                    let in_flight = st.parked.as_ref().and_then(|ev| match &ev.payload {
+                        EventPayload::TurnParked { turn_id, .. } => Some(InFlightTurn {
+                            turn_id: *turn_id,
+                            text: String::new(),
+                            reasoning: None,
+                        }),
+                        _ => None,
+                    });
+                    ResponseEnvelope {
+                        id: Some(req.id),
+                        body: ResponseBody::Ok(ResponseResult::Snapshot {
+                            snapshot_seq: st.events.last().map_or(0, |e| e.seq),
+                            stream_epoch: String::from("0123456789abcdef0123456789abcdef"),
+                            work_item_id,
+                            turn_status: if st.parked.is_some() {
+                                TurnLifecycleStatus::Parked
+                            } else {
+                                TurnLifecycleStatus::Idle
+                            },
+                            active_head: None,
+                            visible_records: Vec::new(),
+                            in_flight,
+                            parked: st.parked.clone(),
+                        }),
+                    }
+                }
+                RequestOp::ListSessions => ResponseEnvelope {
                     id: Some(req.id),
-                    body: ResponseBody::Ok(ResponseResult::Snapshot {
-                        snapshot_seq: st.events.last().map_or(0, |e| e.seq),
-                        stream_epoch: String::from("0123456789abcdef0123456789abcdef"),
-                        work_item_id,
-                        turn_status: TurnLifecycleStatus::Idle,
-                        active_head: None,
-                        visible_records: Vec::new(),
-                        in_flight: None,
-                        parked: None,
+                    body: ResponseBody::Ok(ResponseResult::ListSessions {
+                        sessions: st.sessions.clone(),
                     }),
                 },
                 RequestOp::PollDeltas {
