@@ -20,7 +20,12 @@ struct TempDir(PathBuf);
 impl TempDir {
     fn new(tag: &str) -> Self {
         static N: AtomicU64 = AtomicU64::new(1);
-        let p = PathBuf::from("/data/tmp").join(format!(
+        let base = if std::path::Path::new("/data/tmp").is_dir() {
+            PathBuf::from("/data/tmp")
+        } else {
+            std::env::temp_dir()
+        };
+        let p = base.join(format!(
             "mgw-ut-{tag}-{}-{}",
             std::process::id(),
             N.fetch_add(1, Ordering::Relaxed)
