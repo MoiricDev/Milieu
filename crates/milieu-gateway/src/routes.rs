@@ -9,6 +9,7 @@ use hexcore_protocol::{RequestOp, ResponseBody, WireErrorKind, decode_request, p
 use crate::auth::GatewayAuth;
 use crate::daemon::DaemonHub;
 use crate::http::{HttpRequest, query_param, write_response};
+use crate::pair_routes::{handle_pair, handle_pair_post};
 use crate::policy::AllowPolicy;
 use crate::sse::handle_sse_stream;
 use crate::web::{lookup_static_asset, render_workspace_html};
@@ -54,6 +55,7 @@ pub(crate) fn dispatch_request(
 
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/pair") => handle_pair(stream, req, policy, auth),
+        ("POST", "/pair") => handle_pair_post(stream, req, policy, auth),
         ("GET", "/" | "/index.html" | "/pocket") => {
             handle_workspace_html(stream, req, auth, daemon)
         }
@@ -96,39 +98,6 @@ pub(crate) fn dispatch_request(
         },
         _ => write_json_err(stream, "404 Not Found", "not_found", "route not found"),
     }
-}
-
-fn handle_pair(
-    stream: &mut TcpStream,
-    req: &HttpRequest,
-    policy: &AllowPolicy,
-    auth: &GatewayAuth,
-) -> std::io::Result<()> {
-    let ticket = query_param(&req.query, "ticket").unwrap_or("");
-    let label = query_param(&req.query, "device");
-    let Some(cookie_val) = auth.consume_ticket(ticket, label) else {
-        return write_json_err(
-            stream,
-            "403 Forbidden",
-            "invalid_ticket",
-            "invalid, expired, or replayed pairing ticket",
-        );
-    };
-    let secure = if policy.public_origin_is_https || req.https_proto {
-        "; Secure"
-    } else {
-        ""
-    };
-    let extra = format!(
-        "Location: /\r\nSet-Cookie: milieu_session={cookie_val}; Path=/; HttpOnly; SameSite=Strict{secure}\r\n"
-    );
-    write_response(
-        stream,
-        "302 Found",
-        "text/plain; charset=utf-8",
-        &extra,
-        b"",
-    )
 }
 
 fn handle_workspace_html(

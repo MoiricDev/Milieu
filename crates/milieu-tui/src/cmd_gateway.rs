@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use milieu_gateway::{
     GatewayConfig, default_daemon_socket_path, default_gateway_control_socket_path,
-    list_devices_via_control, mint_pair_via_control, resolve_gateway_state_dir,
+    list_devices_via_control, mint_pair_via_control, render_terminal_qr, resolve_gateway_state_dir,
     revoke_device_via_control, spawn_gateway,
 };
 
@@ -138,9 +138,13 @@ pub(crate) fn run_pair(args: &[String]) -> Result<(), String> {
     let info =
         mint_pair_via_control(&ctrl_sock, public_origin.as_deref()).map_err(|e| e.to_string())?;
     println!(
-        "Pair URL (single-use, expires in {}s):\n{}",
-        info.expires_in_secs, info.pair_url
+        "Pair code (single-use, expires in {}s): {}",
+        info.expires_in_secs, info.pair_code
     );
+    println!("Pair URL: {}", info.pair_url);
+    if let Some(qr) = render_terminal_qr(&info.pair_url) {
+        println!("\n{qr}");
+    }
     Ok(())
 }
 

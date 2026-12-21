@@ -99,13 +99,16 @@ pub fn render_workspace_html(
 }
 
 fn render_unauthenticated_html() -> String {
-    let mut html = String::with_capacity(1024);
+    let mut html = String::with_capacity(1400);
     html.push_str("<!doctype html><html lang=\"en\" data-theme=\"dark\"><head>");
     push_head_inner(&mut html, "Milieu Gateway · Pairing Required");
     html.push_str("</head><body><main class=\"sf hx-pair-gate\">");
     html.push_str("<h1 style=\"margin:0 0 8px;font-size:1.2rem\">Milieu Pocket Deck</h1>");
     html.push_str("<p class=\"mut\">This device session is not paired.</p>");
-    html.push_str("<p>Run <code>milieu pair</code> on the host workstation and open the minted single-use pairing URL.</p>");
+    html.push_str("<p>Run <code>milieu pair</code> on the host workstation and enter the code below or scan the QR code.</p>");
+    html.push_str("<form method=\"post\" action=\"/pair\" style=\"display:flex;gap:8px;margin-top:14px;flex-wrap:wrap\">");
+    html.push_str("<input name=\"code\" type=\"text\" inputmode=\"text\" autocomplete=\"one-time-code\" autocapitalize=\"characters\" spellcheck=\"false\" placeholder=\"ABCD-EFGH\" required class=\"hx-composer-in\" style=\"flex:1;min-width:160px;text-transform:uppercase;letter-spacing:0.12em\">");
+    html.push_str("<button type=\"submit\" class=\"btn btn-pri\">Pair</button></form>");
     html.push_str("</main></body></html>");
     html
 }

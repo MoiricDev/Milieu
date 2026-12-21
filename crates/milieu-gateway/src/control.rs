@@ -133,7 +133,7 @@ pub(crate) fn handle_control_client(
     let resp = match read_bounded_ctrl_line(&mut reader) {
         Ok(line) => match serde_json::from_str::<ControlRequest>(&line) {
             Ok(ControlRequest::MintTicket { public_origin }) => match auth.mint_ticket() {
-                Ok((ticket, expires_in_secs)) => {
+                Ok((ticket, pair_code, expires_in_secs)) => {
                     let base = public_origin
                         .as_deref()
                         .map(str::trim)
@@ -149,6 +149,7 @@ pub(crate) fn handle_control_client(
                         error: None,
                         ticket: Some(PairTicketInfo {
                             ticket,
+                            pair_code,
                             pair_url,
                             expires_in_secs,
                         }),

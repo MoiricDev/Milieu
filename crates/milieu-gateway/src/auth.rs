@@ -20,9 +20,12 @@ const MAX_FAILED_EXCHANGES: u32 = 5;
 const LOCKOUT_WINDOW: Duration = Duration::from_secs(60);
 const DEFAULT_DEVICE_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
+const CODE_ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
 #[derive(Debug, Clone)]
 struct PendingTicket {
     token: String,
+    short_code_compact: String,
     expires_at: Instant,
 }
 
@@ -66,7 +69,7 @@ impl GatewayAuth {
         })
     }
 
-    pub(crate) fn mint_ticket(&self) -> Result<(String, u64), GatewayError> {
+    pub(crate) fn mint_ticket(&self) -> Result<(String, String, u64), GatewayError> {
         let rand_bytes = os_random::<16>()?;
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let counter = guard.counter;
@@ -81,6 +84,11 @@ impl GatewayAuth {
         material.extend_from_slice(&rand_bytes);
         let tag = hmac_sha256(&self.boot_secret, &material);
         let token = hex_encode_lower(&tag[..16]);
+        let mut compact = String::with_capacity(8);
+        for &b in &tag[16..24] {
+            compact.push(CODE_ALPHABET[(b & 0x1f) as usize] as char);
+        }
+        let display_code = format!("{}-{}", &compact[..4], &compact[4..]);
         let ttl = if self.ticket_ttl.is_zero() {
             Duration::from_millis(1)
         } else {
@@ -88,9 +96,10 @@ impl GatewayAuth {
         };
         guard.pending.push_back(PendingTicket {
             token: token.clone(),
+            short_code_compact: compact,
             expires_at: now + ttl,
         });
-        Ok((token, self.ticket_ttl.as_secs().max(1)))
+        Ok((token, display_code, self.ticket_ttl.as_secs().max(1)))
     }
 
     pub(crate) fn consume_ticket(&self, candidate: &str, label: Option<&str>) -> Option<String> {
@@ -98,6 +107,7 @@ impl GatewayAuth {
         if trimmed.is_empty() {
             return None;
         }
+        let normalized_code = normalize_pair_code(trimmed);
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         if now.duration_since(guard.window_start) >= LOCKOUT_WINDOW {
@@ -108,10 +118,12 @@ impl GatewayAuth {
             return None;
         }
         guard.pending.retain(|t| t.expires_at > now);
-        let pos = guard
-            .pending
-            .iter()
-            .position(|t| ct_eq_str(&t.token, trimmed));
+        let pos = guard.pending.iter().position(|t| {
+            let tok_match = ct_eq_str(&t.token, trimmed);
+            let code_match =
+                normalized_code.len() == 8 && ct_eq_str(&t.short_code_compact, &normalized_code);
+            tok_match || code_match
+        });
         let Some(idx) = pos else {
             guard.failures = guard.failures.saturating_add(1);
             return None;
@@ -207,4 +219,11 @@ impl GatewayAuth {
         let mac = hmac_sha256(&self.hmac_key, subject.as_bytes());
         format!("m1.{subject}.{}", hex_encode_lower(&mac))
     }
+}
+
+fn normalize_pair_code(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
 }
