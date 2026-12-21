@@ -6,7 +6,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 
-use crate::approval::render_approval_overlay;
+use crate::approval_render::render_approval_overlay;
 use crate::runs::render_runs_overlay;
 use crate::ui_state::{ActiveView, MilieuApp, TimelineEntry};
 use crate::upstream::markdown;
@@ -96,12 +96,18 @@ pub fn draw_app(app: &MilieuApp, frame: &mut Frame<'_>) {
 fn render_timeline(app: &MilieuApp, frame: &mut Frame<'_>, area: ratatui::layout::Rect) {
     let width = area.width.max(1);
     let mut lines: Vec<Line<'static>> = Vec::new();
+    let total_archived = app.ui_state.archived_blocks.len();
 
-    for block in &app.ui_state.archived_blocks {
+    for (idx, block) in app.ui_state.archived_blocks.iter().enumerate() {
         let marker = if block.expanded { "[-]" } else { "[+]" };
+        let focus = if total_archived > 1 && app.archived_focus == Some(idx) {
+            ">"
+        } else {
+            ""
+        };
         lines.push(Line::from(vec![
             Span::styled(
-                format!("{marker} Archived #{}: ", block.id),
+                format!("{focus}{marker} Archived #{}: ", block.id),
                 app.theme.bold_fg(app.theme.muted),
             ),
             Span::styled(block.summary.clone(), app.theme.fg(app.theme.dim)),
@@ -190,6 +196,8 @@ fn render_entry(entry: &TimelineEntry, width: u16, theme: &Theme, out: &mut Vec<
             args_preview,
             running,
             output_preview,
+            truncated,
+            ..
         } => {
             let state = if *running { "running" } else { "done" };
             out.push(Line::from(vec![
@@ -201,6 +209,12 @@ fn render_entry(entry: &TimelineEntry, width: u16, theme: &Theme, out: &mut Vec<
                 out.push(Line::from(Span::styled(
                     format!("  {output_preview}"),
                     theme.fg(theme.tool_output),
+                )));
+            }
+            if let Some((spilled_ref, omitted_bytes)) = truncated {
+                out.push(Line::from(Span::styled(
+                    format!("  [truncated: {omitted_bytes}B omitted, ref={spilled_ref}]"),
+                    theme.fg(theme.warning),
                 )));
             }
         }
