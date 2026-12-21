@@ -383,11 +383,11 @@ fn ssr_parity_hydration_handoff_tools_thought_steer_compaction_and_evidence() {
 
 #[test]
 fn ux_surfaces_home_composer_empty_session_and_pair_theme() {
-    // Unauthenticated /pair includes early /theme.js?v=10 to avoid Paper FOUC.
+    // Unauthenticated /pair includes early /theme.js?v=11 to avoid Paper FOUC.
     let pair_html = render_workspace_html(false, None, None);
     assert!(
-        pair_html.contains("/theme.js?v=10"),
-        "/pair gate must load /theme.js?v=10 for theme sync"
+        pair_html.contains("/theme.js?v=11") && !pair_html.contains("?v=10"),
+        "/pair gate must load /theme.js?v=11 for theme sync"
     );
     assert!(!pair_html.contains("style=\""));
 
@@ -642,5 +642,507 @@ fn home_formats_human_readable_session_titles_and_relative_time() {
     assert!(
         html.contains("ago") || html.contains("just now"),
         "Home session rows must include relative activity timestamps"
+    );
+}
+
+#[test]
+fn live_chunked_markdown_rejected_controls_and_mobile_topbar_oracles() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+
+    // 1. Cache-bust consistency across sw.js, web.rs, web_sections.rs, web_pair.rs.
+    let sw = include_str!("../assets/sw.js");
+    assert!(
+        sw.contains("milieu-workbench-v11") && !sw.contains("milieu-workbench-v10"),
+        "sw.js must bump cache to milieu-workbench-v11"
+    );
+    let home_html = render_workspace_html(true, None, None);
+    assert!(
+        home_html.contains("/ui_machine.js?v=11")
+            && home_html.contains("/app.js?v=11")
+            && home_html.contains("/app.css?v=11")
+            && home_html.contains("/tokens.css?v=11")
+            && home_html.contains("/theme.js?v=11")
+            && !home_html.contains("?v=10"),
+        "workbench HTML must serve ?v=11 assets with zero stale ?v=10 references"
+    );
+    assert!(
+        home_html.contains("data-model-note=\"1\""),
+        "settings controls must expose data-model-note slot for single/degraded model catalog feedback"
+    );
+    assert_no_duplicate_ids(&home_html, "home-v11");
+
+    // 2. CSS contracts: live streaming Markdown & 375px mobile topbar truncation/no-clipping.
+    let css = include_str!("../assets/app.css");
+    for needle in [
+        ".msg-body[data-md-live=\"1\"]",
+        ".md-committed",
+        ".md-tail",
+        ".wb-top-left",
+        ".wb-top-right",
+        "flex: 1 1 auto;",
+        "flex-shrink: 0;",
+        ".wb-top-title",
+        ".wb-mobile-title.wb-mobile-only",
+        "text-overflow: ellipsis;",
+        "white-space: nowrap;",
+    ] {
+        assert!(css.contains(needle), "app.css missing `{needle}`");
+    }
+    assert!(
+        !css.contains("100vw"),
+        "app.css must never use 100vw (causes horizontal overflow)"
+    );
+
+    // 3. Node behavioral oracle: splitStreamingMarkdownBlocks, virtualCloseFence, formatModelLabel,
+    //    live DOM incremental rendering (.md-committed append-only + .md-tail), retract reset,
+    //    XSS safety, and rejected control_applied { ok: false } revert + error surfacing.
+    let script = r#"
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const dir = process.argv[1];
+const SM = require(path.resolve(dir, 'assets/ui_machine.js'));
+
+assert.strictEqual(typeof SM.splitStreamingMarkdownBlocks, 'function', 'SM.splitStreamingMarkdownBlocks must be exported');
+assert.strictEqual(typeof SM.virtualCloseFence, 'function', 'SM.virtualCloseFence must be exported');
+assert.strictEqual(typeof SM.formatModelLabel, 'function', 'SM.formatModelLabel must be exported');
+
+// A. Headings + multi-paragraph blank-line commits + prefix monotonicity across streaming tokens.
+const sample = [
+  '## Architecture Guide',
+  '',
+  'First **bold** paragraph with `inline`.',
+  '',
+  '- item one',
+  '- item two',
+  '',
+  '> quoted note',
+  '',
+  '---',
+  '',
+  '```rust',
+  'fn main() {',
+  '',
+  '    println!("hello");',
+  '}',
+  '```',
+  '',
+  '| Col A | Col B |',
+  '| --- | --- |',
+  '| 1 | 2 |',
+  '| 3 | 4 |',
+  '',
+  'Final trailing paragraph'
+].join('\n');
+
+let prevCommitted = [];
+for (let len = 1; len <= sample.length; len += 1) {
+  const prefix = sample.slice(0, len);
+  const res = SM.splitStreamingMarkdownBlocks(prefix);
+  assert(res.committedBlocks.length >= prevCommitted.length, 'committedBlocks must be monotonic at len=' + len);
+  for (let i = 0; i < prevCommitted.length; i += 1) {
+    assert.strictEqual(res.committedBlocks[i], prevCommitted[i], 'committed block #' + i + ' mutated at len=' + len);
+  }
+  prevCommitted = res.committedBlocks.slice();
+}
+
+const full = SM.splitStreamingMarkdownBlocks(sample);
+assert.deepStrictEqual(full.committedBlocks, [
+  '## Architecture Guide',
+  'First **bold** paragraph with `inline`.',
+  '- item one\n- item two',
+  '> quoted note',
+  '---',
+  '```rust\nfn main() {\n\n    println!("hello");\n}\n```',
+  '| Col A | Col B |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |'
+]);
+assert.strictEqual(full.tail, 'Final trailing paragraph');
+
+// B. Open code fence (``` and ~~~) NEVER splits on internal blank lines; virtualCloseFence closes it.
+const openBt = '```rust\nfn a() {}\n\nfn b() {}';
+const openBtRes = SM.splitStreamingMarkdownBlocks(openBt);
+assert.deepStrictEqual(openBtRes.committedBlocks, []);
+assert.strictEqual(openBtRes.tail, openBt);
+assert.strictEqual(SM.virtualCloseFence(openBtRes.tail), openBt + '\n```');
+
+const unnlClose = '```rust\nfn a() {}\n```';
+assert.deepStrictEqual(SM.splitStreamingMarkdownBlocks(unnlClose).committedBlocks, []);
+assert.strictEqual(SM.virtualCloseFence(unnlClose), unnlClose);
+
+const nlClose = '```rust\nfn a() {}\n```\n';
+assert.deepStrictEqual(SM.splitStreamingMarkdownBlocks(nlClose).committedBlocks, ['```rust\nfn a() {}\n```']);
+assert.strictEqual(SM.splitStreamingMarkdownBlocks(nlClose).tail, '');
+
+const openTilde = '~~~sh\necho 1\n\necho 2';
+assert.deepStrictEqual(SM.splitStreamingMarkdownBlocks(openTilde).committedBlocks, []);
+assert.strictEqual(SM.virtualCloseFence(openTilde), openTilde + '\n~~~');
+const closedTilde = '~~~sh\necho 1\n~~~\nAfter';
+assert.deepStrictEqual(SM.splitStreamingMarkdownBlocks(closedTilde).committedBlocks, ['~~~sh\necho 1\n~~~']);
+assert.strictEqual(SM.splitStreamingMarkdownBlocks(closedTilde).tail, 'After');
+
+// C. GFM table commits on non-table line too (not only blank line).
+const tblNonBlank = '| K | V |\n|---|---|\n| a | 1 |\nSummary line\n';
+const tblRes = SM.splitStreamingMarkdownBlocks(tblNonBlank);
+assert.deepStrictEqual(tblRes.committedBlocks, ['| K | V |\n|---|---|\n| a | 1 |']);
+assert.strictEqual(tblRes.tail, 'Summary line');
+
+// D. Retract resets committed chunks cleanly.
+const deltaChunks = [
+  { turnId: 5, seq: 1, kind: 'text', text: '## Heading\n\nKeep para\n\n' },
+  { turnId: 5, seq: 2, kind: 'text', text: 'Bad retracted para\n\nStill typing' }
+];
+const retracted = SM.retractDeltas(deltaChunks, 5, 1).map(c => c.text).join('');
+const retractedSplit = SM.splitStreamingMarkdownBlocks(retracted);
+assert.deepStrictEqual(retractedSplit.committedBlocks, ['## Heading', 'Keep para']);
+assert.strictEqual(retractedSplit.tail, '');
+
+// E. Model label formatting strips Fireworks prefixes while preserving badges & context window.
+assert.strictEqual(
+  SM.formatModelLabel({ model_id: 'accounts/fireworks/models/deepseek-v4p1-flash-1214', display_name: 'accounts/fireworks/models/deepseek-v4p1-flash-1214', context_window: 131072 }),
+  'deepseek-v4p1-flash-1214 (128k)'
+);
+assert.strictEqual(
+  SM.formatModelLabel({ model_id: 'accounts/fireworks/routers/glm-5p3-flash', display_name: 'accounts/fireworks/routers/glm-5p3-flash' }),
+  'glm-5p3-flash'
+);
+assert.strictEqual(
+  SM.formatModelLabel({ model_id: 'accounts/fireworks/models/glm-5p3-flash-spot', display_name: 'GLM 5.3 Flash' }),
+  'GLM 5.3 Flash [spot]'
+);
+assert.strictEqual(
+  SM.formatModelLabel({ model_id: 'accounts/fireworks/models/deepseek-flex', display_name: 'accounts/fireworks/models/deepseek-flex (flex)' }),
+  'deepseek-flex (flex)'
+);
+
+// F. SETTING_APPLY_ERR reverts state fields when supplied.
+let st = SM.createInitialState({ view: 'session', wid: '1', modelId: 'accounts/fireworks/models/deepseek-v4p1-flash-1214', reasoning: 'auto' });
+st = SM.reduce(st, { type: 'SETTING_APPLY_OK', setting: 'model', value: 'bad-model', notice: 'Saved model: bad-model' });
+assert.strictEqual(st.modelId, 'bad-model');
+st = SM.reduce(st, { type: 'SETTING_APPLY_ERR', message: 'Model unavailable', modelId: 'accounts/fireworks/models/deepseek-v4p1-flash-1214' });
+assert.strictEqual(st.modelId, 'accounts/fireworks/models/deepseek-v4p1-flash-1214');
+assert.strictEqual(st.settingNotice, 'Model unavailable');
+assert.strictEqual(st.error, 'Model unavailable');
+
+// G. Live DOM integration harness for app.js: streaming chunks, XSS safety, retract, seal, rejected control_applied.
+class MiniNode {
+  constructor(tag) {
+    this.nodeType = tag === '#text' ? 3 : (tag === '#frag' ? 11 : 1);
+    this.tagName = tag.toUpperCase();
+    this.children = [];
+    this.childNodes = [];
+    this.parentNode = null;
+    this.attrs = {};
+    this._text = '';
+    this.value = '';
+    this.hidden = false;
+    this.disabled = false;
+    this.checked = false;
+    this.scrollTop = 0;
+    this.scrollHeight = 400;
+    this.clientHeight = 400;
+    this.listeners = {};
+    this.classList = {
+      add: (...cs) => {
+        const set = new Set((this.className || '').split(/\s+/).filter(Boolean));
+        cs.forEach(c => set.add(c));
+        this.className = Array.from(set).join(' ');
+      },
+      remove: (...cs) => {
+        const set = new Set((this.className || '').split(/\s+/).filter(Boolean));
+        cs.forEach(c => set.delete(c));
+        this.className = Array.from(set).join(' ');
+      },
+      toggle: (c, on) => {
+        if (on) this.classList.add(c);
+        else this.classList.remove(c);
+      },
+      contains: (c) => (this.className || '').split(/\s+/).includes(c)
+    };
+  }
+  get id() { return this.attrs.id || ''; }
+  set id(v) { this.attrs.id = String(v); }
+  get className() { return this.attrs.class || ''; }
+  set className(v) { this.attrs.class = String(v); }
+  get textContent() {
+    if (this.nodeType === 3) return this._text;
+    return this.childNodes.map(c => c.textContent).join('');
+  }
+  set textContent(v) {
+    this.childNodes = [];
+    this.children = [];
+    if (this.nodeType === 3) { this._text = String(v); return; }
+    const s = String(v);
+    if (s) this.appendChild(new MiniText(s));
+  }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
+  hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
+  removeAttribute(k) { delete this.attrs[k]; }
+  appendChild(node) {
+    if (node.nodeType === 11) {
+      node.childNodes.slice().forEach(ch => this.appendChild(ch));
+      node.childNodes = [];
+      node.children = [];
+      return node;
+    }
+    node.parentNode = this;
+    this.childNodes.push(node);
+    if (node.nodeType === 1) this.children.push(node);
+    return node;
+  }
+  insertBefore(node, ref) {
+    if (!ref) return this.appendChild(node);
+    node.parentNode = this;
+    const idx = this.childNodes.indexOf(ref);
+    if (idx < 0) return this.appendChild(node);
+    this.childNodes.splice(idx, 0, node);
+    this.children = this.childNodes.filter(c => c.nodeType === 1);
+    return node;
+  }
+  remove() {
+    if (!this.parentNode) return;
+    this.parentNode.childNodes = this.parentNode.childNodes.filter(c => c !== this);
+    this.parentNode.children = this.parentNode.children.filter(c => c !== this);
+    this.parentNode = null;
+  }
+  addEventListener(ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); }
+  closest(sel) {
+    let cur = this;
+    while (cur) { if (matchesSel(cur, sel)) return cur; cur = cur.parentNode; }
+    return null;
+  }
+  querySelectorAll(sel) {
+    const out = [];
+    const walk = (n) => {
+      n.children.forEach(c => {
+        if (matchesSel(c, sel)) out.push(c);
+        walk(c);
+      });
+    };
+    walk(this);
+    return out;
+  }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+}
+class MiniText extends MiniNode {
+  constructor(t) { super('#text'); this._text = String(t); }
+}
+
+function matchesSimple(el, part) {
+  let rest = part.trim();
+  if (!rest) return false;
+  const tagM = /^[a-z0-9_-]+/i.exec(rest);
+  if (tagM) {
+    if (el.tagName !== tagM[0].toUpperCase()) return false;
+    rest = rest.slice(tagM[0].length);
+  }
+  while (rest.length) {
+    if (rest[0] === '.') {
+      const m = /^\.([a-z0-9_-]+)/i.exec(rest);
+      if (!m || !el.classList.contains(m[1])) return false;
+      rest = rest.slice(m[0].length);
+    } else if (rest[0] === '#') {
+      const m = /^#([a-z0-9_-]+)/i.exec(rest);
+      if (!m || el.id !== m[1]) return false;
+      rest = rest.slice(m[0].length);
+    } else if (rest[0] === '[') {
+      const m = /^\[([a-z0-9_-]+)(?:="([^"]*)")?\]/i.exec(rest);
+      if (!m) return false;
+      if (m[2] !== undefined) { if (el.getAttribute(m[1]) !== m[2]) return false; }
+      else if (!el.hasAttribute(m[1])) return false;
+      rest = rest.slice(m[0].length);
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+function matchesSel(el, sel) {
+  return sel.split(',').some(s => {
+    const parts = s.trim().split(/\s+/);
+    if (!matchesSimple(el, parts[parts.length - 1])) return false;
+    let cur = el.parentNode;
+    for (let i = parts.length - 2; i >= 0; i -= 1) {
+      let ok = false;
+      while (cur) {
+        if (matchesSimple(cur, parts[i])) { ok = true; cur = cur.parentNode; break; }
+        cur = cur.parentNode;
+      }
+      if (!ok) return false;
+    }
+    return true;
+  });
+}
+
+const docRoot = new MiniNode('html');
+docRoot.setAttribute('data-view', 'session');
+docRoot.setAttribute('data-work-item-id', '1');
+docRoot.setAttribute('data-turn-status', 'idle');
+docRoot.setAttribute('data-model-id', 'accounts/fireworks/models/deepseek-v4p1-flash-1214');
+docRoot.setAttribute('data-reasoning', 'auto');
+docRoot.setAttribute('data-posture', 'ask-edits');
+docRoot.setAttribute('data-cursor-seq', '0');
+
+const streamEl = new MiniNode('div'); streamEl.id = 'wb-stream';
+const errorBar = new MiniNode('div'); errorBar.id = 'wb-error-banner'; errorBar.hidden = true;
+const errorTxt = new MiniNode('span'); errorTxt.id = 'wb-error-txt';
+errorBar.appendChild(errorTxt);
+const modelSel = new MiniNode('select'); modelSel.setAttribute('data-setting', 'model');
+const modelNote = new MiniNode('div'); modelNote.setAttribute('data-model-note', '1'); modelNote.hidden = true;
+const settingStatus = new MiniNode('div'); settingStatus.setAttribute('data-setting-status', '1');
+docRoot.appendChild(streamEl);
+docRoot.appendChild(errorBar);
+docRoot.appendChild(modelSel);
+docRoot.appendChild(modelNote);
+docRoot.appendChild(settingStatus);
+
+const byId = {
+  'wb-stream': streamEl,
+  'wb-error-banner': errorBar,
+  'wb-error-txt': errorTxt
+};
+
+let sseHandlers = {};
+class FakeEventSource {
+  constructor(url) { this.url = url; }
+  addEventListener(ev, fn) { sseHandlers[ev] = fn; }
+  close() {}
+}
+
+const fetchedUrls = [];
+let modelsResponse = {
+  active_model_id: 'accounts/fireworks/models/deepseek-v4p1-flash-1214',
+  models: [{ model_id: 'accounts/fireworks/models/deepseek-v4p1-flash-1214', display_name: 'accounts/fireworks/models/deepseek-v4p1-flash-1214', context_window: 131072 }]
+};
+
+const pendingRafs = [];
+const sandbox = {
+  window: null,
+  document: {
+    documentElement: docRoot,
+    getElementById: (id) => byId[id] || null,
+    querySelectorAll: (s) => docRoot.querySelectorAll(s),
+    querySelector: (s) => docRoot.querySelector(s),
+    createElement: (t) => new MiniNode(t),
+    createTextNode: (t) => new MiniText(t),
+    createDocumentFragment: () => new MiniNode('#frag'),
+    addEventListener: () => {}
+  },
+  navigator: {},
+  localStorage: { getItem: () => 'dark', setItem: () => {} },
+  sessionStorage: { getItem: () => null, setItem: () => {} },
+  getComputedStyle: () => ({ getPropertyValue: () => '#16181C' }),
+  EventSource: FakeEventSource,
+  HTMLDialogElement: { prototype: {} },
+  requestAnimationFrame: (cb) => { pendingRafs.push(cb); return pendingRafs.length; },
+  cancelAnimationFrame: () => {},
+  setTimeout: (fn) => { fn(); return 1; },
+  clearTimeout: () => {},
+  fetch: (url) => {
+    fetchedUrls.push(url);
+    if (url === '/api/v1/models') {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(modelsResponse) });
+    }
+    if (url === '/api/v1/sessions') {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [{ work_item_id: '1', name: 'default', active: true, model_id: 'accounts/fireworks/models/deepseek-v4p1-flash-1214', turn_status: 'idle' }] }) });
+    }
+    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true }) });
+  },
+  Date, Math, JSON, Set, Array, Object, String, Number, Boolean, RegExp, Promise, console
+};
+sandbox.window = sandbox;
+sandbox.MilieuSM = SM;
+sandbox.addEventListener = () => {};
+
+const appJs = fs.readFileSync(path.resolve(dir, 'assets/app.js'), 'utf8');
+assert(!appJs.includes('innerHTML'), 'app.js must never use innerHTML (XSS safety)');
+vm.runInNewContext(appJs, sandbox);
+
+function flushRafs() {
+  while (pendingRafs.length) {
+    const fn = pendingRafs.shift();
+    fn();
+  }
+}
+
+function emitSurface(seq, payload) {
+  sseHandlers.surface({ data: JSON.stringify({ seq, payload }) });
+  flushRafs();
+}
+
+// 1. Stream heading + paragraph + open code fence + XSS payload BEFORE turn_done!
+emitSurface(1, { type: 'turn_started', turn_id: 10 });
+emitSurface(2, { type: 'text_delta', turn_id: 10, delta: '## Live Title\n\nHello **world** <img src=x onerror=alert(1)>\n\n```rust\nlet x = 1;' });
+
+const art = streamEl.querySelector('.msg-asst[data-streaming="true"]');
+assert(art, 'streaming article must exist');
+const body = art.querySelector('[data-role="body"]');
+assert.strictEqual(body.getAttribute('data-md-live'), '1', 'streaming body must set data-md-live="1"');
+const committed = body.querySelector('.md-committed');
+const tail = body.querySelector('.md-tail');
+assert(committed && tail, 'streaming body must have .md-committed and .md-tail');
+const h2Node = committed.querySelector('h2');
+assert(h2Node && h2Node.textContent === 'Live Title', 'heading must render live in .md-committed before turn_done');
+assert(committed.querySelector('strong') && committed.querySelector('strong').textContent === 'world', 'bold must render live');
+assert.strictEqual(body.querySelector('img'), null, 'XSS <img> tag must NEVER be parsed as HTML element');
+assert(committed.textContent.includes('<img src=x onerror=alert(1)>'), 'XSS payload must stay escaped literal text');
+const livePre = tail.querySelector('pre');
+assert(livePre && livePre.textContent.includes('let x = 1;'), 'open code fence must render styled in .md-tail via virtualCloseFence');
+
+// 2. Append closing fence + new paragraph: earlier h2Node MUST keep exact DOM identity (append-only, zero flicker)!
+emitSurface(3, { type: 'text_delta', turn_id: 10, delta: '\n```\nNext tail' });
+assert.strictEqual(committed.querySelector('h2'), h2Node, '.md-committed earlier DOM nodes must NOT be rebuilt');
+assert(committed.querySelector('pre') && committed.querySelector('pre').textContent.includes('let x = 1;'), 'closed code block must commit into .md-committed');
+assert.strictEqual(tail.textContent, 'Next tail');
+
+// 3. Retract back to seq 2: committed blocks and tail must reset cleanly!
+emitSurface(4, { type: 'retract', turn_id: 10, to_seq: 2 });
+assert.strictEqual(committed.querySelector('pre'), null, 'retract must clear retracted committed code block');
+assert(tail.querySelector('pre'), 'retract must re-render remaining open code fence in .md-tail');
+
+// 4. Turn done seals cleanly with data-md-done="1" and removes data-md-live / .md-committed / .md-tail.
+emitSurface(5, { type: 'turn_done', turn_id: 10, status: 'sealed' });
+assert.strictEqual(body.getAttribute('data-md-done'), '1', 'sealed body must have data-md-done="1"');
+assert.strictEqual(body.getAttribute('data-md-live'), null, 'sealed body must remove data-md-live');
+assert.strictEqual(body.querySelector('.md-committed'), null, 'sealed body must remove .md-committed wrapper');
+assert.strictEqual(body.querySelector('.md-tail'), null, 'sealed body must remove .md-tail wrapper');
+
+// 5. Rejected control_applied { ok: false } surfaces error, reverts model, and refreshes /api/v1/models & /api/v1/sessions.
+const beforeFetchLen = fetchedUrls.length;
+emitSurface(6, {
+  type: 'control_applied',
+  ok: false,
+  summary: 'Model nonexistent-fake-model unavailable',
+  command: { op: 'switch_model', model_id: 'nonexistent-fake-model' }
+});
+assert.strictEqual(errorBar.hidden, false, 'rejected control_applied must reveal error banner');
+assert(errorTxt.textContent.includes('nonexistent-fake-model'), 'error banner must surface rejection summary');
+assert(settingStatus.textContent.includes('nonexistent-fake-model'), 'setting status must surface rejection summary instead of Saved');
+const afterFetches = fetchedUrls.slice(beforeFetchLen);
+assert(afterFetches.includes('/api/v1/models'), 'rejected control_applied must reload /api/v1/models');
+assert(afterFetches.includes('/api/v1/sessions'), 'rejected control_applied must reload /api/v1/sessions');
+
+// 6. Wait for initial + reload fetch promises, then verify single-model note and concise label.
+setImmediate(() => {
+  assert.strictEqual(modelNote.hidden, false, 'single-model catalog must show degraded/single-model note');
+  assert(modelNote.textContent.length > 0, 'model note must be non-empty');
+  assert.strictEqual(modelSel.children[0].textContent, 'deepseek-v4p1-flash-1214 (128k)');
+});
+"#;
+
+    let out = Command::new("node")
+        .arg("-e")
+        .arg(script)
+        .arg(manifest_dir)
+        .output()
+        .expect("run live markdown & polish node verifier");
+    assert!(
+        out.status.success(),
+        "live markdown & polish verifier failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
     );
 }
