@@ -233,7 +233,7 @@ fn handle_client(
                             client_id: format!("tui-mock-{conn_num}"),
                             server_major: PROTOCOL_MAJOR,
                             server_minor: PROTOCOL_MINOR,
-                            stream_epoch: String::from("epoch-tui-1"),
+                            stream_epoch: String::from("0123456789abcdef0123456789abcdef"),
                             server_caps: vec![String::from("soft_interrupt")],
                             active_work_item_id: 1,
                             head_seq: BTreeMap::from([(1u128, head)]),
@@ -255,7 +255,7 @@ fn handle_client(
                     id: Some(req.id),
                     body: ResponseBody::Ok(ResponseResult::Snapshot {
                         snapshot_seq: st.events.last().map_or(0, |e| e.seq),
-                        stream_epoch: String::from("epoch-tui-1"),
+                        stream_epoch: String::from("0123456789abcdef0123456789abcdef"),
                         work_item_id,
                         turn_status: TurnLifecycleStatus::Idle,
                         active_head: None,
