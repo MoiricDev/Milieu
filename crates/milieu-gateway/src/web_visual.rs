@@ -79,6 +79,42 @@ pub(crate) fn push_single_tool_row(html: &mut String, row: &PendingToolRow) {
     html.push_str("</div></details>");
 }
 
+/// Renders a settled `emit_visual` tool result inline as a `.visual-card`.
+/// Returns `false` if the tool is not `emit_visual` or the payload failed validation.
+pub(crate) fn try_push_emit_visual_tool_html(
+    html: &mut String,
+    tool_name: &str,
+    preview: &str,
+) -> bool {
+    if tool_name != "emit_visual" {
+        return false;
+    }
+    let Ok(parsed) = hexcore_protocol::json::Json::parse(preview) else {
+        return false;
+    };
+    if parsed
+        .field("ok")
+        .and_then(hexcore_protocol::json::Json::as_bool)
+        != Some(true)
+    {
+        return false;
+    }
+    let Some(vjson) = parsed
+        .field("visual_json")
+        .and_then(hexcore_protocol::json::Json::as_str)
+    else {
+        return false;
+    };
+    if let Ok(doc) = decode_document(vjson)
+        && validate_document(&doc).is_ok()
+        && let Ok(rendered) = render_visual_html(&doc)
+    {
+        html.push_str(&rendered);
+        return true;
+    }
+    false
+}
+
 /// Renders a `visual · *` `EvidenceItem` inline as a `.visual-card`, returning `true` if handled.
 pub(crate) fn try_push_visual_evidence_html(html: &mut String, ev: &EvidenceItem) -> bool {
     if !ev.title.starts_with("visual · ") {

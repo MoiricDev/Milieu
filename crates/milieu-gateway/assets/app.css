@@ -611,6 +611,7 @@ code {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  flex-shrink: 0;
 }
 .msg-user {
   padding-left: 8px;
@@ -746,6 +747,7 @@ code {
   background: var(--bg-panel);
   border: 1px solid var(--border-hairline);
   border-radius: 2px;
+  flex-shrink: 0;
 }
 .tool-summary {
   list-style: none;
@@ -1252,6 +1254,7 @@ dialog.wb-sheet::backdrop {
 .visual-card {
   container-type: inline-size;
   width: 100%;
+  flex-shrink: 0;
   margin: 4px 0;
   background: var(--bg-panel);
   border: 1px solid var(--border-hairline);
@@ -1259,6 +1262,7 @@ dialog.wb-sheet::backdrop {
   overflow: hidden;
 }
 .visual-pending {
+  flex-shrink: 0;
   padding: 8px 10px;
   background: var(--bg-panel);
   border: 1px solid var(--border-hairline);
@@ -1308,6 +1312,10 @@ dialog.wb-sheet::backdrop {
 }
 .vg-pipeline-tb {
   flex-direction: column;
+}
+.vg-pipeline-tb .vg-node {
+  flex: 0 0 auto;
+  width: 100%;
 }
 .vg-pipe-arrow {
   display: flex;
@@ -1545,7 +1553,19 @@ dialog.wb-sheet::backdrop {
 .trace-pipeline-slot .vg-body {
   padding: 6px;
 }
-.wb-sheet-visual {
+.trace-pipeline-slot .vg-pipeline {
+  gap: 4px;
+}
+.trace-pipeline-slot .vg-node {
+  flex: 0 0 auto;
+  width: 100%;
+  padding: 5px 8px;
+}
+.trace-pipeline-slot .vg-pipe-arrow {
+  font-size: 11px;
+  line-height: 1;
+}
+dialog.wb-sheet.wb-sheet-visual {
   width: min(960px, 94vw);
   max-width: 96vw;
   max-height: 90dvh;
@@ -1554,6 +1574,9 @@ dialog.wb-sheet::backdrop {
   padding: 12px;
   overflow: auto;
 }
+.wb-visual-modal-body .vg-svg {
+  width: 100%;
+}
 .wb-visual-modal-body .vg-tb { display: none; }
 .wb-visual-modal-body .vg-lr { display: block; }
 
@@ -1561,6 +1584,10 @@ dialog.wb-sheet::backdrop {
 @container (max-width: 540px) {
   .vg-pipeline {
     flex-direction: column;
+  }
+  .vg-node {
+    flex: 0 0 auto;
+    width: 100%;
   }
   .vg-pipe-arrow {
     transform: rotate(90deg);
