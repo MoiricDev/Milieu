@@ -6,9 +6,9 @@ use graph_ir::{GraphGroup, GraphNode};
 
 use crate::layout::{PositionedGroup, PositionedNode};
 
-const GROUP_PAD_X: f64 = 16.0;
-const GROUP_PAD_TOP: f64 = 26.0;
-const GROUP_PAD_BOTTOM: f64 = 14.0;
+const GROUP_PAD_X: f64 = 14.0;
+const GROUP_PAD_TOP: f64 = 30.0;
+const GROUP_PAD_BOTTOM: f64 = 16.0;
 
 pub(crate) fn compute_group_hulls(
     specs: &[GraphNode],

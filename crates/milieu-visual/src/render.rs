@@ -51,6 +51,8 @@ pub fn render_visual_html_with(
 
     out.push_str("<section class=\"visual-card\" data-vg-kind=\"");
     out.push_str(kind);
+    out.push_str("\" data-vg-seed=\"");
+    out.push_str(&seed);
     out.push_str(
         "\"><header class=\"vg-hdr\"><div class=\"vg-hdr-left\"><span class=\"vg-title\">",
     );

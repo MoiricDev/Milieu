@@ -73,8 +73,8 @@ impl GraphLayoutEngine for GraphlayEngine {
             Direction::TopToBottom => LayDir::TopBottom,
         };
         opts.routing.style = RoutingStyle::Orthogonal;
-        opts.spacing.layer_gap = 60.0;
-        opts.spacing.node_gap = 28.0;
+        opts.spacing.layer_gap = 96.0;
+        opts.spacing.node_gap = 36.0;
         if groups.len() >= 2 {
             opts.order.group_lanes = GroupLanes::Strict;
         }

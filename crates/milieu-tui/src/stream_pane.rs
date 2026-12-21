@@ -119,6 +119,22 @@ fn render_entry(entry: &TimelineEntry, width: u16, t: &TuiTheme, out: &mut Vec<L
             expanded,
             ..
         } => {
+            if !*running
+                && tool_name == "emit_visual"
+                && let Ok(outer) = hexcore_protocol::json::Json::parse(output_preview)
+                && outer
+                    .field("ok")
+                    .and_then(hexcore_protocol::json::Json::as_bool)
+                    == Some(true)
+                && let Some(vjson) = outer
+                    .field("visual_json")
+                    .and_then(hexcore_protocol::json::Json::as_str)
+                && let Ok(doc) = graph_ir::decode_document(vjson)
+                && graph_ir::validate_document(&doc).is_ok()
+            {
+                out.extend(crate::visual_render::render_visual_lines(&doc, width, t));
+                return;
+            }
             let (glyph, gcol) = if *running {
                 ("◐", t.state_warn)
             } else {

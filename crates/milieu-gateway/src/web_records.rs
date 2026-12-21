@@ -12,7 +12,7 @@ use crate::web_meta::{
 };
 use crate::web_visual::{
     PendingToolRow, flush_tool_burst, is_collapsible_read_tool, push_assistant_body_with_visuals,
-    push_single_tool_row, try_push_visual_evidence_html,
+    push_single_tool_row, try_push_emit_visual_tool_html, try_push_visual_evidence_html,
 };
 use crate::web_warrant::push_parked_card;
 
@@ -74,6 +74,12 @@ pub(crate) fn push_snapshot_records(html: &mut String, snap: Option<&Json>) -> b
                         .unwrap_or("");
                     let handle_ref = rec.field("handle_ref").and_then(Json::as_str);
                     let is_err = is_tool_result_error(rec, preview);
+                    if name == "emit_visual" && !is_err {
+                        flush_tool_burst(html, &mut read_burst);
+                        if try_push_emit_visual_tool_html(html, name, preview) {
+                            continue;
+                        }
+                    }
                     let row = PendingToolRow {
                         call_id: tid.map_or_else(|| String::from("tool"), |id| format!("tc-{id}")),
                         name: name.to_owned(),

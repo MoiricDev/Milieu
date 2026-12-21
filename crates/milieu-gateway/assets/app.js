@@ -564,10 +564,26 @@
   }
 
   function hydrateVisualSlot(slot, rawJson) {
-    postJson('/api/v1/visual/render', JSON.parse(rawJson)).then(function (res) {
+    var payload;
+    try {
+      payload = JSON.parse(rawJson);
+    } catch (_) {
+      if (slot.parentNode) {
+        slot.parentNode.replaceChild(buildVisualFallback('Visual payload (raw JSON)', rawJson), slot);
+      }
+      return;
+    }
+    postJson('/api/v1/visual/render', payload).then(function (res) {
       if (!slot.parentNode) return;
       if (res.ok && res.data && res.data.html) {
-        slot.parentNode.replaceChild(sanitizeVisualFragment(res.data.html), slot);
+        var frag = sanitizeVisualFragment(res.data.html);
+        var incoming = frag.querySelector ? frag.querySelector('.visual-card[data-vg-seed]') : null;
+        var seed = incoming ? incoming.getAttribute('data-vg-seed') : null;
+        if (seed && streamEl && streamEl.querySelector('.visual-card[data-vg-seed="' + seed + '"]')) {
+          slot.parentNode.removeChild(slot);
+          return;
+        }
+        slot.parentNode.replaceChild(frag, slot);
       } else {
         slot.parentNode.replaceChild(buildVisualFallback('Visual payload (invalid)', rawJson), slot);
       }
@@ -982,6 +998,19 @@
     var existingIdx = sessionRuns.findIndex(function (r) { return r.callId === callId; });
     if (existingIdx >= 0) sessionRuns[existingIdx] = runEntry;
     else sessionRuns.push(runEntry);
+    if (!p.running && p.tool_name === 'emit_visual' && !isErr && card.parentNode) {
+      try {
+        var outer = JSON.parse(String(p.output_preview || ''));
+        if (outer && outer.ok === true && typeof outer.visual_json === 'string') {
+          var vSlot = document.createElement('div');
+          vSlot.className = 'visual-slot visual-pending mono meta';
+          vSlot.setAttribute('data-visual-call-id', callId);
+          vSlot.textContent = '◐ Rendering visual…';
+          card.parentNode.replaceChild(vSlot, card);
+          hydrateVisualSlot(vSlot, outer.visual_json);
+        }
+      } catch (_) {}
+    }
     renderSessionRuns();
     scrollToBottom(false);
   }
