@@ -1,0 +1,40 @@
+name: Architecture / Spec Task
+description: Propose or sequence a contract, invariant, or boundary verification task.
+title: ""
+labels: ["architecture"]
+body:
+  - type: input
+    id: parent_epic
+    attributes:
+      label: Parent Epic
+      description: Link the parent epic (for example, #1).
+    validations:
+      required: true
+  - type: input
+    id: layer
+    attributes:
+      label: Target Layer / Crate Boundary
+      description: For example, kernel, ports, app, adapters/fake, or cli.
+    validations:
+      required: true
+  - type: textarea
+    id: contract
+    attributes:
+      label: Contract and Failure Condition
+      description: Define inputs, outputs, invariants, and exact failure behavior at the boundary.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Verification Evidence
+      description: Specify the deterministic test, mutation probe, or check proving this contract holds.
+    validations:
+      required: true
+  - type: textarea
+    id: non_goals
+    attributes:
+      label: Non-Goals
+      description: Explicitly state what this task leaves out of scope.
+    validations:
+      required: false

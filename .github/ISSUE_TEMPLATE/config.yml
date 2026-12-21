@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Sovereign Hexagonal Standard
+    url: https://github.com/MoiricDev/moiric-template/blob/develop/docs/architecture/00-sovereign-hexagonal-standard.md
+    about: Review layer, purity, and Two-Room rules before opening an issue.

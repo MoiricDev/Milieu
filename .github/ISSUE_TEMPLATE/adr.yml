@@ -1,0 +1,26 @@
+name: Architecture Decision Record (ADR)
+description: Record a falsifiable architectural decision with explicit trade-off axes.
+title: "ADR: "
+labels: ["architecture", "specification"]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Decision Question
+      description: State the structural tension or boundary decision to resolve.
+    validations:
+      required: true
+  - type: textarea
+    id: axes
+    attributes:
+      label: Constraints and Trade-Off Axes
+      description: List competing constraints, primitives versus policies, and rejected alternatives.
+    validations:
+      required: true
+  - type: textarea
+    id: falsification
+    attributes:
+      label: Measurement and Falsification Plan
+      description: How will the repository verify or falsify the assumptions behind this decision?
+    validations:
+      required: true

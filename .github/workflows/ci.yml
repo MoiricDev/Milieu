@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "develop", "release/**"]
+  pull_request:
+    branches: ["main", "develop", "release/**"]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: ci
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Rust 1.100.1 toolchain
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt, clippy
+
+      # Optional: if this repository consumes a private MoiricDev foundation crate
+      # (for example `signet-kernel`), add a read-only deploy key secret and uncomment:
+      # - name: Configure private foundation deploy key
+      #   env:
+      #     FOUNDATION_DEPLOY_KEY: ${{ secrets.SIGNET_DEPLOY_KEY }}
+      #   run: |
+      #     mkdir -p "$HOME/.ssh"
+      #     chmod 700 "$HOME/.ssh"
+      #     printf '%s\n' "$FOUNDATION_DEPLOY_KEY" > "$HOME/.ssh/foundation_ro"
+      #     chmod 600 "$HOME/.ssh/foundation_ro"
+      #     ssh-keyscan -t ed25519 github.com >> "$HOME/.ssh/known_hosts"
+      #     echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
+      #     echo "GIT_SSH_COMMAND=ssh -i $HOME/.ssh/foundation_ro -o IdentitiesOnly=yes" >> "$GITHUB_ENV"
+
+      - name: Run offline xtask verification
+        run: |
+          BASE_REF="origin/develop"
+          if ! git rev-parse --verify "$BASE_REF" >/dev/null 2>&1; then
+            BASE_REF="HEAD"
+          fi
+          cargo run --locked -p xtask -- verify --base "$BASE_REF"

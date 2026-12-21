@@ -1,0 +1,42 @@
+# Trust-boundary policy for Two-Room Frozen-Proof verification.
+# Read by `cargo xtask check-trust-boundary --base <ref>`.
+#
+# A commit touching protected specification or verifier paths must carry
+# `Trust-Boundary: specification` or `Trust-Boundary: verifier` in its message
+# and must not also touch implementation paths.
+
+[policy]
+# Set to a commit SHA to skip earlier bootstrap commits; "all" enforces every commit in range.
+enforced_since = "c24454ca3d001e0e1249a67e3e2566b60f2c10c1"
+
+[protected.specification]
+paths = [
+    "docs/architecture/00-sovereign-hexagonal-standard.md",
+    "docs/architecture/capabilities.toml",
+    "docs/philosophy.md",
+]
+
+[protected.verifier]
+paths = [
+    "xtask/",
+    "verification/",
+    "crates/skeleton-kernel/PURITY.toml",
+    "crates/skeleton-ports/PURITY.toml",
+    "crates/skeleton-app/PURITY.toml",
+    ".github/workflows/",
+    ".github/CODEOWNERS",
+    ".agents/",
+    ".cargo/",
+    "Cargo.toml",
+    "rust-toolchain.toml",
+    "deny.toml",
+]
+
+[implementation]
+paths = [
+    "crates/skeleton-kernel/src/",
+    "crates/skeleton-ports/src/",
+    "crates/skeleton-app/src/",
+    "crates/skeleton-cli/src/",
+    "adapters/",
+]
