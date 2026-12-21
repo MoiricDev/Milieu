@@ -1,63 +1,41 @@
-//! Composition root: the only crate that wires outer adapters into the application layer.
+#![forbid(unsafe_code)]
 
-use milieu_adapter_fake::FakeSink;
-use milieu_app::run_sequence;
-use milieu_kernel::{MachineEvent, MachineState};
+//! Temporary M2 CLI composition root (`bridge`, `tail`, `approve`).
 
-fn main() {
-    let events = [
-        MachineEvent::Start,
-        MachineEvent::Increment,
-        MachineEvent::Increment,
-        MachineEvent::Halt,
-    ];
-    let mut sink = FakeSink::new();
-    match run_sequence(MachineState::Idle, &events, &mut sink) {
-        Ok(final_state) => {
-            println!("final={final_state:?} effects={}", sink.recorded.len());
+mod cmd_approve;
+mod cmd_bridge;
+mod cmd_tail;
+
+#[cfg(test)]
+mod tests;
+
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().collect();
+    let result = match args.get(1).map(String::as_str) {
+        Some("bridge") => cmd_bridge::run_bridge(&args[2..]),
+        Some("tail") => cmd_tail::run_tail(&args[2..]),
+        Some("approve") => cmd_approve::run_approve(&args[2..]),
+        Some("--help" | "-h") | None => {
+            print_usage();
+            Ok(())
         }
+        Some(other) => Err(format!("unknown subcommand `{other}`")),
+    };
+
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("error: {err}");
-            std::process::exit(1);
+            ExitCode::FAILURE
         }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use milieu_kernel::MachineEffect;
-
-    #[test]
-    fn composition_root_runs_with_fake_sink() {
-        let events = [
-            MachineEvent::Start,
-            MachineEvent::Increment,
-            MachineEvent::Halt,
-        ];
-        let mut sink = FakeSink::new();
-        let final_state = run_sequence(MachineState::Idle, &events, &mut sink)
-            .expect("fake sink should accept valid effects");
-        assert_eq!(final_state, MachineState::Halted { count: 1 });
-        assert_eq!(
-            sink.recorded,
-            vec![
-                MachineEffect::RecordCount { count: 1 },
-                MachineEffect::RecordCount { count: 1 },
-            ]
-        );
-    }
-
-    #[test]
-    fn injected_fault_propagates_without_masking() {
-        let events = [
-            MachineEvent::Start,
-            MachineEvent::Increment,
-            MachineEvent::Halt,
-        ];
-        let mut sink = FakeSink::failing_after(1);
-        let err = run_sequence(MachineState::Idle, &events, &mut sink)
-            .expect_err("second effect should trigger injected fault");
-        assert!(err.contains("index 1"));
-    }
+fn print_usage() {
+    println!("Usage: milieu <bridge|tail|approve> [options]");
+    println!("  bridge   Serve Tau JSON-lines over UDS (--tau-socket) or stdio");
+    println!("  tail     Stream HexCore events or inspect --from-file <events.jsonl>");
+    println!("  approve  Verify confirm digest & scope and submit resolve_park");
 }
