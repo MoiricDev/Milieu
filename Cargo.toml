@@ -1,19 +1,19 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/skeleton-kernel",
-    "crates/skeleton-ports",
-    "crates/skeleton-app",
+    "crates/milieu-kernel",
+    "crates/milieu-ports",
+    "crates/milieu-app",
     "adapters/fake",
-    "crates/skeleton-cli",
+    "crates/milieu-cli",
     "xtask",
 ]
 default-members = [
-    "crates/skeleton-kernel",
-    "crates/skeleton-ports",
-    "crates/skeleton-app",
+    "crates/milieu-kernel",
+    "crates/milieu-ports",
+    "crates/milieu-app",
     "adapters/fake",
-    "crates/skeleton-cli",
+    "crates/milieu-cli",
 ]
 
 [workspace.package]
@@ -26,10 +26,10 @@ version = "0.1.0"
 unsafe_code = "deny"
 
 [workspace.dependencies]
-skeleton-kernel = { path = "crates/skeleton-kernel" }
-skeleton-ports = { path = "crates/skeleton-ports" }
-skeleton-app = { path = "crates/skeleton-app" }
-skeleton-adapter-fake = { path = "adapters/fake" }
+milieu-kernel = { path = "crates/milieu-kernel" }
+milieu-ports = { path = "crates/milieu-ports" }
+milieu-app = { path = "crates/milieu-app" }
+milieu-adapter-fake = { path = "adapters/fake" }
 
 [profile.release]
 # Keep arithmetic overflow trapping in release builds (learned from Rattle/AnTT).

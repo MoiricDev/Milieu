@@ -7,7 +7,7 @@
 
 [policy]
 # Set to a commit SHA to skip earlier bootstrap commits; "all" enforces every commit in range.
-enforced_since = "c24454ca3d001e0e1249a67e3e2566b60f2c10c1"
+enforced_since = "a1e81385750d703e343a132b2bb74a20f902c13c"
 
 [protected.specification]
 paths = [
@@ -19,9 +19,9 @@ paths = [
 paths = [
     "xtask/",
     "verification/",
-    "crates/skeleton-kernel/PURITY.toml",
-    "crates/skeleton-ports/PURITY.toml",
-    "crates/skeleton-app/PURITY.toml",
+    "crates/milieu-kernel/PURITY.toml",
+    "crates/milieu-ports/PURITY.toml",
+    "crates/milieu-app/PURITY.toml",
     ".github/workflows/",
     ".github/CODEOWNERS",
     ".agents/",
@@ -33,9 +33,9 @@ paths = [
 
 [implementation]
 paths = [
-    "crates/skeleton-kernel/src/",
-    "crates/skeleton-ports/src/",
-    "crates/skeleton-app/src/",
-    "crates/skeleton-cli/src/",
+    "crates/milieu-kernel/src/",
+    "crates/milieu-ports/src/",
+    "crates/milieu-app/src/",
+    "crates/milieu-cli/src/",
     "adapters/",
 ]

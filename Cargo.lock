@@ -3,39 +3,39 @@
 version = 4
 
 [[package]]
-name = "skeleton-adapter-fake"
+name = "milieu-adapter-fake"
 version = "0.1.0"
 dependencies = [
- "skeleton-kernel",
- "skeleton-ports",
+ "milieu-kernel",
+ "milieu-ports",
 ]
 
 [[package]]
-name = "skeleton-app"
+name = "milieu-app"
 version = "0.1.0"
 dependencies = [
- "skeleton-kernel",
- "skeleton-ports",
+ "milieu-kernel",
+ "milieu-ports",
 ]
 
 [[package]]
-name = "skeleton-cli"
+name = "milieu-cli"
 version = "0.1.0"
 dependencies = [
- "skeleton-adapter-fake",
- "skeleton-app",
- "skeleton-kernel",
+ "milieu-adapter-fake",
+ "milieu-app",
+ "milieu-kernel",
 ]
 
 [[package]]
-name = "skeleton-kernel"
+name = "milieu-kernel"
 version = "0.1.0"
 
 [[package]]
-name = "skeleton-ports"
+name = "milieu-ports"
 version = "0.1.0"
 dependencies = [
- "skeleton-kernel",
+ "milieu-kernel",
 ]
 
 [[package]]
