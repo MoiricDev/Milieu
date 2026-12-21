@@ -28,16 +28,16 @@ pub(crate) fn classify_layer(root: &Path, name: &str, dir: &Path) -> Result<Laye
         .replace('\\', "/");
     if name == "xtask" || rel == "xtask" {
         Ok(Layer::Xtask)
-    } else if rel.starts_with("adapters/") {
-        Ok(Layer::Adapter)
-    } else if name.ends_with("-kernel") {
+    } else if name == "milieu-core" || name.ends_with("-kernel") {
         Ok(Layer::Kernel)
+    } else if name == "milieu-bridge" || name == "milieu-gateway" || rel.starts_with("adapters/") {
+        Ok(Layer::Adapter)
+    } else if name == "milieu-cli" || name == "milieu-tui" || name.ends_with("-cli") {
+        Ok(Layer::Cli)
     } else if name.ends_with("-ports") {
         Ok(Layer::Ports)
     } else if name.ends_with("-app") || name.ends_with("-runtime") {
         Ok(Layer::App)
-    } else if name.ends_with("-cli") {
-        Ok(Layer::Cli)
     } else {
         Err(format!("unclassified crate `{name}` at `{rel}`"))
     }
@@ -150,10 +150,13 @@ fn run_check_core_purity(root: &Path) -> Result<usize, String> {
 
         let lib_rs = dir.join("src/lib.rs");
         let lib_src = read_text(&lib_rs)?;
-        if find_value(&purity, "policy", "no_std") == Some("true")
-            && !lib_src.contains("#![no_std]")
-        {
-            errors.push(format!("{name}: src/lib.rs missing #![no_std]"));
+        if find_value(&purity, "policy", "no_std") == Some("true") {
+            if !lib_src.contains("#![no_std]") {
+                errors.push(format!("{name}: src/lib.rs missing #![no_std]"));
+            }
+            if !lib_src.contains("extern crate alloc;") {
+                errors.push(format!("{name}: src/lib.rs missing extern crate alloc;"));
+            }
         }
         if find_value(&purity, "policy", "forbid_unsafe") == Some("true")
             && !lib_src.contains("#![forbid(unsafe_code)]")

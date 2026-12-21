@@ -28,4 +28,4 @@ unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # Add private MoiricDev git sources here when adopting a foundation crate.
-allow-git = []
+allow-git = ["https://github.com/MoiricDev/HexCore.git"]

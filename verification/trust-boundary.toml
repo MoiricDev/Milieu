@@ -12,6 +12,7 @@ enforced_since = "a1e81385750d703e343a132b2bb74a20f902c13c"
 [protected.specification]
 paths = [
     "docs/architecture/",
+    "docs/specs/",
     "docs/philosophy.md",
 ]
 
@@ -19,9 +20,8 @@ paths = [
 paths = [
     "xtask/",
     "verification/",
-    "crates/milieu-kernel/PURITY.toml",
-    "crates/milieu-ports/PURITY.toml",
-    "crates/milieu-app/PURITY.toml",
+    "crates/milieu-core/PURITY.toml",
+    "crates/*/tests/",
     ".github/workflows/",
     ".github/CODEOWNERS",
     ".agents/",
@@ -33,9 +33,7 @@ paths = [
 
 [implementation]
 paths = [
-    "crates/milieu-kernel/src/",
-    "crates/milieu-ports/src/",
-    "crates/milieu-app/src/",
+    "crates/milieu-core/src/",
+    "crates/milieu-bridge/src/",
     "crates/milieu-cli/src/",
-    "adapters/",
 ]

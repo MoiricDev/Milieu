@@ -1,18 +1,14 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/milieu-kernel",
-    "crates/milieu-ports",
-    "crates/milieu-app",
-    "adapters/fake",
+    "crates/milieu-core",
+    "crates/milieu-bridge",
     "crates/milieu-cli",
     "xtask",
 ]
 default-members = [
-    "crates/milieu-kernel",
-    "crates/milieu-ports",
-    "crates/milieu-app",
-    "adapters/fake",
+    "crates/milieu-core",
+    "crates/milieu-bridge",
     "crates/milieu-cli",
 ]
 
@@ -26,10 +22,13 @@ version = "0.1.0"
 unsafe_code = "deny"
 
 [workspace.dependencies]
-milieu-kernel = { path = "crates/milieu-kernel" }
-milieu-ports = { path = "crates/milieu-ports" }
-milieu-app = { path = "crates/milieu-app" }
-milieu-adapter-fake = { path = "adapters/fake" }
+hexcore-protocol = { git = "https://github.com/MoiricDev/HexCore.git", rev = "fdb9dca01f54d3dcd72d3c0dcf08a206d377d9c8" }
+milieu-core = { path = "crates/milieu-core" }
+milieu-bridge = { path = "crates/milieu-bridge" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+smol = "2"
+nix = { version = "0.30", default-features = false, features = ["fs", "socket", "user"] }
 
 [profile.release]
 # Keep arithmetic overflow trapping in release builds (learned from Rattle/AnTT).
