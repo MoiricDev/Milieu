@@ -115,6 +115,16 @@ fn app_css_enforces_hidden_attribute_rule() {
         mobile_css.contains(".wb-rail, .wb-inspector") && mobile_css.contains("display: none"),
         "mobile media query must hide .wb-rail and .wb-inspector so panes do not stack on phones"
     );
+    assert!(
+        css.contains("dialog.wb-sheet[open]")
+            && css.contains("flex-direction: column")
+            && css.contains("safe-area-inset-bottom"),
+        "app.css must make open sheets flex columns with safe-area-inset-bottom scroll padding"
+    );
+    assert!(
+        !css.contains("width: 100vw;") && !mobile_css.contains("width: 100vw;"),
+        "app.css must use width: 100% instead of 100vw to avoid horizontal viewport overflow"
+    );
 }
 
 #[test]
@@ -463,7 +473,7 @@ fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
     assert_eq!(swj["ok"], true);
     assert_eq!(swj["work_item_id"], "1");
 
-    // Both Home and Session HTML expose global error banner, Settings dialog, controls, and ?v=6.
+    // Both Home and Session HTML expose global error banner, Settings dialog, controls, and ?v=7.
     for path in ["/", "/?work_item_id=1"] {
         let resp = send_http(
             addr,
@@ -475,17 +485,32 @@ fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
         let html = resp.body_str();
         for needle in [
             "id=\"wb-error-banner\"",
-            "data-open-dialog=\"dlg-settings\"",
+            "class=\"btn-ghost meta mono wb-desktop-only\" data-open-dialog=\"dlg-settings\"",
             "id=\"dlg-settings\"",
             "data-setting=\"model\"",
             "data-setting=\"reasoning\"",
             "data-setting=\"posture\"",
+            "data-theme-set=\"dark\"",
+            "data-theme-set=\"warm-light\"",
             "data-compact-zone2",
             "data-undo-turn",
-            "?v=6",
+            "?v=7",
         ] {
             assert!(html.contains(needle), "{path} missing `{needle}`");
         }
+        let dlg_settings = html
+            .split("id=\"dlg-settings\"")
+            .nth(1)
+            .and_then(|s| s.split("</dialog>").next())
+            .expect("dlg-settings HTML");
+        assert!(
+            !dlg_settings.contains("data-lane="),
+            "dlg-settings must not duplicate composer Lane selector"
+        );
+        assert!(
+            !dlg_settings.contains("Tokens contract"),
+            "dlg-settings must not duplicate Inspector Evidence Runtime & Security block"
+        );
         assert!(!html.contains("style=\""), "{path} leaked inline style");
         if path == "/?work_item_id=1" {
             assert!(html.contains("id=\"wb-stop-btn\" class=\"btn btn-err\" hidden"));
@@ -505,8 +530,10 @@ fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
 
     let sw = include_str!("../assets/sw.js");
     assert!(
-        !sw.contains("milieu-workbench-v4") && !sw.contains("milieu-workbench-v5"),
-        "sw.js cache version must be bumped past milieu-workbench-v5"
+        !sw.contains("milieu-workbench-v4")
+            && !sw.contains("milieu-workbench-v5")
+            && !sw.contains("milieu-workbench-v6"),
+        "sw.js cache version must be bumped past milieu-workbench-v6"
     );
     assert!(
         sw.contains("/ui_machine.js"),
