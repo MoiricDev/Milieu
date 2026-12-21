@@ -4,7 +4,9 @@ use std::path::Path;
 
 use crate::checks::{Layer, classify_layer};
 use crate::manifest::{load_normal_deps, load_workspace_members};
-use crate::scan::{is_ident_before, scrub_comments_and_strings, strip_cfg_test_items};
+use crate::scan::{
+    cfg_test_byte_spans, is_ident_before, scrub_comments_and_strings, strip_cfg_test_items,
+};
 use crate::util::{
     CheckResult, CheckStatus, collect_rs_files, find_value, parse_sections, parse_string_list,
     read_text,
@@ -12,19 +14,16 @@ use crate::util::{
 
 const MAX_WORKSPACE_CRATES: usize = 5;
 const FORBIDDEN_CLIENT_DEPS: &[&str] = &["reqwest", "ureq", "async-openai", "webauthn", "p256"];
-const FORBIDDEN_TOKENS_LOWER: &[&str] = &[
+const FORBIDDEN_BOUNDARY_TOKENS_LOWER: &[&str] = &[
     "reqwest",
     "ureq",
     "async_openai",
     "async-openai",
-    "deepseek",
-    "qwen",
-    "nemotron",
-    "glm-",
-    "accounts/fireworks",
     "webauthn",
     "p256",
 ];
+const FORBIDDEN_SUBSTR_TOKENS_LOWER: &[&str] =
+    &["deepseek", "qwen", "nemotron", "glm-", "accounts/fireworks"];
 const FORBIDDEN_EXACT_TOKENS: &[&str] = &[
     "std::process::Command",
     "process::Command",
@@ -111,9 +110,14 @@ fn run_check_ratchet(root: &Path) -> Result<usize, String> {
                 }
             }
             if name != "xtask" {
-                let non_test_with_strings = mask_comments_and_cfg_test(&src, &scrubbed, &code);
+                let non_test_with_strings = mask_comments_and_cfg_test(&src, &scrubbed);
                 let lower = non_test_with_strings.to_ascii_lowercase();
-                for tok in FORBIDDEN_TOKENS_LOWER {
+                for tok in FORBIDDEN_BOUNDARY_TOKENS_LOWER {
+                    if contains_boundary_token(&lower, tok) {
+                        errors.push(format!("{}: forbidden token `{tok}`", file.display()));
+                    }
+                }
+                for tok in FORBIDDEN_SUBSTR_TOKENS_LOWER {
                     if lower.contains(tok) {
                         errors.push(format!("{}: forbidden token `{tok}`", file.display()));
                     }
@@ -132,20 +136,37 @@ fn run_check_ratchet(root: &Path) -> Result<usize, String> {
     Ok(total_files)
 }
 
+/// Matches `needle` only when not immediately preceded or followed by an ASCII alphanumeric byte
+/// (preventing false positives like `TranslatedTauRequest` matching `ureq`).
+pub(crate) fn contains_boundary_token(haystack: &str, needle: &str) -> bool {
+    let bytes = haystack.as_bytes();
+    let mut start = 0usize;
+    while let Some(rel) = haystack[start..].find(needle) {
+        let idx = start + rel;
+        let end = idx + needle.len();
+        let before_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric();
+        let after_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if before_ok && after_ok {
+            return true;
+        }
+        start = idx + 1;
+    }
+    false
+}
+
 /// Preserves non-test string literals while masking `//`/`/* */` comments and `#[cfg(test)]` items.
-pub(crate) fn mask_comments_and_cfg_test(
-    raw: &str,
-    scrubbed: &str,
-    non_test_scrubbed: &str,
-) -> String {
+pub(crate) fn mask_comments_and_cfg_test(raw: &str, scrubbed: &str) -> String {
     let raw_b = raw.as_bytes();
-    let scr_b = scrubbed.as_bytes();
-    let nts_b = non_test_scrubbed.as_bytes();
-    let len = raw_b.len().min(scr_b.len()).min(nts_b.len());
+    let spans = cfg_test_byte_spans(scrubbed);
+    let len = raw_b.len();
     let mut out = String::with_capacity(len);
+    let mut span_idx = 0usize;
     let mut i = 0usize;
     while i < len {
-        if scr_b[i] != nts_b[i] {
+        while span_idx < spans.len() && i >= spans[span_idx].1 {
+            span_idx += 1;
+        }
+        if span_idx < spans.len() && i >= spans[span_idx].0 && i < spans[span_idx].1 {
             out.push(if raw_b[i] == b'\n' { '\n' } else { ' ' });
             i += 1;
             continue;

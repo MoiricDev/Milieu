@@ -91,12 +91,11 @@ pub fn scrub_comments_and_strings(src: &str) -> String {
     out
 }
 
-/// Removes pure test-only `#[cfg(...)]` items from comment/string-scrubbed source while
-/// retaining trailing production code and production disjunctions like `#[cfg(any(unix, test))]`.
-pub fn strip_cfg_test_items(scrubbed: &str) -> String {
+/// Returns `[start, end)` byte spans of pure test-only `#[cfg(...)]` items in `scrubbed`.
+pub fn cfg_test_byte_spans(scrubbed: &str) -> Vec<(usize, usize)> {
     let bytes = scrubbed.as_bytes();
     let len = bytes.len();
-    let mut out = String::with_capacity(len);
+    let mut spans = Vec::new();
     let mut i = 0usize;
 
     while i < len {
@@ -108,13 +107,31 @@ pub fn strip_cfg_test_items(scrubbed: &str) -> String {
             && is_cfg_test_attr(cfg_expr)
         {
             let item_end = skip_attached_item(bytes, attr_end);
-            push_masked_span(&mut out, &bytes[i..item_end]);
+            spans.push((i, item_end));
             i = item_end;
             continue;
         }
         let ch = scrubbed[i..].chars().next().unwrap_or(' ');
-        out.push(ch);
         i += ch.len_utf8();
+    }
+    spans
+}
+
+/// Removes pure test-only `#[cfg(...)]` items from comment/string-scrubbed source while
+/// retaining trailing production code and production disjunctions like `#[cfg(any(unix, test))]`.
+pub fn strip_cfg_test_items(scrubbed: &str) -> String {
+    let bytes = scrubbed.as_bytes();
+    let mut out = String::with_capacity(bytes.len());
+    let mut pos = 0usize;
+    for (start, end) in cfg_test_byte_spans(scrubbed) {
+        if start > pos {
+            out.push_str(&scrubbed[pos..start]);
+        }
+        push_masked_span(&mut out, &bytes[start..end]);
+        pos = end;
+    }
+    if pos < bytes.len() {
+        out.push_str(&scrubbed[pos..]);
     }
     out
 }
