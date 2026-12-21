@@ -1137,18 +1137,18 @@
         sel.value = opt0.value;
         return;
       }
-      var matched = false;
+      var matchedVal = null;
       lastModels.forEach(function (m) {
         var opt = document.createElement('option');
         opt.value = m.model_id;
         opt.textContent = SM.formatModelLabel(m);
-        if (m.model_id === selectedModel) {
+        if (m.model_id === selectedModel || m.model_id === activeSlug) {
           opt.selected = true;
-          matched = true;
+          matchedVal = m.model_id;
         }
         sel.appendChild(opt);
       });
-      sel.value = matched ? selectedModel : lastModels[0].model_id;
+      sel.value = matchedVal != null ? matchedVal : lastModels[0].model_id;
     });
     document.querySelectorAll('[data-model-note]').forEach(function (el) {
       el.classList.remove('warn-txt', 'err-txt');
@@ -1238,7 +1238,8 @@
         syncSettingSelects();
       } else if (lastRejectedSeq < myAttempt) {
         var settingLabel = setting === 'model' ? 'profile' : setting;
-        dispatch({ type: 'SETTING_APPLY_OK', setting: setting, value: value, notice: 'Saved ' + settingLabel + ': ' + SM.formatModelLabel(value) });
+        var displayVal = setting === 'model' ? SM.formatModelLabel(value) : value;
+        dispatch({ type: 'SETTING_APPLY_OK', setting: setting, value: value, notice: 'Saved ' + settingLabel + ': ' + displayVal });
       }
     });
   }
