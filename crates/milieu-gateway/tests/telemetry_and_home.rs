@@ -173,9 +173,20 @@ fn spindle_telemetry_sends_framed_v2_json_and_strips_secrets() {
     let d_sock = root.path().join("d.sock");
     let _daemon = MockHexCoreDaemon::start(d_sock.clone(), false);
     let ctrl_sock = root.path().join("rt/gateway.sock");
-    let spindle_sock = root.path().join("sp/spindle.sock");
     let state_dir = root.path().join("state");
 
+    // Place the mock Spindle socket outside `/tmp`, `/dev/shm`, and `/run/shm`
+    // so the test also passes on CI hosts where `/data/tmp` does not exist.
+    let spindle_base = if Path::new("/data/tmp").is_dir() {
+        root.path().to_path_buf()
+    } else if let Some(xdg) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
+        std::path::PathBuf::from(xdg).join(format!("m-sp-{}", std::process::id()))
+    } else if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+        std::path::PathBuf::from(home).join(format!(".m-sp-{}", std::process::id()))
+    } else {
+        std::path::PathBuf::from(format!("/var/tmp/m-sp-{}", std::process::id()))
+    };
+    let spindle_sock = spindle_base.join("spindle.sock");
     let spindle = MockSpindle::start(&spindle_sock);
 
     let mut cfg = GatewayConfig::new(d_sock, ctrl_sock.clone(), state_dir);
@@ -221,6 +232,10 @@ fn spindle_telemetry_sends_framed_v2_json_and_strips_secrets() {
     gw.shutdown();
 
     let frames = spindle.frames.lock().expect("lock frames").clone();
+    drop(spindle);
+    if spindle_base != root.path() && spindle_base.exists() {
+        let _ = std::fs::remove_dir_all(&spindle_base);
+    }
     assert!(!frames.is_empty(), "expected Spindle v2 frames");
 
     let mut saw_log = false;
