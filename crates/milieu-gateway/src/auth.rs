@@ -47,6 +47,12 @@ pub(crate) struct GatewayAuth {
     state: Mutex<AuthState>,
 }
 
+pub(crate) enum ConsumeResult {
+    Paired(String),
+    Invalid,
+    RateLimited(u64),
+}
+
 impl GatewayAuth {
     pub(crate) fn open(state_dir: &Path, ticket_ttl: Duration) -> Result<Self, GatewayError> {
         ensure_dir_0700(state_dir)?;
@@ -102,20 +108,22 @@ impl GatewayAuth {
         Ok((token, display_code, self.ticket_ttl.as_secs().max(1)))
     }
 
-    pub(crate) fn consume_ticket(&self, candidate: &str, label: Option<&str>) -> Option<String> {
+    pub(crate) fn consume_ticket(&self, candidate: &str, label: Option<&str>) -> ConsumeResult {
         let trimmed = candidate.trim();
         if trimmed.is_empty() {
-            return None;
+            return ConsumeResult::Invalid;
         }
         let normalized_code = normalize_pair_code(trimmed);
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
-        if now.duration_since(guard.window_start) >= LOCKOUT_WINDOW {
+        let elapsed = now.duration_since(guard.window_start);
+        if elapsed >= LOCKOUT_WINDOW {
             guard.window_start = now;
             guard.failures = 0;
         }
         if guard.failures >= MAX_FAILED_EXCHANGES {
-            return None;
+            let rem = LOCKOUT_WINDOW.saturating_sub(elapsed).as_secs().max(1);
+            return ConsumeResult::RateLimited(rem);
         }
         guard.pending.retain(|t| t.expires_at > now);
         let pos = guard.pending.iter().position(|t| {
@@ -126,7 +134,7 @@ impl GatewayAuth {
         });
         let Some(idx) = pos else {
             guard.failures = guard.failures.saturating_add(1);
-            return None;
+            return ConsumeResult::Invalid;
         };
         guard.pending.remove(idx);
 
@@ -159,10 +167,10 @@ impl GatewayAuth {
         if let Err(err) = persist_devices(&self.state_dir, guard.counter, &guard.devices) {
             eprintln!("milieu-gateway: failed to persist paired device: {err}");
             guard.devices.remove(&subject);
-            return None;
+            return ConsumeResult::Invalid;
         }
         drop(guard);
-        Some(self.sign_session_cookie(&subject))
+        ConsumeResult::Paired(self.sign_session_cookie(&subject))
     }
 
     pub(crate) fn verify_session_cookie(&self, token: &str) -> Option<String> {

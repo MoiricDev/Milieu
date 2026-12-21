@@ -21,7 +21,7 @@ pub fn render_terminal_qr(payload: &str) -> Option<String> {
         VERSIONS_L.iter().find(|v| bytes.len() + 2 <= v.1)?;
     let codewords = encode_codewords(bytes, data_cw, ec_pb, blocks);
     let best = build_best_matrix(&codewords, size, align);
-    Some(format_half_blocks(&best, size, 2))
+    Some(format_half_blocks(&best, size, 4))
 }
 
 fn encode_codewords(bytes: &[u8], data_cw: usize, ec_pb: usize, blocks: usize) -> Vec<u8> {

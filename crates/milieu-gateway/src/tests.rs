@@ -273,10 +273,10 @@ fn gateway_pairing_security_limits_sse_and_park_end_to_end() {
 
 #[test]
 fn pure_rust_qr_renders_pair_url_and_rejects_oversize() {
-    let url = "https://fedora-blade.tail4d5631.ts.net/pair?ticket=0b0f3d8e478541744f09ed669be3fbfc";
-    let qr = crate::render_terminal_qr(url).expect("83-byte pair URL fits in QR V5-L");
+    let url = "https://fedora-blade.tail4d5631.ts.net/?code=ABCD-EFGH";
+    let qr = crate::render_terminal_qr(url).expect("53-byte pair URL fits in QR V4-L");
     let lines: Vec<&str> = qr.lines().collect();
-    // Version 5 is 37x37 modules + 2 quiet zone on each side = 41 -> 21 half-block rows.
+    // Version 4 is 33x33 modules + 4 quiet zone on each side = 41 -> 21 half-block rows.
     assert_eq!(lines.len(), 21);
     assert!(lines[0].chars().count() == 41);
     assert!(lines.iter().all(|l| l.chars().count() == 41));

@@ -8,11 +8,12 @@ use hexcore_protocol::{RequestOp, ResponseBody, WireErrorKind, decode_request, p
 
 use crate::auth::GatewayAuth;
 use crate::daemon::DaemonHub;
-use crate::http::{HttpRequest, query_param, write_response};
+use crate::http::{HttpRequest, decode_form_value, query_param, write_response};
 use crate::pair_routes::{handle_pair, handle_pair_post};
 use crate::policy::AllowPolicy;
 use crate::sse::handle_sse_stream;
 use crate::web::{lookup_static_asset, render_workspace_html};
+use crate::web_pair::render_pair_gate_html;
 
 static NEXT_REQ_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -111,7 +112,8 @@ fn handle_workspace_html(
         .as_deref()
         .is_some_and(|tok| auth.verify_session_cookie(tok).is_some());
     if !authed {
-        let html = render_workspace_html(false, None, None);
+        let prefill = query_param(&req.query, "code").map(decode_form_value);
+        let html = render_pair_gate_html(prefill.as_deref(), None);
         return write_response(
             stream,
             "200 OK",

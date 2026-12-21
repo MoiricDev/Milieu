@@ -1,17 +1,15 @@
 {
-  "name": "Milieu Pocket Deck",
+  "name": "Milieu Workbench",
   "short_name": "Milieu",
-  "description": "Mobile Pocket Deck and gateway surface for HexCore Protocol v1",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#201A17",
-  "theme_color": "#201A17",
+  "background_color": "#0F1012",
+  "theme_color": "#0F1012",
   "icons": [
     {
       "src": "/icon.svg",
       "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "type": "image/svg+xml"
     }
   ]
 }
