@@ -1,0 +1,274 @@
+#![forbid(unsafe_code)]
+
+//! Verifier suite for FabricO11y Spindle telemetry forwarding, `[hidden]` CSS safety,
+//! Default Home Screen routing, and secret-free HTTP request logging.
+
+mod gateway_support;
+
+use std::io::{Read, Write};
+use std::os::unix::net::UnixListener;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use gateway_support::{MockHexCoreDaemon, TempDirGuard, extract_session_cookie, send_http};
+use milieu_gateway::{GatewayConfig, mint_pair_via_control, resolve_spindle_socket, spawn_gateway};
+
+struct MockSpindle {
+    frames: Arc<Mutex<Vec<String>>>,
+    stop: Arc<AtomicBool>,
+    handle: Option<thread::JoinHandle<()>>,
+}
+
+impl MockSpindle {
+    fn start(sock_path: &Path) -> Self {
+        let _ = std::fs::remove_file(sock_path);
+        if let Some(parent) = sock_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let listener = UnixListener::bind(sock_path).expect("bind mock spindle UDS");
+        listener.set_nonblocking(true).expect("nonblocking");
+        let frames = Arc::new(Mutex::new(Vec::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let frames_bg = Arc::clone(&frames);
+        let stop_bg = Arc::clone(&stop);
+
+        let handle = thread::spawn(move || {
+            while !stop_bg.load(Ordering::Acquire) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+                        while !stop_bg.load(Ordering::Acquire) {
+                            let mut hdr = [0u8; 4];
+                            match stream.read_exact(&mut hdr) {
+                                Ok(()) => {}
+                                Err(e)
+                                    if matches!(
+                                        e.kind(),
+                                        std::io::ErrorKind::WouldBlock
+                                            | std::io::ErrorKind::TimedOut
+                                    ) =>
+                                {
+                                    continue;
+                                }
+                                Err(_) => break,
+                            }
+                            let len = u32::from_be_bytes(hdr) as usize;
+                            assert!(len > 0 && len <= 65_536, "invalid frame len {len}");
+                            let mut body = vec![0u8; len];
+                            if stream.read_exact(&mut body).is_err() {
+                                break;
+                            }
+                            let text = String::from_utf8(body).expect("utf8 frame");
+                            frames_bg.lock().expect("lock frames").push(text);
+                            let reply = br#"{"ok":true}"#;
+                            let rlen = (reply.len() as u32).to_be_bytes();
+                            let _ = stream.write_all(&rlen);
+                            let _ = stream.write_all(reply);
+                            let _ = stream.flush();
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        Self {
+            frames,
+            stop,
+            handle: Some(handle),
+        }
+    }
+}
+
+impl Drop for MockSpindle {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+#[test]
+fn app_css_enforces_hidden_attribute_rule() {
+    let css = include_str!("../assets/app.css");
+    assert!(
+        css.contains("[hidden]") && css.contains("display: none"),
+        "app.css must enforce [hidden] {{ display: none !important; }} so flex rules cannot leak hidden banners/views"
+    );
+    let sw = include_str!("../assets/sw.js");
+    assert!(
+        !sw.contains("milieu-workbench-v2"),
+        "sw.js cache version must be bumped past milieu-workbench-v2"
+    );
+}
+
+#[test]
+fn authenticated_root_renders_home_and_query_renders_session() {
+    let root = TempDirGuard::short("home");
+    let d_sock = root.path().join("d.sock");
+    let _daemon = MockHexCoreDaemon::start(d_sock.clone(), false);
+    let ctrl_sock = root.path().join("rt/gateway.sock");
+    let state_dir = root.path().join("state");
+
+    let mut cfg = GatewayConfig::new(d_sock, ctrl_sock.clone(), state_dir);
+    cfg.bind_addr = String::from("127.0.0.1:0");
+    let gw = spawn_gateway(cfg).expect("spawn gateway");
+    let addr = gw.bound_addr();
+
+    let pair = mint_pair_via_control(&ctrl_sock, None).expect("mint pair");
+    let paired = send_http(
+        addr,
+        &format!(
+            "GET /pair?ticket={} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+            pair.ticket
+        ),
+    );
+    assert_eq!(paired.status, 302);
+    let cookie = extract_session_cookie(&paired);
+
+    // Default GET / renders the Home screen, NOT a hardcoded session transcript.
+    let home = send_http(
+        addr,
+        &format!(
+            "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert_eq!(home.status, 200);
+    let home_html = home.body_str();
+    assert!(home_html.contains("data-view=\"home\""), "{home_html}");
+    assert!(home_html.contains("data-new-session"), "{home_html}");
+    assert!(home_html.contains("wb-home-sessions"), "{home_html}");
+    assert!(!home_html.contains("style=\""), "{home_html}");
+    assert!(!home_html.contains("wb-park-badge"), "{home_html}");
+    assert!(!home_html.contains("msg-asst"), "{home_html}");
+
+    // Explicit GET /?work_item_id=1 renders the session workbench view.
+    let sess = send_http(
+        addr,
+        &format!(
+            "GET /?work_item_id=1 HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert_eq!(sess.status, 200);
+    let sess_html = sess.body_str();
+    assert!(sess_html.contains("data-view=\"session\""), "{sess_html}");
+    assert!(sess_html.contains("data-work-item-id=\"1\""), "{sess_html}");
+    assert!(sess_html.contains("id=\"wb-stream\""), "{sess_html}");
+    assert!(!sess_html.contains("style=\""), "{sess_html}");
+}
+
+#[test]
+fn spindle_telemetry_sends_framed_v2_json_and_strips_secrets() {
+    assert!(resolve_spindle_socket(Some(Path::new("/tmp/spindle.sock"))).is_none());
+    assert!(resolve_spindle_socket(Some(Path::new("/dev/shm/spindle.sock"))).is_none());
+
+    let root = TempDirGuard::short("spin");
+    let d_sock = root.path().join("d.sock");
+    let _daemon = MockHexCoreDaemon::start(d_sock.clone(), false);
+    let ctrl_sock = root.path().join("rt/gateway.sock");
+    let spindle_sock = root.path().join("sp/spindle.sock");
+    let state_dir = root.path().join("state");
+
+    let spindle = MockSpindle::start(&spindle_sock);
+
+    let mut cfg = GatewayConfig::new(d_sock, ctrl_sock.clone(), state_dir);
+    cfg.bind_addr = String::from("127.0.0.1:0");
+    cfg.spindle_socket_path = Some(spindle_sock.clone());
+    let mut gw = spawn_gateway(cfg).expect("spawn gateway");
+    let addr = gw.bound_addr();
+
+    let pair = mint_pair_via_control(&ctrl_sock, None).expect("mint pair");
+    let _ = send_http(
+        addr,
+        &format!(
+            "GET /?code={} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+            pair.pair_code
+        ),
+    );
+    let form = format!("code={}", pair.pair_code);
+    let paired = send_http(
+        addr,
+        &format!(
+            "POST /pair HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{form}",
+            form.len()
+        ),
+    );
+    assert_eq!(paired.status, 302);
+    let cookie = extract_session_cookie(&paired);
+    let cookie_val = cookie.strip_prefix("milieu_session=").unwrap_or(&cookie);
+
+    let _ = send_http(
+        addr,
+        &format!(
+            "GET /api/v1/sessions HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        if spindle.frames.lock().expect("lock frames").len() >= 4 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    gw.shutdown();
+
+    let frames = spindle.frames.lock().expect("lock frames").clone();
+    assert!(!frames.is_empty(), "expected Spindle v2 frames");
+
+    let mut saw_log = false;
+    let mut saw_metric = false;
+    let mut saw_started = false;
+    for raw in &frames {
+        assert!(
+            !raw.ends_with('\n'),
+            "Spindle frame must not end in newline"
+        );
+        assert!(
+            !raw.contains(&pair.pair_code),
+            "Spindle frame leaked pair code: {raw}"
+        );
+        assert!(
+            !raw.contains(&pair.ticket),
+            "Spindle frame leaked pair ticket: {raw}"
+        );
+        assert!(
+            !raw.contains(cookie_val),
+            "Spindle frame leaked session cookie: {raw}"
+        );
+
+        let val: serde_json::Value = serde_json::from_str(raw).expect("valid v2 JSON");
+        assert_eq!(val["version"], 2, "{raw}");
+        assert_eq!(val["registry"], "fabrico11y/2", "{raw}");
+        assert_eq!(val["identity"]["producer"], "milieu-gateway", "{raw}");
+        assert!(
+            val["identity"]["sequence"].as_u64().unwrap_or(0) >= 1,
+            "{raw}"
+        );
+        assert_eq!(val["resource"], "milieu-gateway", "{raw}");
+        match val["data"]["kind"].as_str() {
+            Some("json_log") => {
+                saw_log = true;
+                if val["data"]["fields"]["event"] == "gateway_started" {
+                    saw_started = true;
+                }
+            }
+            Some("metric") => {
+                if val["data"]["name"] == "milieu.http.requests" {
+                    saw_metric = true;
+                }
+            }
+            other => panic!("unexpected observation kind {other:?}: {raw}"),
+        }
+    }
+    assert!(saw_log, "expected at least one json_log frame");
+    assert!(saw_started, "expected gateway_started log frame");
+    assert!(saw_metric, "expected milieu.http.requests metric frame");
+}

@@ -125,6 +125,7 @@ pub struct MockDaemonState {
 }
 
 pub struct MockHexCoreDaemon {
+    #[allow(dead_code)]
     pub state: Arc<Mutex<MockDaemonState>>,
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
