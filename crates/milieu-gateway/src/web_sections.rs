@@ -91,6 +91,7 @@ pub(crate) fn push_stage(
 <button type=\"button\" class=\"btn-ghost meta mono\" data-open-dialog=\"dlg-palette\">@file · /cmd</button>\
 </div>\
 <div id=\"wb-steer-anchor\" class=\"banner banner-warn\" hidden><span class=\"mono meta\" id=\"wb-steer-anchor-txt\"></span><button type=\"button\" class=\"btn-ghost\" data-clear-anchor=\"1\" aria-label=\"Clear anchor\">✕</button></div>\
+<div id=\"wb-error-banner\" class=\"banner banner-err\" hidden><span class=\"mono meta\" id=\"wb-error-txt\"></span><button type=\"button\" class=\"btn-ghost\" data-clear-error=\"1\" aria-label=\"Dismiss error\">✕</button></div>\
 <div class=\"wb-composer-row\">\
 <textarea id=\"wb-input\" class=\"input wb-input\" rows=\"1\" aria-label=\"Prompt\" placeholder=\"Message session, @file, or /cmd…\"></textarea>\
 <button type=\"button\" id=\"wb-stop-btn\" class=\"btn wb-desktop-only\" aria-label=\"Stop active turn\">Stop</button>\

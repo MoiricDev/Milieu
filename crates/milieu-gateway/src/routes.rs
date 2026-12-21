@@ -2,13 +2,13 @@
 
 use std::net::TcpStream;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use hexcore_protocol::{RequestOp, ResponseBody, WireErrorKind, decode_request, push_json_escaped};
 
 use crate::auth::GatewayAuth;
-use crate::daemon::DaemonHub;
+use crate::daemon::{DaemonHub, next_request_id};
 use crate::http::{HttpRequest, decode_form_value, query_param, write_response};
 use crate::pair_routes::{handle_pair, handle_pair_post};
 use crate::policy::AllowPolicy;
@@ -16,8 +16,6 @@ use crate::sse::handle_sse_stream;
 use crate::telemetry::GatewayTelemetry;
 use crate::web::{lookup_static_asset, render_home_html};
 use crate::web_pair::render_pair_gate_html;
-
-static NEXT_REQ_ID: AtomicU64 = AtomicU64::new(1);
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn dispatch_request(
@@ -269,14 +267,13 @@ fn handle_submit(
             stream,
             "400 Bad Request",
             "bad_request",
-            "request body must be a JSON object",
+            "body must be object",
         );
     };
     if !obj.contains_key("request_id") || obj.get("request_id").is_some_and(|v| v.is_null()) {
-        let rid = NEXT_REQ_ID.fetch_add(1, Ordering::Relaxed);
         obj.insert(
             String::from("request_id"),
-            serde_json::Value::String(rid.to_string()),
+            serde_json::Value::String(next_request_id().to_string()),
         );
     }
     if let Some(wid_val) = obj.get("work_item_id").and_then(|v| v.as_u64()) {
