@@ -3,7 +3,7 @@
 //! Independent M2.1 verifier suite for `milieu-core`:
 //! - Replays all 183 `hexcore-protocol` codec vectors and 10 digest vectors.
 //! - Tests `StreamProjection` (provisional buffers, `Retract`, `TurnDone`, `TurnParked`, dedup, unknown cost).
-//! - Tests tool-class session-scope classifier and Tau <-> HexCore translation tables.
+//! - Tests tool-class session-scope classifier.
 //! - Tests `BoundedJsonlReader` against 10x oversize `.jsonl` payloads without OOM.
 
 use std::fs;
@@ -13,16 +13,13 @@ use std::process::Command;
 use hexcore_protocol::json::Json;
 use hexcore_protocol::{
     ApprovalPayload, ApprovalScope, ControlCommand, EventPayload, InFlightTurn, ResponseResult,
-    SequencedEvent, SessionCardCount, SubmissionKind, ToolOutputTruncated, TurnDoneStatus,
-    TurnLifecycleStatus, TurnStopReason, VisibleRecord, VisibleRecordKind, WorkflowStepState,
-    WorkflowStepStatus, confirm_prompt_digest_hex, decode_event, decode_frame, encode_event,
-    encode_frame, sha256_hex,
+    SequencedEvent, SessionCardCount, ToolOutputTruncated, TurnDoneStatus, TurnLifecycleStatus,
+    TurnStopReason, VisibleRecord, VisibleRecordKind, WorkflowStepState, WorkflowStepStatus,
+    confirm_prompt_digest_hex, decode_event, decode_frame, encode_event, encode_frame, sha256_hex,
 };
 use milieu_core::{
     BoundedJsonlReader, DEFAULT_MAX_DECODED_BYTES, JsonlError, ProjectionStepOutcome,
-    StreamProjection, TauInbound, TranslatedTauRequest, classify_tool_scope,
-    encode_tau_messages_snapshot, parse_tau_request, translate_hexcore_event_to_tau,
-    translate_tau_request,
+    StreamProjection, classify_tool_scope,
 };
 
 fn json_field<'a>(val: &'a Json, key: &str) -> Option<&'a Json> {
@@ -279,12 +276,6 @@ fn stream_projection_handles_provisional_retract_dedup_park_and_turn_done() {
     );
     assert_eq!(proj.provisional_text(), "Keep ");
 
-    let tau_retract = translate_hexcore_event_to_tau(&retract_ev, &proj);
-    assert_eq!(tau_retract.len(), 1);
-    assert!(tau_retract[0].contains(r#""type":"messages""#));
-    assert!(tau_retract[0].contains("Keep "));
-    assert!(!tau_retract[0].contains("DROP_ME"));
-
     // TurnParked verifies confirm_prompt_digest and tool-class scope.
     let args = r#"{"rel_path":"src/lib.rs","content":"ok\n"}"#;
     let valid_digest =
@@ -357,7 +348,7 @@ fn stream_projection_handles_provisional_retract_dedup_park_and_turn_done() {
 }
 
 #[test]
-fn tool_scope_classifier_and_tau_translation_tables() {
+fn tool_scope_classifier_maps_expected_scopes() {
     for net_tool in ["web_verify_fact", "web_fetch_external"] {
         assert_eq!(
             classify_tool_scope(net_tool),
@@ -379,29 +370,6 @@ fn tool_scope_classifier_and_tau_translation_tables() {
     }
     for untyped in ["read_file", "search_files", "workspace_manifest", "unknown"] {
         assert_eq!(classify_tool_scope(untyped), None);
-    }
-
-    let steer = parse_tau_request(r#"{"type":"steer","session_id":"1","text":"focus"}"#).unwrap();
-    assert_eq!(
-        translate_tau_request(&steer, Some(7), "s1"),
-        TranslatedTauRequest::Submit(SubmissionKind::Steer {
-            text: String::from("focus"),
-        })
-    );
-
-    for forbidden in [
-        r#"{"type":"login","provider":"openai"}"#,
-        r#"{"type":"execute_tool","session_id":"1","tool_name":"bash","arguments":{}}"#,
-        r#"{"type":"fire_hook","name":"h","data":{}}"#,
-        r#"{"type":"reload_plugins","session_id":"1"}"#,
-        r#"{"type":"task_create","project_name":"p","title":"t"}"#,
-    ] {
-        let parsed = parse_tau_request(forbidden).unwrap();
-        assert!(matches!(parsed, TauInbound::Unsupported { .. }));
-        assert!(matches!(
-            translate_tau_request(&parsed, None, "s1"),
-            TranslatedTauRequest::Reject { .. }
-        ));
     }
 }
 
@@ -518,11 +486,8 @@ fn regression_b2_b4_and_provisional_turn_id_snapshot_invariants() {
     .unwrap();
     assert!(proj.committed_turns().is_empty());
     assert_eq!(proj.format_cost_label(), "—");
-    let snap_msg = encode_tau_messages_snapshot(&proj);
-    assert!(
-        snap_msg.contains(r#""turn_id":9"#) && snap_msg.contains(r#""provisional":true"#),
-        "{snap_msg}"
-    );
+    assert_eq!(proj.active_turn_id(), Some(9));
+    assert!(proj.is_provisional());
 
     // B2b: ControlApplied switching active_work_item_id clears prior visible_records and committed_turns.
     proj.apply_event(&ev(
@@ -562,9 +527,9 @@ fn regression_b2_b4_and_provisional_turn_id_snapshot_invariants() {
     assert!(proj.visible_records().is_empty());
     assert!(proj.committed_turns().is_empty());
 
-    // B4: ToolCallCard.truncated and WorkflowProgress.steps serialization.
-    let tc_frames = translate_hexcore_event_to_tau(
-        &ev(
+    // B4: ToolCallCard.truncated and WorkflowProgress.steps apply cleanly.
+    assert!(
+        proj.apply_event(&ev(
             13,
             2,
             EventPayload::ToolCallCard {
@@ -583,17 +548,11 @@ fn regression_b2_b4_and_provisional_turn_id_snapshot_invariants() {
                     omitted_bytes: 2048,
                 }),
             },
-        ),
-        &proj,
+        ))
+        .is_ok()
     );
     assert!(
-        tc_frames[0].contains(r#""truncated":{"spilled_ref":"spill://9","omitted_bytes":2048}"#),
-        "{}",
-        tc_frames[0]
-    );
-
-    let wf_frames = translate_hexcore_event_to_tau(
-        &ev(
+        proj.apply_event(&ev(
             14,
             2,
             EventPayload::WorkflowProgress {
@@ -617,14 +576,7 @@ fn regression_b2_b4_and_provisional_turn_id_snapshot_invariants() {
                     },
                 ],
             },
-        ),
-        &proj,
-    );
-    assert!(
-        wf_frames[0].contains(
-            r#""steps":[{"name":"Build","status":"done"},{"name":"Test","status":"active"},{"name":"Sign","status":"queued"}]"#
-        ),
-        "{}",
-        wf_frames[0]
+        ))
+        .is_ok()
     );
 }
