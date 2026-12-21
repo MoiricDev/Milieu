@@ -160,11 +160,10 @@ pub(crate) fn read_http_request(
                 https_proto = true;
             }
             "x-forwarded-proto" => {}
-            "accept" => {
-                if val.to_ascii_lowercase().contains("text/html") {
-                    accept_html = true;
-                }
+            "accept" if val.to_ascii_lowercase().contains("text/html") => {
+                accept_html = true;
             }
+            "accept" => {}
             _ => {}
         }
     }

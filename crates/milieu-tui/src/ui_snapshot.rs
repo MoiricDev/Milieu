@@ -41,7 +41,10 @@ impl MilieuApp {
                     reasoning_content,
                     ..
                 } => {
-                    let tid = rec.turn_id.unwrap_or_else(|| 0);
+                    let mut tid = 0u64;
+                    if let Some(t) = rec.turn_id {
+                        tid = t;
+                    }
                     if let Some(reasoning) = reasoning_content
                         && !reasoning.is_empty()
                     {
@@ -99,19 +102,15 @@ impl MilieuApp {
                 }
             }
         }
+        let mut active_tid = 0u64;
+        if let Some(t) = proj.active_turn_id() {
+            active_tid = t;
+        }
         if !proj.provisional_reasoning().is_empty() {
-            self.append_reasoning_delta(
-                proj.active_turn_id().unwrap_or_else(|| 0),
-                proj.provisional_reasoning(),
-                true,
-            );
+            self.append_reasoning_delta(active_tid, proj.provisional_reasoning(), true);
         }
         if !proj.provisional_text().is_empty() {
-            self.append_text_delta(
-                proj.active_turn_id().unwrap_or_else(|| 0),
-                proj.provisional_text(),
-                true,
-            );
+            self.append_text_delta(active_tid, proj.provisional_text(), true);
         }
         if let Some(parked) = proj.parked() {
             self.apply_parked_approval(parked);

@@ -19,10 +19,11 @@ pub(crate) fn handle_pair(
     if is_authenticated(req, auth) {
         return redirect_home(stream, None);
     }
-    let ticket = query_param(&req.query, "ticket")
-        .or_else(|| query_param(&req.query, "code"))
-        .map(decode_form_value)
-        .unwrap_or_else(String::new);
+    let ticket = match query_param(&req.query, "ticket").or_else(|| query_param(&req.query, "code"))
+    {
+        Some(raw) => decode_form_value(raw),
+        None => String::new(),
+    };
     let label = query_param(&req.query, "device").map(decode_form_value);
     finish_pair(stream, req, &ticket, label.as_deref(), policy, auth, false)
 }
@@ -52,10 +53,10 @@ pub(crate) fn handle_pair_post(
             (code, lbl)
         }
         Err(_) => {
-            let code = query_param(body, "code")
-                .or_else(|| query_param(body, "ticket"))
-                .map(decode_form_value)
-                .unwrap_or_else(String::new);
+            let code = match query_param(body, "code").or_else(|| query_param(body, "ticket")) {
+                Some(raw) => decode_form_value(raw),
+                None => String::new(),
+            };
             let lbl = query_param(body, "device").map(decode_form_value);
             (code, lbl)
         }

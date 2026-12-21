@@ -215,7 +215,10 @@ impl MilieuApp {
                 }
             )
         });
-        let tid = self.projection.active_turn_id().unwrap_or_else(|| 0);
+        let mut tid = 0u64;
+        if let Some(active) = self.projection.active_turn_id() {
+            tid = active;
+        }
         if !self.projection.provisional_reasoning().is_empty() {
             let txt = self.projection.provisional_reasoning().to_owned();
             self.append_reasoning_delta(tid, &txt, true);

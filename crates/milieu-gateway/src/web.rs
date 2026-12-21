@@ -68,10 +68,13 @@ pub fn render_workspace_html(
                 .and_then(|s| s.parse::<u128>().ok())
         })
         .unwrap_or(1);
-    let cursor_seq = snap
+    let mut cursor_seq = 0u64;
+    if let Some(v) = snap
         .and_then(|d| d.field("snapshot_seq"))
         .and_then(Json::as_u64)
-        .unwrap_or_else(|| 0);
+    {
+        cursor_seq = v;
+    }
     let turn_status = snap
         .and_then(|d| d.field("turn_status"))
         .and_then(Json::as_str)
