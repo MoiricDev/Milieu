@@ -120,11 +120,15 @@ fn run_check_ui_discipline(root: &Path) -> Result<usize, String> {
     Ok(checked)
 }
 
+fn push_err(errors: &mut Vec<String>, path: &Path, msg: impl std::fmt::Display) {
+    errors.push(format!("{}: {msg}", path.display()));
+}
+
 fn check_tokens_css(path: &Path, errors: &mut Vec<String>) -> Result<(), String> {
     let text = read_text(path)?.to_ascii_lowercase();
     for (var, hex, _) in DARK_TOKENS.iter().chain(LIGHT_TOKENS.iter()) {
         if !text.contains(var) || !text.contains(hex) {
-            errors.push(format!("{}: missing token {var} {hex}", path.display()));
+            push_err(errors, path, format_args!("missing token {var} {hex}"));
         }
     }
     Ok(())
@@ -134,7 +138,7 @@ fn check_theme_rs(path: &Path, errors: &mut Vec<String>) -> Result<(), String> {
     let text = read_text(path)?;
     for (var, _, rgb) in DARK_TOKENS.iter().chain(LIGHT_TOKENS.iter()) {
         if !text.contains(rgb) {
-            errors.push(format!("{}: missing RGB {rgb} for {var}", path.display()));
+            push_err(errors, path, format_args!("missing RGB {rgb} for {var}"));
         }
     }
     Ok(())
@@ -144,12 +148,41 @@ fn scan_css(path: &Path, text: &str, errors: &mut Vec<String>) {
     let lower = strip_css_comments(text).to_ascii_lowercase();
     for banned in BANNED_WEB_SUBSTRS {
         if lower.contains(banned) {
-            errors.push(format!("{}: banned token `{banned}`", path.display()));
+            push_err(errors, path, format_args!("banned token `{banned}`"));
         }
     }
-    check_no_raw_hex(path, &lower, errors);
-    check_border_radii(path, &lower, errors);
-    check_font_sizes(path, &lower, errors);
+    for hex in find_hex_colors(&lower) {
+        push_err(errors, path, format_args!("raw hex color `{hex}`"));
+    }
+    for line in lower.lines() {
+        if let Some((_, rhs)) = line.split_once("border-radius:") {
+            let val = rhs.split(';').next().unwrap_or(rhs).trim();
+            if !val.contains("var(") && val != "0" {
+                for tok in val.split_whitespace() {
+                    let too_big = tok
+                        .strip_suffix("px")
+                        .and_then(|n| n.parse::<f32>().ok())
+                        .is_some_and(|px| px > 2.0)
+                        || tok.ends_with('%')
+                        || tok.ends_with("rem")
+                        || tok.ends_with("em");
+                    if too_big {
+                        push_err(errors, path, format_args!("border-radius `{tok}` > 2px"));
+                    }
+                }
+            }
+        }
+        if let Some((_, rhs)) = line.split_once("font-size:") {
+            let val = rhs.split(';').next().unwrap_or(rhs).trim();
+            if !val.contains("var(") && val != "inherit" && !ALLOWED_FONT_SIZES.contains(&val) {
+                push_err(
+                    errors,
+                    path,
+                    format_args!("font-size `{val}` outside scale"),
+                );
+            }
+        }
+    }
 }
 
 fn scan_web_source(path: &Path, text: &str, is_rust: bool, errors: &mut Vec<String>) {
@@ -161,19 +194,17 @@ fn scan_web_source(path: &Path, text: &str, is_rust: bool, errors: &mut Vec<Stri
     let lower = body.to_ascii_lowercase();
     for banned in BANNED_WEB_SUBSTRS {
         if lower.contains(banned) {
-            errors.push(format!("{}: banned token `{banned}`", path.display()));
+            push_err(errors, path, format_args!("banned token `{banned}`"));
         }
     }
     if contains_inline_style(&lower) {
-        errors.push(format!(
-            "{}: inline `style=` attribute forbidden",
-            path.display()
-        ));
+        push_err(errors, path, "inline `style=` attribute forbidden");
     }
-    if !is_rust {
-        check_no_raw_hex(path, &lower, errors);
-    } else {
-        check_rust_html_hex(path, &lower, errors);
+    let has_theme_color = is_rust && lower.contains("theme-color");
+    for hex in find_hex_colors(&lower) {
+        if !(has_theme_color && is_canonical_hex(&hex)) {
+            push_err(errors, path, format_args!("raw hex color `{hex}`"));
+        }
     }
 }
 
@@ -181,7 +212,7 @@ fn scan_tui_source(path: &Path, text: &str, errors: &mut Vec<String>) {
     let body = strip_cfg_test_tail(text);
     for banned in BANNED_TUI_SUBSTRS {
         if body.contains(banned) {
-            errors.push(format!("{}: banned TUI token `{banned}`", path.display()));
+            push_err(errors, path, format_args!("banned TUI token `{banned}`"));
         }
     }
 }
@@ -205,31 +236,10 @@ fn contains_inline_style(lower: &str) -> bool {
     false
 }
 
-fn check_no_raw_hex(path: &Path, text: &str, errors: &mut Vec<String>) {
-    for hex in find_hex_colors(text) {
-        errors.push(format!(
-            "{}: raw hex color `{hex}` forbidden",
-            path.display()
-        ));
-    }
-}
-
-fn check_rust_html_hex(path: &Path, text: &str, errors: &mut Vec<String>) {
-    for hex in find_hex_colors(text) {
-        if is_canonical_hex(&hex) && text.contains("theme-color") {
-            continue;
-        }
-        errors.push(format!(
-            "{}: raw hex color `{hex}` forbidden",
-            path.display()
-        ));
-    }
-}
-
 fn check_only_canonical_hexes(path: &Path, text: &str, errors: &mut Vec<String>) {
     for hex in find_hex_colors(&text.to_ascii_lowercase()) {
         if !is_canonical_hex(&hex) {
-            errors.push(format!("{}: non-canonical hex `{hex}`", path.display()));
+            push_err(errors, path, format_args!("non-canonical hex `{hex}`"));
         }
     }
 }
@@ -271,48 +281,6 @@ fn find_hex_colors(text: &str) -> Vec<String> {
         i += 1;
     }
     found
-}
-
-fn check_border_radii(path: &Path, lower: &str, errors: &mut Vec<String>) {
-    for line in lower.lines() {
-        if let Some((_, rhs)) = line.split_once("border-radius:") {
-            let val = rhs.split(';').next().unwrap_or(rhs).trim();
-            if val.contains("var(") || val == "0" {
-                continue;
-            }
-            for tok in val.split_whitespace() {
-                if let Some(num) = tok.strip_suffix("px")
-                    && let Ok(px) = num.parse::<f32>()
-                    && px > 2.0
-                {
-                    errors.push(format!(
-                        "{}: border-radius `{tok}` exceeds 2px",
-                        path.display()
-                    ));
-                } else if tok.ends_with('%') || tok.ends_with("rem") || tok.ends_with("em") {
-                    errors.push(format!(
-                        "{}: border-radius `{tok}` exceeds 2px",
-                        path.display()
-                    ));
-                }
-            }
-        }
-    }
-}
-
-fn check_font_sizes(path: &Path, lower: &str, errors: &mut Vec<String>) {
-    for line in lower.lines() {
-        if let Some((_, rhs)) = line.split_once("font-size:") {
-            let val = rhs.split(';').next().unwrap_or(rhs).trim();
-            if val.contains("var(") || val == "inherit" || ALLOWED_FONT_SIZES.contains(&val) {
-                continue;
-            }
-            errors.push(format!(
-                "{}: font-size `{val}` outside DESIGN.md scale (11px/12px/13px/16px)",
-                path.display()
-            ));
-        }
-    }
 }
 
 fn strip_css_comments(text: &str) -> String {
