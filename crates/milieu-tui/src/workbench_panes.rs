@@ -4,7 +4,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Clear, Paragraph};
+use ratatui::widgets::{Clear, Paragraph, Wrap};
 
 use crate::markdown::render_markdown;
 use crate::theme::TuiTheme;
@@ -180,7 +180,12 @@ pub(crate) fn render_stream_pane(frame: &mut Frame<'_>, app: &MilieuApp, area: R
         .saturating_sub(visible)
         .saturating_sub(app.scroll_from_bottom);
     let slice: Vec<Line<'static>> = lines.into_iter().skip(offset).take(visible).collect();
-    frame.render_widget(Paragraph::new(slice).style(t.canvas()), area);
+    frame.render_widget(
+        Paragraph::new(slice)
+            .style(t.canvas())
+            .wrap(Wrap { trim: false }),
+        area,
+    );
 }
 
 fn render_entry(entry: &TimelineEntry, width: u16, t: &TuiTheme, out: &mut Vec<Line<'static>>) {
