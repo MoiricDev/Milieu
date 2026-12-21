@@ -679,6 +679,20 @@ fn live_chunked_markdown_rejected_controls_and_mobile_topbar_oracles() {
     );
     assert_no_duplicate_ids(&home_html, "home-v12");
 
+    // 1b. Legacy raw vendor model_id in a session snapshot MUST normalize to `runner` in `<html data-model-id=...>`.
+    let legacy_html = render_workspace_html(
+        true,
+        Some(
+            r#"{"model_id":"accounts/fireworks/models/deepseek-v4p1-flash-1017","visible_records":[]}"#,
+        ),
+        Some(1),
+    );
+    assert!(
+        legacy_html.contains("data-model-id=\"runner\"")
+            && !legacy_html.contains("accounts/fireworks/models/deepseek-v4p1-flash-1017"),
+        "rendered HTML must normalize legacy vendor SKU in data-model-id to `runner`"
+    );
+
     // 2. CSS contracts: live streaming Markdown & 375px mobile topbar truncation/no-clipping.
     let css = include_str!("../assets/app.css");
     for needle in [
@@ -1080,6 +1094,10 @@ sandbox.addEventListener = () => {};
 
 const appJs = fs.readFileSync(path.resolve(dir, 'assets/app.js'), 'utf8');
 assert(!appJs.includes('innerHTML'), 'app.js must never use innerHTML (XSS safety)');
+assert(
+  !appJs.includes("'Saved ' + settingLabel + ': ' + SM.formatModelLabel(value)"),
+  'app.js must only pass model/profile values to SM.formatModelLabel, not reasoning/posture'
+);
 vm.runInNewContext(appJs, sandbox);
 
 function flushRafs() {
