@@ -358,6 +358,7 @@
     art.appendChild(body);
     streamEl.appendChild(art);
     scrollToBottom(true);
+    return art;
   }
 
   function ensureStreamingArticle(turnId) {
@@ -837,11 +838,16 @@
       inputEl.value = ''; activeAnchor = '';
       if (anchorBar) anchorBar.hidden = true;
       var laneSent = state.lane;
-      appendUserMessage(txt);
+      var optMsg = appendUserMessage(txt);
       dispatch({ type: 'TURN_SUBMIT_START' });
       var kind = laneSent === 'steer' ? { type: 'steer', text: txt } : (laneSent === 'followup' ? { type: 'followup', text: txt } : { type: 'new_turn', text: txt });
       submitOp(kind).then(function (res) {
-        if (!res.ok) { dispatch({ type: 'TURN_SUBMIT_ERR', message: errDetail(res, 'Send failed') }); return; }
+        if (!res.ok) {
+          if (optMsg && optMsg.parentNode) optMsg.parentNode.removeChild(optMsg);
+          inputEl.value = txt;
+          dispatch({ type: 'TURN_SUBMIT_ERR', message: errDetail(res, 'Send failed') });
+          return;
+        }
         dispatch({ type: 'TURN_SUBMIT_OK', lane: laneSent });
         loadSessions();
       });

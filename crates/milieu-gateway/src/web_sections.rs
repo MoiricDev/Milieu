@@ -12,10 +12,10 @@ pub(crate) fn push_head(html: &mut String, title: &str) {
         "<head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content\">\
 <meta name=\"theme-color\" content=\"#0F1012\">\
-<link rel=\"manifest\" href=\"/manifest.webmanifest?v=8\">\
-<link rel=\"icon\" href=\"/icon.svg?v=8\" type=\"image/svg+xml\">\
-<link rel=\"stylesheet\" href=\"/tokens.css?v=8\">\
-<link rel=\"stylesheet\" href=\"/app.css?v=8\"><title>",
+<link rel=\"manifest\" href=\"/manifest.webmanifest?v=9\">\
+<link rel=\"icon\" href=\"/icon.svg?v=9\" type=\"image/svg+xml\">\
+<link rel=\"stylesheet\" href=\"/tokens.css?v=9\">\
+<link rel=\"stylesheet\" href=\"/app.css?v=9\"><title>",
     );
     push_html_escaped(html, title);
     html.push_str("</title></head>");
@@ -196,6 +196,7 @@ fn push_snapshot_records(html: &mut String, snap: Option<&Json>) -> bool {
         return false;
     };
     let mut any = false;
+    let mut last_asst_text: Option<&str> = None;
     if let Some(records) = doc.field("visible_records").and_then(Json::as_array) {
         for rec in records {
             any = true;
@@ -211,6 +212,7 @@ fn push_snapshot_records(html: &mut String, snap: Option<&Json>) -> bool {
                         .field("visible_text")
                         .and_then(Json::as_str)
                         .unwrap_or("");
+                    last_asst_text = Some(text);
                     html.push_str("<article class=\"msg msg-asst\"><div class=\"meta\">Assistant</div><div class=\"msg-body\">");
                     push_html_escaped(html, text);
                     html.push_str("</div></article>");
@@ -233,6 +235,7 @@ fn push_snapshot_records(html: &mut String, snap: Option<&Json>) -> bool {
     if let Some(inf) = doc.field("in_flight")
         && let Some(text) = inf.field("text").and_then(Json::as_str)
         && !text.is_empty()
+        && !last_asst_text.is_some_and(|prev| prev.trim() == text.trim())
     {
         any = true;
         html.push_str("<article class=\"msg msg-asst\" data-streaming=\"true\"><div class=\"meta\">Assistant · provisional</div><div class=\"msg-body\" data-role=\"body\">");
