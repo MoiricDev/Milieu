@@ -49,7 +49,7 @@ The key words MUST, MUST NOT, SHOULD, and MAY are normative. No Rust type, trait
 Every HTTP response MUST include:
 - `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`
 - `X-Content-Type-Options: nosniff`
-- `Referrer-Policy: no-referrer`
+- `Referrer-Policy: same-origin` (cross-origin navigations send no referrer, while same-origin HTML `<form method="post" action="/pair">` preserves the real `Origin` header instead of sending `Origin: null` per Fetch spec)
 - `Cache-Control: no-store` on HTML and `/api/v1/*` JSON/SSE responses.
 
 ## 6. Pocket Deck PWA and API Routes (`hexcore-protocol` v1)
@@ -58,7 +58,7 @@ All workspace/API routes (`/api/v1/*`) and paired workspace HTML require a valid
 
 | Method & Path | Behaviour |
 | --- | --- |
-| `GET /pair?ticket=<tok>` | Validates single-use 30 s ticket, creates device record in `devices.json`, sets session cookie, redirects `302 Found` to `/`. Invalid/replayed/expired -> `403 Forbidden`. |
+| `GET /pair?ticket=<tok>`, `POST /pair` | Validates single-use 120 s ticket or 8-char pairing code, creates device record in `devices.json`, sets session cookie, redirects `302 Found` to `/`. Invalid/replayed/expired -> `403 Forbidden`. |
 | `GET /`, `GET /index.html`, `GET /pocket` | If authenticated, renders Pocket Deck PWA HTML from live `hexcore-protocol` `snapshot` + workspace view; if unauthenticated, renders a minimal pairing-required status view (zero workspace records leaked). |
 | `GET /tokens.css`, `/app.css`, `/app.js`, `/pocket.js`, `/manifest.webmanifest`, `/sw.js`, `/icon.svg` | Serves fixed bundled assets only (unlisted paths -> `404 Not Found`). |
 | `GET /api/v1/snapshot?work_item_id=<id>` | Proxies `hexcore-protocol` `snapshot` (`snapshot_seq`, `stream_epoch`, `work_item_id`, `turn_status`, `active_head`, `visible_records`, `in_flight?`, `parked?`). |
