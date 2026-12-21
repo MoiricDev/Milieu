@@ -1,7 +1,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-//! Pure Sans-I/O state machine example owned by `skeleton-kernel`.
+//! Pure Sans-I/O state machine example owned by `milieu-kernel`.
 //! Replace with your repository's domain kernel after `cargo xtask rename`.
 
 extern crate alloc;
