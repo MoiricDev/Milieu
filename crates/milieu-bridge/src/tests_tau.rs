@@ -38,7 +38,11 @@ fn retract_inside_single_poll_batch_does_not_leak_post_retract_text_delta() {
                 turn_status: TurnLifecycleStatus::Active,
                 active_head: None,
                 visible_records: Vec::new(),
-                in_flight: None,
+                in_flight: Some(InFlightTurn {
+                    turn_id: 10,
+                    text: String::new(),
+                    reasoning: None,
+                }),
                 parked: None,
             },
             RequestOp::PollDeltas { since_seq, .. } => {
