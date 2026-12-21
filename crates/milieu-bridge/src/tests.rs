@@ -1,4 +1,7 @@
-//! Unit tests for `milieu-bridge` (`resolve_park` guards, `serve_tau_stream`, XDG paths).
+//! Unit tests for `milieu-bridge` (`resolve_park` guards, `serve_tau_stream`, batch retract order).
+
+#[path = "tests_tau.rs"]
+mod tests_tau;
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
@@ -17,17 +20,31 @@ use hexcore_protocol::{
 
 use crate::{BridgeConfig, BridgeError, HexCoreBridge, default_daemon_socket_path};
 
-fn spawn_parked_daemon(
+pub(super) fn test_root(tag: &str) -> PathBuf {
+    let base = if std::path::Path::new("/data/tmp").is_dir() {
+        PathBuf::from("/data/tmp")
+    } else {
+        std::env::temp_dir()
+    };
+    let dir = base.join(format!("ml-{tag}-{}", std::process::id()));
+    if let Err(_e) = std::fs::remove_dir_all(&dir) {}
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    dir
+}
+
+pub(super) fn spawn_test_daemon<F>(
     sock: PathBuf,
-    tool_name: &str,
-    tamper_digest: bool,
-) -> (Arc<AtomicBool>, thread::JoinHandle<()>) {
+    handler: F,
+) -> (Arc<AtomicBool>, thread::JoinHandle<()>)
+where
+    F: Fn(RequestOp) -> ResponseResult + Send + Sync + 'static,
+{
     if let Err(_e) = std::fs::remove_file(&sock) {}
     let listener = UnixListener::bind(&sock).expect("bind test daemon");
     listener.set_nonblocking(true).expect("nonblocking");
     let stop = Arc::new(AtomicBool::new(false));
     let stop_bg = Arc::clone(&stop);
-    let tool = tool_name.to_owned();
+    let handler = Arc::new(handler);
 
     let handle = thread::spawn(move || {
         while !stop_bg.load(Ordering::Acquire) {
@@ -51,85 +68,9 @@ fn spawn_parked_daemon(
                             Err(_) => break,
                         }
                         let req = decode_request(line.trim_end()).expect("decode request");
-                        let epoch = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-                        let digest = if tamper_digest {
-                            "0".repeat(64)
-                        } else {
-                            confirm_prompt_digest_hex("rule-1", &tool, "{}", "confirm?")
-                        };
-                        let parked_ev = SequencedEvent {
-                            seq: 5,
-                            work_item_id: 1,
-                            payload: EventPayload::TurnParked {
-                                turn_id: 10,
-                                reason_summary: String::from("confirm"),
-                                expires_ms: None,
-                                approval: ApprovalPayload {
-                                    tool_name: tool.clone(),
-                                    rule_id: String::from("rule-1"),
-                                    canonical_args_json: String::from("{}"),
-                                    confirm_prompt: String::from("confirm?"),
-                                    target_path: None,
-                                    unified_diff: None,
-                                    command_preview: None,
-                                    digest,
-                                },
-                            },
-                        };
-                        let result = match req.op {
-                            RequestOp::Hello { .. } => ResponseResult::Hello {
-                                client_id: String::from("c-1"),
-                                server_major: PROTOCOL_MAJOR,
-                                server_minor: PROTOCOL_MINOR,
-                                stream_epoch: String::from(epoch),
-                                server_caps: vec![String::from("soft_interrupt")],
-                                active_work_item_id: 1,
-                                head_seq: BTreeMap::from([(1u128, 5)]),
-                            },
-                            RequestOp::Snapshot { work_item_id } => ResponseResult::Snapshot {
-                                snapshot_seq: 5,
-                                stream_epoch: String::from(epoch),
-                                work_item_id,
-                                turn_status: TurnLifecycleStatus::Parked,
-                                active_head: None,
-                                visible_records: Vec::new(),
-                                in_flight: None,
-                                parked: Some(parked_ev),
-                            },
-                            RequestOp::ListSessions => ResponseResult::ListSessions {
-                                sessions: vec![SessionInfo {
-                                    work_item_id: 1,
-                                    name: String::from("default"),
-                                    model_id: String::from("fake-model"),
-                                    active: true,
-                                    turn_status: TurnLifecycleStatus::Parked,
-                                    created_ms: 1,
-                                    last_activity_ms: 2,
-                                    parked_seq: Some(5),
-                                }],
-                            },
-                            RequestOp::ListModels => ResponseResult::ListModels {
-                                models: vec![ModelInfo {
-                                    model_id: String::from("fake-model"),
-                                    display_name: String::from("Fake"),
-                                    context_window: 8192,
-                                }],
-                                active_model_id: String::from("fake-model"),
-                            },
-                            RequestOp::Submit { submission } => ResponseResult::Submit {
-                                request_id: submission.request_id,
-                                accepted_seq: 6,
-                                lane: Lane::Control,
-                            },
-                            RequestOp::PollDeltas { .. } => ResponseResult::PollDeltasEvents {
-                                head_seq: 5,
-                                events: Vec::new(),
-                            },
-                            other => panic!("unexpected op: {other:?}"),
-                        };
                         let resp = ResponseEnvelope {
                             id: Some(req.id),
-                            body: ResponseBody::Ok(result),
+                            body: ResponseBody::Ok(handler(req.op)),
                         };
                         if writeln!(stream, "{}", encode_response(&resp)).is_err()
                             || stream.flush().is_err()
@@ -148,18 +89,102 @@ fn spawn_parked_daemon(
     (stop, handle)
 }
 
+pub(super) fn seq_ev(seq: u64, payload: EventPayload) -> SequencedEvent {
+    SequencedEvent {
+        seq,
+        work_item_id: 1,
+        payload,
+    }
+}
+
+fn spawn_parked_daemon(
+    sock: PathBuf,
+    tool_name: &str,
+    tamper_digest: bool,
+) -> (Arc<AtomicBool>, thread::JoinHandle<()>) {
+    let tool = tool_name.to_owned();
+    spawn_test_daemon(sock, move |op| {
+        let epoch = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let digest = if tamper_digest {
+            "0".repeat(64)
+        } else {
+            confirm_prompt_digest_hex("rule-1", &tool, "{}", "confirm?")
+        };
+        let parked_ev = seq_ev(
+            5,
+            EventPayload::TurnParked {
+                turn_id: 10,
+                reason_summary: String::from("confirm"),
+                expires_ms: None,
+                approval: ApprovalPayload {
+                    tool_name: tool.clone(),
+                    rule_id: String::from("rule-1"),
+                    canonical_args_json: String::from("{}"),
+                    confirm_prompt: String::from("confirm?"),
+                    target_path: None,
+                    unified_diff: None,
+                    command_preview: None,
+                    digest,
+                },
+            },
+        );
+        match op {
+            RequestOp::Hello { .. } => ResponseResult::Hello {
+                client_id: String::from("c-1"),
+                server_major: PROTOCOL_MAJOR,
+                server_minor: PROTOCOL_MINOR,
+                stream_epoch: String::from(epoch),
+                server_caps: vec![String::from("soft_interrupt")],
+                active_work_item_id: 1,
+                head_seq: BTreeMap::from([(1u128, 5)]),
+            },
+            RequestOp::Snapshot { work_item_id } => ResponseResult::Snapshot {
+                snapshot_seq: 5,
+                stream_epoch: String::from(epoch),
+                work_item_id,
+                turn_status: TurnLifecycleStatus::Parked,
+                active_head: None,
+                visible_records: Vec::new(),
+                in_flight: None,
+                parked: Some(parked_ev),
+            },
+            RequestOp::ListSessions => ResponseResult::ListSessions {
+                sessions: vec![SessionInfo {
+                    work_item_id: 1,
+                    name: String::from("default"),
+                    model_id: String::from("fake-model"),
+                    active: true,
+                    turn_status: TurnLifecycleStatus::Parked,
+                    created_ms: 1,
+                    last_activity_ms: 2,
+                    parked_seq: Some(5),
+                }],
+            },
+            RequestOp::ListModels => ResponseResult::ListModels {
+                models: vec![ModelInfo {
+                    model_id: String::from("fake-model"),
+                    display_name: String::from("Fake"),
+                    context_window: 8192,
+                }],
+                active_model_id: String::from("fake-model"),
+            },
+            RequestOp::Submit { submission } => ResponseResult::Submit {
+                request_id: submission.request_id,
+                accepted_seq: 6,
+                lane: Lane::Control,
+            },
+            RequestOp::PollDeltas { .. } => ResponseResult::PollDeltasEvents {
+                head_seq: 5,
+                events: Vec::new(),
+            },
+            other => panic!("unexpected op: {other:?}"),
+        }
+    })
+}
+
 #[test]
 fn resolve_park_validates_digest_and_tool_scope_and_serves_tau_pair() {
-    let base = if std::path::Path::new("/data/tmp").is_dir() {
-        PathBuf::from("/data/tmp")
-    } else {
-        std::env::temp_dir()
-    };
-    let dir = base.join(format!("ml-ut-{}", std::process::id()));
-    if let Err(_e) = std::fs::remove_dir_all(&dir) {}
-    std::fs::create_dir_all(&dir).expect("mkdir");
-
-    // 1. Tampered digest fails closed locally.
+    let dir = test_root("ut");
     let sock_bad = dir.join("bad_digest.sock");
     let (stop1, h1) = spawn_parked_daemon(sock_bad.clone(), "edit_file", true);
     smol::block_on(async {
@@ -179,12 +204,11 @@ fn resolve_park_validates_digest_and_tool_scope_and_serves_tau_pair() {
     stop1.store(true, Ordering::Release);
     if let Err(_e) = h1.join() {}
 
-    // 2. Session scope rejected for non-session tool; accepted for edit_file with SessionWrites.
     let sock_ok = dir.join("ok.sock");
     let (stop2, h2) = spawn_parked_daemon(sock_ok.clone(), "read_file", false);
     smol::block_on(async {
         let mut bridge = HexCoreBridge::connect(BridgeConfig {
-            socket_path: sock_ok.clone(),
+            socket_path: sock_ok,
             state_dir: Some(dir.join("s2")),
             client_kind: String::from("test"),
         })
@@ -201,13 +225,14 @@ fn resolve_park_validates_digest_and_tool_scope_and_serves_tau_pair() {
             .await
             .expect("once scope succeeds");
         assert_eq!((seq, lane), (6, Lane::Control));
-        let err2 = bridge
-            .resolve_park(4, 10, 5, true, ApprovalScope::Once, None)
-            .await
-            .expect_err("park cleared");
-        assert_eq!(err2, BridgeError::NoParkedTurn);
+        assert_eq!(
+            bridge
+                .resolve_park(4, 10, 5, true, ApprovalScope::Once, None)
+                .await
+                .expect_err("park cleared"),
+            BridgeError::NoParkedTurn
+        );
 
-        // Serve Tau over anonymous UnixStream::pair().
         let (tau_client, tau_server) = UnixStream::pair().expect("pair");
         let client_thread = thread::spawn(move || {
             let mut writer = tau_client.try_clone().expect("clone");
@@ -216,16 +241,12 @@ fn resolve_park_validates_digest_and_tool_scope_and_serves_tau_pair() {
             writeln!(writer, r#"{{"type":"list_models"}}"#).unwrap();
             writer.flush().unwrap();
             drop(writer);
-            let mut l1 = String::new();
-            let mut l2 = String::new();
+            let (mut l1, mut l2) = (String::new(), String::new());
             reader.read_line(&mut l1).unwrap();
             reader.read_line(&mut l2).unwrap();
             (l1, l2)
         });
-        bridge
-            .serve_tau_stream(tau_server)
-            .await
-            .expect("serve tau");
+        bridge.serve_tau_stream(tau_server).await.expect("serve");
         let (l1, l2) = client_thread.join().unwrap();
         assert!(l1.contains(r#""type":"sessions""#), "{l1}");
         assert!(l2.contains(r#""type":"models""#), "{l2}");
