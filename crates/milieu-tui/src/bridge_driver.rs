@@ -45,14 +45,18 @@ pub struct InProcessBridgeHandle {
 
 impl Drop for InProcessBridgeHandle {
     fn drop(&mut self) {
-        if self.cmd_tx.send(BridgeCommand::Shutdown).is_err() {}
+        if let Err(err) = self.cmd_tx.send(BridgeCommand::Shutdown) {
+            drop(err);
+        }
         if let Some(handle) = self.worker.take()
-            && handle.join().is_err()
-        {}
+            && let Err(err) = handle.join()
+        {
+            drop(err);
+        }
     }
 }
 
-/// Resolves the daemon UDS path without `/tmp` fallback (`--socket` or `$XDG_RUNTIME_DIR/hexcore/daemon.sock`).
+/// Resolves daemon UDS path without `/tmp` fallback (`--socket` or `$XDG_RUNTIME_DIR/hexcore/daemon.sock`).
 pub fn resolve_daemon_socket_path(
     cli_socket: Option<&Path>,
     xdg_runtime_dir: Option<&Path>,
@@ -64,11 +68,8 @@ pub fn resolve_daemon_socket_path(
     let Some(runtime_dir) = xdg_runtime_dir else {
         return Err(BridgeError::MissingRuntimeDir);
     };
-    if runtime_dir.as_os_str().is_empty() {
-        return Err(BridgeError::MissingRuntimeDir);
-    }
-    if let Some(text) = runtime_dir.to_str()
-        && text.trim().is_empty()
+    if runtime_dir.as_os_str().is_empty()
+        || runtime_dir.to_str().is_some_and(|t| t.trim().is_empty())
     {
         return Err(BridgeError::MissingRuntimeDir);
     }
@@ -82,21 +83,21 @@ pub fn resolve_config_dir(
     xdg_config_home: Option<&Path>,
     home: Option<&Path>,
 ) -> Result<PathBuf, String> {
-    if let Some(cfg) = xdg_config_home
-        && !cfg.as_os_str().is_empty()
-        && cfg.to_str().is_none_or(|s| !s.trim().is_empty())
-    {
-        return Ok(cfg.join("milieu"));
-    }
-    if let Some(h) = home
-        && !h.as_os_str().is_empty()
-        && h.to_str().is_none_or(|s| !s.trim().is_empty())
-    {
-        return Ok(h.join(".config").join("milieu"));
+    for (dir, suffix) in [(xdg_config_home, "milieu"), (home, ".config/milieu")] {
+        if let Some(base) = dir
+            && !base.as_os_str().is_empty()
+            && base.to_str().is_none_or(|s| !s.trim().is_empty())
+        {
+            return Ok(base.join(suffix));
+        }
     }
     Err(String::from(
         "XDG_CONFIG_HOME and HOME are unset; cannot resolve milieu config directory",
     ))
+}
+
+fn emit(tx: &Sender<BridgeEvent>, ev: BridgeEvent) -> bool {
+    tx.send(ev).is_ok()
 }
 
 /// Connects `HexCoreBridge` and spawns a typed `mpsc` worker thread (detach never cancels turns).
@@ -105,52 +106,44 @@ pub fn spawn_in_process_bridge(cfg: BridgeConfig) -> Result<InProcessBridgeHandl
     let mut bridge = smol::block_on(HexCoreBridge::connect(cfg))?;
     let (cmd_tx, cmd_rx) = mpsc::channel();
     let (evt_tx, evt_rx) = mpsc::channel();
-
-    if evt_tx
-        .send(BridgeEvent::SnapshotSynced(Box::new(
-            bridge.projection().clone(),
-        )))
-        .is_err()
-    {}
-
+    emit(
+        &evt_tx,
+        BridgeEvent::SnapshotSynced(Box::new(bridge.projection().clone())),
+    );
     let worker = thread::Builder::new()
         .name(String::from("milieu-bridge-worker"))
         .spawn(move || {
             smol::block_on(async move {
                 let mut next_req = 100u128;
                 loop {
-                    let mut should_stop = false;
+                    let mut stop = false;
                     loop {
                         match cmd_rx.try_recv() {
-                            Ok(BridgeCommand::Shutdown) => {
-                                should_stop = true;
+                            Ok(BridgeCommand::Shutdown) | Err(TryRecvError::Disconnected) => {
+                                stop = true;
                                 break;
                             }
                             Ok(cmd) => {
                                 handle_command(&mut bridge, &evt_tx, &mut next_req, cmd).await;
                             }
                             Err(TryRecvError::Empty) => break,
-                            Err(TryRecvError::Disconnected) => {
-                                should_stop = true;
-                                break;
-                            }
                         }
                     }
-                    if should_stop {
+                    if stop {
                         break;
                     }
                     match bridge.poll_once(64, Some(40)).await {
                         Ok(events) if !events.is_empty() => {
-                            if evt_tx.send(BridgeEvent::Events(events)).is_err() {
+                            if !emit(&evt_tx, BridgeEvent::Events(events)) {
                                 break;
                             }
                         }
                         Ok(_) => {}
                         Err(err) => {
-                            if evt_tx
-                                .send(BridgeEvent::Notice(format!("Bridge poll error: {err}")))
-                                .is_err()
-                            {
+                            if !emit(
+                                &evt_tx,
+                                BridgeEvent::Notice(format!("Bridge poll error: {err}")),
+                            ) {
                                 break;
                             }
                         }
@@ -159,7 +152,6 @@ pub fn spawn_in_process_bridge(cfg: BridgeConfig) -> Result<InProcessBridgeHandl
             });
         })
         .map_err(|err| BridgeError::Io(format!("spawn bridge thread failed: {err}")))?;
-
     Ok(InProcessBridgeHandle {
         cmd_tx,
         evt_rx,
@@ -170,7 +162,7 @@ pub fn spawn_in_process_bridge(cfg: BridgeConfig) -> Result<InProcessBridgeHandl
 
 async fn handle_command(
     bridge: &mut HexCoreBridge,
-    evt_tx: &Sender<BridgeEvent>,
+    tx: &Sender<BridgeEvent>,
     next_req: &mut u128,
     cmd: BridgeCommand,
 ) {
@@ -186,63 +178,52 @@ async fn handle_command(
                     workflow: None,
                 }
             };
-            if let Err(err) = bridge.submit_kind(req_id, kind).await
-                && evt_tx
-                    .send(BridgeEvent::Notice(format!("Submit failed: {err}")))
-                    .is_err()
-            {}
+            if let Err(err) = bridge.submit_kind(req_id, kind).await {
+                emit(tx, BridgeEvent::Notice(format!("Submit failed: {err}")));
+            }
         }
         BridgeCommand::AbortTurn { turn_id } => {
             if let Err(err) = bridge
                 .submit_kind(req_id, SubmissionKind::AbortTurn { turn_id })
                 .await
-                && evt_tx
-                    .send(BridgeEvent::Notice(format!("Abort failed: {err}")))
-                    .is_err()
-            {}
+            {
+                emit(tx, BridgeEvent::Notice(format!("Abort failed: {err}")));
+            }
         }
         BridgeCommand::ListSessions => match bridge.list_sessions().await {
             Ok(items) => {
-                let views = items.into_iter().map(session_info_to_view).collect();
-                if evt_tx.send(BridgeEvent::Sessions(views)).is_err() {}
+                emit(
+                    tx,
+                    BridgeEvent::Sessions(items.into_iter().map(session_info_to_view).collect()),
+                );
             }
             Err(err) => {
-                if evt_tx
-                    .send(BridgeEvent::Notice(format!("ListSessions failed: {err}")))
-                    .is_err()
-                {}
+                emit(
+                    tx,
+                    BridgeEvent::Notice(format!("ListSessions failed: {err}")),
+                );
             }
         },
         BridgeCommand::SwitchSession { target } => match bridge.switch_session(&target).await {
             Ok(()) => {
-                if evt_tx
-                    .send(BridgeEvent::SnapshotSynced(Box::new(
-                        bridge.projection().clone(),
-                    )))
-                    .is_err()
-                {}
+                emit(
+                    tx,
+                    BridgeEvent::SnapshotSynced(Box::new(bridge.projection().clone())),
+                );
             }
             Err(err) => {
-                if evt_tx
-                    .send(BridgeEvent::Notice(format!("Switch failed: {err}")))
-                    .is_err()
-                {}
+                emit(tx, BridgeEvent::Notice(format!("Switch failed: {err}")));
             }
         },
         BridgeCommand::SyncSnapshot => match bridge.sync_snapshot().await {
             Ok(()) => {
-                if evt_tx
-                    .send(BridgeEvent::SnapshotSynced(Box::new(
-                        bridge.projection().clone(),
-                    )))
-                    .is_err()
-                {}
+                emit(
+                    tx,
+                    BridgeEvent::SnapshotSynced(Box::new(bridge.projection().clone())),
+                );
             }
             Err(err) => {
-                if evt_tx
-                    .send(BridgeEvent::Notice(format!("Snapshot failed: {err}")))
-                    .is_err()
-                {}
+                emit(tx, BridgeEvent::Notice(format!("Snapshot failed: {err}")));
             }
         },
         BridgeCommand::ResolvePark { decision } => {
@@ -259,10 +240,7 @@ async fn handle_command(
                 .await
             {
                 let (code, detail) = classify_resolve_error(&err);
-                if evt_tx
-                    .send(BridgeEvent::ResolveError { code, detail })
-                    .is_err()
-                {}
+                emit(tx, BridgeEvent::ResolveError { code, detail });
             }
         }
         BridgeCommand::Shutdown => {}
@@ -270,7 +248,7 @@ async fn handle_command(
 }
 
 pub(crate) fn session_info_to_view(info: SessionInfo) -> WorkItemView {
-    let turn_status = match info.turn_status {
+    let status = match info.turn_status {
         TurnLifecycleStatus::Idle => "idle",
         TurnLifecycleStatus::Active => "live",
         TurnLifecycleStatus::Parked => "parked",
@@ -282,11 +260,10 @@ pub(crate) fn session_info_to_view(info: SessionInfo) -> WorkItemView {
         name: info.name,
         model_id: info.model_id,
         active: info.active,
-        turn_status: String::from(turn_status),
+        turn_status: String::from(status),
     }
 }
 
-/// Fetches daemon work items (`ListSessions`) directly via `HexCoreBridge`.
 pub(crate) fn fetch_work_items_from_daemon(
     socket_path: &Path,
 ) -> Result<Vec<WorkItemView>, String> {
@@ -304,7 +281,6 @@ pub(crate) fn fetch_work_items_from_daemon(
     })
 }
 
-/// Submits a pending [`ApprovalDecision`] directly to the daemon over UDS.
 pub(crate) fn submit_approval_to_daemon(
     socket_path: &Path,
     decision: &ApprovalDecision,

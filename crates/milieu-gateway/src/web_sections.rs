@@ -230,10 +230,10 @@ fn push_snapshot_records(html: &mut String, snap: Option<&Json>) -> bool {
 }
 
 fn push_parked_card(html: &mut String, parked: &Json) {
-    let seq = parked
-        .field("seq")
-        .and_then(Json::as_u64)
-        .unwrap_or_else(|| 0);
+    let mut seq = 0u64;
+    if let Some(v) = parked.field("seq").and_then(Json::as_u64) {
+        seq = v;
+    }
     let turn_id = parked.field("turn_id").and_then(Json::as_u64).unwrap_or(1);
     let reason = parked
         .field("reason_summary")
