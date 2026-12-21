@@ -11,7 +11,8 @@ use hexcore_protocol::{
 
 use crate::daemon::{DaemonHub, next_request_id};
 use crate::http::{HttpRequest, write_response};
-use crate::routes::{proxy_primary_op, write_json_err};
+use crate::routes::{proxy_primary_op, status_for_body, write_json_err};
+use crate::session_meta::{disambiguate_slug, prompt_to_slug, sanitize_session_slug};
 
 pub(crate) fn handle_list_models(
     stream: &mut TcpStream,
@@ -66,22 +67,44 @@ pub(crate) fn handle_new_session(
     req: &HttpRequest,
     daemon: &DaemonHub,
 ) -> std::io::Result<()> {
-    let requested_name = serde_json::from_slice::<serde_json::Value>(&req.body)
-        .ok()
-        .and_then(|v| {
+    let (requested_name, prompt_hint) = match serde_json::from_slice::<serde_json::Value>(&req.body)
+    {
+        Ok(v) => (
             v.get("name")
                 .and_then(|n| n.as_str())
                 .map(|s| s.trim().to_owned())
-        })
-        .filter(|s| !s.is_empty());
+                .filter(|s| !s.is_empty()),
+            v.get("prompt")
+                .and_then(|n| n.as_str())
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty()),
+        ),
+        Err(_) => (None, None),
+    };
+
+    let Some((_, before)) = fetch_sessions(daemon) else {
+        return write_json_err(
+            stream,
+            "502 Bad Gateway",
+            "daemon_unavailable",
+            "failed to list sessions",
+        );
+    };
+
     let name = match requested_name {
         Some(n) => n,
         None => {
-            let secs = match SystemTime::now().duration_since(UNIX_EPOCH) {
-                Ok(d) => d.as_secs(),
-                Err(_) => 1,
+            let base = match prompt_hint.as_deref() {
+                Some(p) => prompt_to_slug(p),
+                None => {
+                    let secs = match SystemTime::now().duration_since(UNIX_EPOCH) {
+                        Ok(d) => d.as_secs(),
+                        Err(_) => 1,
+                    };
+                    format!("session-{secs}")
+                }
             };
-            format!("session-{secs}")
+            disambiguate_slug(&base, &before)
         }
     };
     if name.len() > 64 {
@@ -93,14 +116,6 @@ pub(crate) fn handle_new_session(
         );
     }
 
-    let Some((_, before)) = fetch_sessions(daemon) else {
-        return write_json_err(
-            stream,
-            "502 Bad Gateway",
-            "daemon_unavailable",
-            "failed to list sessions",
-        );
-    };
     let active_wid = before
         .iter()
         .find(|s| s.active)
@@ -132,30 +147,24 @@ pub(crate) fn handle_new_session(
         }
     }
 
+    let clean = sanitize_session_slug(&name);
     let known_ids: Vec<u128> = before.iter().map(|s| s.work_item_id).collect();
-    for attempt in 0..6u8 {
-        if let Some((_raw, after)) = fetch_sessions(daemon)
-            && let Some(found) = after
-                .iter()
-                .find(|s| s.name == name)
-                .or_else(|| after.iter().find(|s| !known_ids.contains(&s.work_item_id)))
-        {
-            let mut body = String::from("{\"ok\":true,\"work_item_id\":\"");
-            body.push_str(&found.work_item_id.to_string());
-            body.push_str("\",\"name\":\"");
-            push_json_escaped(&mut body, &found.name);
-            body.push_str("\"}");
-            return write_response(
-                stream,
-                "200 OK",
-                "application/json; charset=utf-8",
-                "",
-                body.as_bytes(),
-            );
+    if let Some(found) = wait_for_session_activation(daemon, &name, &clean, &known_ids) {
+        if let Some(p) = prompt_hint.as_deref() {
+            daemon.meta().record_prompt_title(found.work_item_id, p);
         }
-        if attempt < 5 {
-            thread::sleep(Duration::from_millis(50));
-        }
+        let mut body = String::from("{\"ok\":true,\"work_item_id\":\"");
+        body.push_str(&found.work_item_id.to_string());
+        body.push_str("\",\"name\":\"");
+        push_json_escaped(&mut body, &found.name);
+        body.push_str("\"}");
+        return write_response(
+            stream,
+            "200 OK",
+            "application/json; charset=utf-8",
+            "",
+            body.as_bytes(),
+        );
     }
 
     write_json_err(
@@ -164,6 +173,38 @@ pub(crate) fn handle_new_session(
         "session_pending",
         "session_new accepted but new session did not appear in list_sessions yet",
     )
+}
+
+fn wait_for_session_activation(
+    daemon: &DaemonHub,
+    raw_name: &str,
+    clean_slug: &str,
+    known_ids: &[u128],
+) -> Option<SessionInfo> {
+    for attempt in 0..10u8 {
+        if let Some((_raw, after)) = fetch_sessions(daemon) {
+            let matched = after
+                .iter()
+                .find(|s| !known_ids.contains(&s.work_item_id))
+                .or_else(|| {
+                    after
+                        .iter()
+                        .find(|s| s.active && (s.name == raw_name || s.name == clean_slug))
+                })
+                .or_else(|| {
+                    after
+                        .iter()
+                        .find(|s| s.name == raw_name || s.name == clean_slug)
+                });
+            if let Some(found) = matched {
+                return Some(found.clone());
+            }
+        }
+        if attempt < 9 {
+            thread::sleep(Duration::from_millis(40));
+        }
+    }
+    None
 }
 
 pub(crate) fn handle_switch_session(
@@ -276,5 +317,31 @@ pub(crate) fn handle_submit(
             return write_json_err(stream, "400 Bad Request", err.code.as_str(), &err.detail);
         }
     };
-    proxy_primary_op(stream, daemon, env.op)
+    let sub_copy = match &env.op {
+        RequestOp::Submit { submission } => Some(submission.clone()),
+        _ => None,
+    };
+    match daemon.send_primary(env.op) {
+        Ok((raw, resp)) => {
+            if matches!(resp.body, ResponseBody::Ok(_))
+                && let Some(sub) = sub_copy
+            {
+                daemon.meta().record_submission(&sub);
+            }
+            let status = status_for_body(&resp.body);
+            write_response(
+                stream,
+                status,
+                "application/json; charset=utf-8",
+                "",
+                raw.as_bytes(),
+            )
+        }
+        Err(err) => write_json_err(
+            stream,
+            "502 Bad Gateway",
+            "daemon_unavailable",
+            &err.to_string(),
+        ),
+    }
 }

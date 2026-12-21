@@ -82,6 +82,7 @@ pub(crate) fn handle_sse_stream(
                     cursor = cursor.max(head_seq);
                     for ev in &events {
                         cursor = cursor.max(ev.seq);
+                        daemon.meta().record_event(ev.work_item_id, &ev.payload);
                         let json = encode_event(ev);
                         let frame = format!("id: {}\nevent: surface\ndata: {json}\n\n", ev.seq);
                         stream.write_all(frame.as_bytes())?;
@@ -121,6 +122,16 @@ pub(crate) fn handle_sse_stream(
                     cursor = head_seq;
                     stream.write_all(b"event: resync\ndata: {\"mode\":\"invalid_cursor\"}\n\n")?;
                     stream.flush()?;
+                }
+                WireErrorKind::InactiveWorkItem {
+                    active_work_item_id,
+                } => {
+                    let frame = format!(
+                        "event: inactive\ndata: {{\"active_work_item_id\":\"{active_work_item_id}\"}}\n\n"
+                    );
+                    stream.write_all(frame.as_bytes())?;
+                    stream.flush()?;
+                    break;
                 }
                 _ => break,
             },

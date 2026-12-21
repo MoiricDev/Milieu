@@ -1,4 +1,4 @@
-//! Unified-diff hunk parser and HTML emitter for Pocket Deck approval cards.
+//! Unified-diff hunk parser and HTML emitter for Milieu Workbench approval cards.
 
 use core::fmt::{self, Write as _};
 
@@ -75,7 +75,7 @@ pub(crate) fn render_diff_hunk_deck_html(
     wfmt(
         &mut out,
         format_args!(
-            "<div class=\"hx-hunk-deck\" data-hunk-deck=\"{turn_id}\" data-hunk-count=\"{total}\" data-hunk-idx=\"0\"><div class=\"hx-hunk-top\"><span class=\"b pt\">Swipeable Hunk Deck</span><span class=\"mut\">Tap line to steer · {total} hunk(s)</span></div>"
+            "<div class=\"hx-hunk-deck\" data-hunk-deck=\"{turn_id}\" data-hunk-count=\"{total}\" data-hunk-idx=\"0\"><div class=\"hx-hunk-top\"><span class=\"hx-hunk-title mono\">Diff Review</span><span class=\"meta mono num\">Tap line to steer · {total} hunk(s)</span></div>"
         ),
     );
     for (idx, hunk) in hunks.iter().enumerate() {
@@ -83,14 +83,14 @@ pub(crate) fn render_diff_hunk_deck_html(
         wfmt(
             &mut out,
             format_args!(
-                "<div class=\"hx-hunk-panel\" data-hunk-slide=\"{idx}\"{hidden}><div class=\"hx-hunk-hdr\"><span class=\"b\">"
+                "<div class=\"hx-hunk-slide\" data-hunk-slide=\"{idx}\"{hidden}><div class=\"hx-hunk-hdr\"><span class=\"hx-hunk-file mono\">"
             ),
         );
         push_html_escaped(&mut out, &hunk.file_path);
         wfmt(
             &mut out,
             format_args!(
-                "</span><span class=\"mut\">Hunk {}/{total} · +{} -{}</span></div><div class=\"hx-diff-scroll\"><table class=\"hx-diff-tbl\"><tbody>",
+                "</span><span class=\"meta mono num\">Hunk {}/{total} · +{} -{}</span></div><div class=\"hx-diff-scroll\"><table class=\"hx-diff-tbl\"><tbody>",
                 idx + 1,
                 hunk.additions,
                 hunk.deletions
@@ -133,7 +133,7 @@ pub(crate) fn render_diff_hunk_deck_html(
         wfmt(
             &mut out,
             format_args!(
-                "<div class=\"hx-hunk-nav\"><button type=\"button\" class=\"btn\" data-hunk-prev=\"1\">← Prev</button><span class=\"mut\" data-hunk-counter=\"1\">1 / {total}</span><button type=\"button\" class=\"btn\" data-hunk-next=\"1\">Next →</button></div>"
+                "<div class=\"hx-hunk-nav\"><button type=\"button\" class=\"btn\" data-hunk-prev=\"1\">← Prev</button><span class=\"meta mono num\" data-hunk-counter=\"1\">1 / {total}</span><button type=\"button\" class=\"btn\" data-hunk-next=\"1\">Next →</button></div>"
             ),
         );
     }

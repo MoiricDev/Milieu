@@ -27,6 +27,7 @@ use hexcore_protocol::{
     encode_request,
 };
 
+use crate::session_meta::SessionMetaStore;
 use crate::{GatewayError, validate_sun_path};
 
 pub(crate) struct DaemonConn {
@@ -135,6 +136,7 @@ pub(crate) struct DaemonHub {
     primary: Mutex<DaemonConn>,
     initial_client_id: String,
     initial_active_work_item_id: u128,
+    meta: SessionMetaStore,
 }
 
 impl DaemonHub {
@@ -147,7 +149,12 @@ impl DaemonHub {
             primary: Mutex::new(conn),
             initial_client_id,
             initial_active_work_item_id,
+            meta: SessionMetaStore::new(),
         })
+    }
+
+    pub(crate) fn meta(&self) -> &SessionMetaStore {
+        &self.meta
     }
 
     pub(crate) fn client_id(&self) -> &str {
