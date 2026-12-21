@@ -228,7 +228,7 @@ fn gateway_steer_forwards_client_id_and_surfaces_soft_interrupt_in_sse() {
     let event_json = data_line.expect("expected SoftInterrupt SSE data line");
     let ev = decode_event(&event_json).expect("decode SequencedEvent SSE");
     let mut proj = StreamProjection::new();
-    proj.on_hello("0123456789abcdef0123456789abcdef", 1, 0);
+    proj.on_hello("0123456789abcdef0123456789abcdef", 1);
     let _ = proj.apply_event(&ev).expect("apply soft interrupt");
     assert!(matches!(
         &ev.payload,
