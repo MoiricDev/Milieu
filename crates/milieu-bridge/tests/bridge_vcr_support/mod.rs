@@ -233,14 +233,31 @@ fn handle_client(
                     }
                 }
                 RequestOp::Snapshot { work_item_id } => {
-                    let in_flight = st.parked.as_ref().and_then(|ev| match &ev.payload {
-                        EventPayload::TurnParked { turn_id, .. } => Some(InFlightTurn {
-                            turn_id: *turn_id,
+                    let in_flight = match st.turn_status {
+                        TurnLifecycleStatus::Parked => {
+                            let turn_id = st
+                                .parked
+                                .as_ref()
+                                .and_then(|ev| match &ev.payload {
+                                    EventPayload::TurnParked { turn_id, .. } => Some(*turn_id),
+                                    _ => None,
+                                })
+                                .unwrap_or(10);
+                            Some(InFlightTurn {
+                                turn_id,
+                                text: String::new(),
+                                reasoning: None,
+                            })
+                        }
+                        TurnLifecycleStatus::Active => Some(InFlightTurn {
+                            turn_id: 10,
                             text: String::new(),
                             reasoning: None,
                         }),
-                        _ => None,
-                    });
+                        TurnLifecycleStatus::Idle
+                        | TurnLifecycleStatus::Sealed
+                        | TurnLifecycleStatus::Interrupted => None,
+                    };
                     ResponseEnvelope {
                         id: Some(req.id),
                         body: ResponseBody::Ok(ResponseResult::Snapshot {
