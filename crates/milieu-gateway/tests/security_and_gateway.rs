@@ -358,8 +358,9 @@ fn single_use_ticket_expiry_restart_replay_and_device_revocation() {
     );
     assert_eq!(after_revoke.status, 401);
 
-    // HTML error recovery on Accept: text/html, and 429 lockout after 5 failed exchanges.
-    for _ in 0..5 {
+    // HTML error recovery on Accept: text/html, and 429 lockout after 5 total failed exchanges
+    // (1 cross-boot failure above + 4 bad POSTs = 5; next attempt must return 429).
+    for _ in 0..4 {
         let bad = send_http(
             addr2,
             "POST /pair HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/html\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 14\r\nConnection: close\r\n\r\ncode=ZZZZ-ZZZZ",
