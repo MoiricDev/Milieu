@@ -55,7 +55,10 @@ pub fn render_markdown(input: &str, width: u16, theme: &TuiTheme) -> Vec<Line<'s
                 }
                 Tag::BlockQuote(_) => {
                     flush(&mut current, &mut lines);
-                    current.push(Span::styled("▎ ", theme.fg(theme.accent_primary, theme.bg_canvas)));
+                    current.push(Span::styled(
+                        "▎ ",
+                        theme.fg(theme.accent_primary, theme.bg_canvas),
+                    ));
                 }
                 _ => {}
             },
@@ -91,13 +94,19 @@ pub fn render_markdown(input: &str, width: u16, theme: &TuiTheme) -> Vec<Line<'s
                     }
                 } else {
                     if let Some(prefix) = list_prefix.take() {
-                        current.push(Span::styled(prefix, theme.fg(theme.accent_primary, theme.bg_canvas)));
+                        current.push(Span::styled(
+                            prefix,
+                            theme.fg(theme.accent_primary, theme.bg_canvas),
+                        ));
                     }
                     current.push(Span::styled(text.into_string(), style));
                 }
             }
             Event::SoftBreak => {
-                current.push(Span::styled(" ", style_stack.last().copied().unwrap_or(theme.canvas())));
+                current.push(Span::styled(
+                    " ",
+                    style_stack.last().copied().unwrap_or(theme.canvas()),
+                ));
             }
             Event::HardBreak => flush(&mut current, &mut lines),
             _ => {}

@@ -4,7 +4,9 @@ use crossterm::event::{Event as TerminalEvent, KeyCode, KeyEvent, KeyModifiers};
 
 use crate::bridge_driver::BridgeCommand;
 use crate::runs::RunsKeyOutcome;
-use crate::ui_state::{ActiveView, ComposerLane, FocusPane, InspectorTab, MilieuApp, TimelineEntry};
+use crate::ui_state::{
+    ActiveView, ComposerLane, FocusPane, InspectorTab, MilieuApp, TimelineEntry,
+};
 
 impl MilieuApp {
     /// Processes a crossterm terminal event (key or bracketed paste) for the active view.

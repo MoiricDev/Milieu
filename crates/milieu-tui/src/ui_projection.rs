@@ -203,8 +203,18 @@ impl MilieuApp {
     }
 
     fn apply_retract_from_projection(&mut self) {
-        self.timeline
-            .retain(|e| !matches!(e, TimelineEntry::Assistant { provisional: true, .. } | TimelineEntry::Reasoning { provisional: true, .. }));
+        self.timeline.retain(|e| {
+            !matches!(
+                e,
+                TimelineEntry::Assistant {
+                    provisional: true,
+                    ..
+                } | TimelineEntry::Reasoning {
+                    provisional: true,
+                    ..
+                }
+            )
+        });
         let tid = self.projection.active_turn_id().unwrap_or_else(|| 0);
         if !self.projection.provisional_reasoning().is_empty() {
             let txt = self.projection.provisional_reasoning().to_owned();

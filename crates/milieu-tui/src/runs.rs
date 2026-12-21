@@ -118,7 +118,10 @@ pub fn render_runs_overlay(
 
     let hdr = Line::from(vec![
         Span::styled(" ▎ ", theme.fg(theme.accent_primary, theme.bg_panel)),
-        Span::styled("Runs & Work Items", theme.bold(theme.fg_primary, theme.bg_panel)),
+        Span::styled(
+            "Runs & Work Items",
+            theme.bold(theme.fg_primary, theme.bg_panel),
+        ),
         Span::styled(" · read-only", theme.muted(theme.bg_panel)),
     ]);
     frame.render_widget(Paragraph::new(hdr).style(theme.panel()), chunks[0]);
@@ -129,7 +132,10 @@ pub fn render_runs_overlay(
             Span::styled(" Workflow  ", theme.muted(bg)),
             Span::styled(wf.workflow.clone(), theme.bold(theme.fg_primary, bg)),
             Span::styled(
-                format!(" ({}/{}) · turn {}", wf.completed_steps, wf.total_steps, wf.turn_id),
+                format!(
+                    " ({}/{}) · turn {}",
+                    wf.completed_steps, wf.total_steps, wf.turn_id
+                ),
                 theme.fg(theme.state_ok, bg),
             ),
         ]));

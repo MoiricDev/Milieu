@@ -93,7 +93,10 @@ pub(crate) fn render_inspector_pane(frame: &mut Frame<'_>, app: &MilieuApp, area
                 .take(8)
                 .collect();
             for (name, ms, running) in tools {
-                let dur = ms.map_or_else(|| String::from(if running { "…" } else { "—" }), |m| format!("{m}ms"));
+                let dur = ms.map_or_else(
+                    || String::from(if running { "…" } else { "—" }),
+                    |m| format!("{m}ms"),
+                );
                 let name_s = clip(name, usize::from(area.width).saturating_sub(10));
                 lines.push(Line::from(vec![
                     Span::styled(
@@ -233,7 +236,10 @@ fn render_entry(entry: &TimelineEntry, width: u16, t: &TuiTheme, out: &mut Vec<L
                 ("✓", t.state_ok)
             };
             let dur = duration_ms.map_or_else(String::new, |ms| format!("  {ms} ms"));
-            let target = clip(args_preview, usize::from(width).saturating_sub(tool_name.len() + 14));
+            let target = clip(
+                args_preview,
+                usize::from(width).saturating_sub(tool_name.len() + 14),
+            );
             out.push(Line::from(vec![
                 Span::styled(format!(" {glyph} "), t.fg(gcol, bg)),
                 Span::styled(tool_name.clone(), t.fg(t.fg_primary, bg)),
@@ -256,7 +262,10 @@ fn render_entry(entry: &TimelineEntry, width: u16, t: &TuiTheme, out: &mut Vec<L
         } => {
             let mut spans = vec![
                 Span::styled(" ◐ ", t.bold(t.state_warn, bg)),
-                Span::styled(format!("soft_interrupt {source} "), t.fg(t.accent_primary, bg)),
+                Span::styled(
+                    format!("soft_interrupt {source} "),
+                    t.fg(t.accent_primary, bg),
+                ),
             ];
             if let Some(cid) = client_id {
                 spans.push(Span::styled(format!("{cid} "), t.bold(t.fg_primary, bg)));
@@ -277,10 +286,22 @@ pub(crate) fn render_palette_overlay(frame: &mut Frame<'_>, app: &MilieuApp, are
             Span::styled(" ▎ ", t.fg(t.accent_primary, t.bg_elevated)),
             Span::styled(format!("Command › {}", app.palette_query), t.elevated()),
         ]),
-        Line::from(Span::styled("   theme   toggle obsidian / paper", t.muted(t.bg_elevated))),
-        Line::from(Span::styled("   runs    open read-only runs & sessions", t.muted(t.bg_elevated))),
-        Line::from(Span::styled("   steer   switch composer lane to steer", t.muted(t.bg_elevated))),
-        Line::from(Span::styled("   esc     close palette", t.muted(t.bg_elevated))),
+        Line::from(Span::styled(
+            "   theme   toggle obsidian / paper",
+            t.muted(t.bg_elevated),
+        )),
+        Line::from(Span::styled(
+            "   runs    open read-only runs & sessions",
+            t.muted(t.bg_elevated),
+        )),
+        Line::from(Span::styled(
+            "   steer   switch composer lane to steer",
+            t.muted(t.bg_elevated),
+        )),
+        Line::from(Span::styled(
+            "   esc     close palette",
+            t.muted(t.bg_elevated),
+        )),
     ];
     frame.render_widget(Paragraph::new(lines).style(t.elevated()), rect);
 }

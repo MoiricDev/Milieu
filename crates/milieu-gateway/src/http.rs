@@ -263,9 +263,7 @@ pub(crate) fn decode_form_value(raw: &str) -> String {
         match bytes[i] {
             b'+' => out.push(b' '),
             b'%' if i + 2 < bytes.len() => {
-                if let Ok(val) =
-                    u8::from_str_radix(&raw[i + 1..i + 3], 16)
-                {
+                if let Ok(val) = u8::from_str_radix(&raw[i + 1..i + 3], 16) {
                     out.push(val);
                     i += 2;
                 } else {

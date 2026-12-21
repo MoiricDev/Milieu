@@ -107,7 +107,9 @@ pub fn spawn_in_process_bridge(cfg: BridgeConfig) -> Result<InProcessBridgeHandl
     let (evt_tx, evt_rx) = mpsc::channel();
 
     if evt_tx
-        .send(BridgeEvent::SnapshotSynced(Box::new(bridge.projection().clone())))
+        .send(BridgeEvent::SnapshotSynced(Box::new(
+            bridge.projection().clone(),
+        )))
         .is_err()
     {}
 
@@ -214,7 +216,9 @@ async fn handle_command(
         BridgeCommand::SwitchSession { target } => match bridge.switch_session(&target).await {
             Ok(()) => {
                 if evt_tx
-                    .send(BridgeEvent::SnapshotSynced(Box::new(bridge.projection().clone())))
+                    .send(BridgeEvent::SnapshotSynced(Box::new(
+                        bridge.projection().clone(),
+                    )))
                     .is_err()
                 {}
             }
@@ -228,7 +232,9 @@ async fn handle_command(
         BridgeCommand::SyncSnapshot => match bridge.sync_snapshot().await {
             Ok(()) => {
                 if evt_tx
-                    .send(BridgeEvent::SnapshotSynced(Box::new(bridge.projection().clone())))
+                    .send(BridgeEvent::SnapshotSynced(Box::new(
+                        bridge.projection().clone(),
+                    )))
                     .is_err()
                 {}
             }
