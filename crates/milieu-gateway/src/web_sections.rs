@@ -4,16 +4,17 @@ use hexcore_protocol::json::Json;
 use milieu_core::classify_tool_scope;
 
 use crate::diff_deck::{push_html_escaped, render_diff_hunk_deck_html, wfmt};
+use crate::web_settings::push_settings_controls_html;
 
 pub(crate) fn push_head(html: &mut String, title: &str) {
     html.push_str(
         "<head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content\">\
 <meta name=\"theme-color\" content=\"#0F1012\">\
-<link rel=\"manifest\" href=\"/manifest.webmanifest\">\
-<link rel=\"icon\" href=\"/icon.svg\" type=\"image/svg+xml\">\
-<link rel=\"stylesheet\" href=\"/tokens.css\">\
-<link rel=\"stylesheet\" href=\"/app.css\"><title>",
+<link rel=\"manifest\" href=\"/manifest.webmanifest?v=5\">\
+<link rel=\"icon\" href=\"/icon.svg?v=5\" type=\"image/svg+xml\">\
+<link rel=\"stylesheet\" href=\"/tokens.css?v=5\">\
+<link rel=\"stylesheet\" href=\"/app.css?v=5\"><title>",
     );
     push_html_escaped(html, title);
     html.push_str("</title></head>");
@@ -48,7 +49,8 @@ pub(crate) fn push_topbar(html: &mut String, wid: u128, turn_status: &str, is_ho
 <button type=\"button\" class=\"btn-icon wb-mobile-only\" data-open-dialog=\"dlg-sessions\" aria-label=\"Open sessions\">\
 <svg width=\"15\" height=\"15\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"square\" aria-hidden=\"true\"><path d=\"M2 4h12M2 8h12M2 12h8\"/></svg>\
 </button>\
-<button type=\"button\" class=\"btn-ghost meta mono\" data-theme-toggle=\"1\" aria-label=\"Toggle theme\">Obsidian</button>\
+<button type=\"button\" class=\"btn-ghost meta mono\" data-open-dialog=\"dlg-settings\" aria-label=\"Open settings\">Settings</button>\
+<button type=\"button\" class=\"btn-ghost meta mono wb-desktop-only\" data-theme-toggle=\"1\" aria-label=\"Toggle theme\">Obsidian</button>\
 <button type=\"button\" class=\"kbd wb-desktop-only\" data-open-dialog=\"dlg-palette\" aria-label=\"Open command palette\">^K</button>\
 </div></header>",
     );
@@ -66,6 +68,11 @@ pub(crate) fn push_stage(
     } else {
         "<span id=\"wb-park-badge\" class=\"badge badge-ok mono\">Ready</span>"
     };
+    let stop_hidden = if turn_status == "active" {
+        ""
+    } else {
+        " hidden"
+    };
     wfmt(
         html,
         format_args!(
@@ -77,26 +84,28 @@ pub(crate) fn push_stage(
     if !push_snapshot_records(html, snap) {
         html.push_str(
             "<div class=\"wb-empty\"><h1 class=\"wb-empty-title\">New Session</h1>\
-<p class=\"meta\">Submit a prompt or open command palette (<code>^K</code>).</p></div>",
+<p class=\"meta\">Submit a prompt or open Settings / palette (<code>^K</code>).</p></div>",
         );
     }
-    html.push_str(
-        "</div><div id=\"wb-diff-view\" class=\"wb-scroll wb-stream\" hidden></div>\
+    wfmt(
+        html,
+        format_args!(
+            "</div><div id=\"wb-diff-view\" class=\"wb-scroll wb-stream\" hidden></div>\
 <form id=\"wb-composer\" class=\"wb-composer\">\
-<div class=\"wb-composer-meta wb-desktop-only\">\
+<div class=\"wb-composer-meta\">\
 <div class=\"wb-lanes\"><span class=\"meta\">Lane</span>\
 <button type=\"button\" class=\"lane-btn is-active mono\" data-lane=\"immediate\">immediate</button>\
 <button type=\"button\" class=\"lane-btn mono\" data-lane=\"steer\">steer</button>\
 <button type=\"button\" class=\"lane-btn mono\" data-lane=\"followup\">follow-up</button></div>\
-<button type=\"button\" class=\"btn-ghost meta mono\" data-open-dialog=\"dlg-palette\">@file · /cmd</button>\
+<button type=\"button\" class=\"btn-ghost meta mono wb-desktop-only\" data-open-dialog=\"dlg-palette\">@file · /cmd</button>\
 </div>\
 <div id=\"wb-steer-anchor\" class=\"banner banner-warn\" hidden><span class=\"mono meta\" id=\"wb-steer-anchor-txt\"></span><button type=\"button\" class=\"btn-ghost\" data-clear-anchor=\"1\" aria-label=\"Clear anchor\">✕</button></div>\
-<div id=\"wb-error-banner\" class=\"banner banner-err\" hidden><span class=\"mono meta\" id=\"wb-error-txt\"></span><button type=\"button\" class=\"btn-ghost\" data-clear-error=\"1\" aria-label=\"Dismiss error\">✕</button></div>\
 <div class=\"wb-composer-row\">\
 <textarea id=\"wb-input\" class=\"input wb-input\" rows=\"1\" aria-label=\"Prompt\" placeholder=\"Message session, @file, or /cmd…\"></textarea>\
-<button type=\"button\" id=\"wb-stop-btn\" class=\"btn wb-desktop-only\" aria-label=\"Stop active turn\">Stop</button>\
+<button type=\"button\" id=\"wb-stop-btn\" class=\"btn btn-err\"{stop_hidden} aria-label=\"Stop active turn\">Stop</button>\
 <button type=\"submit\" id=\"wb-send-btn\" class=\"btn btn-accent\" aria-label=\"Send\">Send</button>\
-</div></form></main>",
+</div></form></main>"
+        ),
     );
 }
 
@@ -120,7 +129,7 @@ pub(crate) fn push_inspector(
 <button type=\"button\" role=\"tab\" class=\"wb-tab is-active\" data-itab=\"trace\" aria-selected=\"true\">Trace</button>\
 <button type=\"button\" role=\"tab\" class=\"wb-tab\" data-itab=\"evidence\" aria-selected=\"false\">Evidence</button>\
 <button type=\"button\" role=\"tab\" class=\"wb-tab\" data-itab=\"runs\" aria-selected=\"false\">Runs</button>\
-<button type=\"button\" role=\"tab\" class=\"wb-tab\" data-itab=\"controls\" aria-selected=\"false\">Controls</button>\
+<button type=\"button\" role=\"tab\" class=\"wb-tab\" data-itab=\"settings\" aria-selected=\"false\">Settings</button>\
 </div>\
 <div id=\"wb-insp-body\" class=\"wb-scroll wb-insp-body\">\
 <div class=\"kv-list\" data-ipanel=\"trace\">\
@@ -143,39 +152,47 @@ pub(crate) fn push_inspector(
 <div class=\"kv-row\"><span class=\"meta\">Cookie policy</span><span class=\"mono\">SameSite=Lax</span></div>\
 </div>\
 <div class=\"kv-list\" data-ipanel=\"runs\" hidden><div id=\"wb-runs-list\" class=\"kv-list\"><span class=\"meta\">No runs yet.</span></div></div>\
-<div class=\"kv-list\" data-ipanel=\"controls\" hidden>\
-<div class=\"kv-row\"><span class=\"meta\">Theme</span><button type=\"button\" class=\"btn\" data-theme-toggle=\"1\">Toggle</button></div>\
-<div class=\"kv-row\"><span class=\"meta\">Palette</span><button type=\"button\" class=\"btn\" data-open-dialog=\"dlg-palette\">Open ^K</button></div>\
-</div></div></aside>",
+<div class=\"kv-list\" data-ipanel=\"settings\" hidden>",
     );
+    push_settings_controls_html(html, "wb-set", is_home);
+    html.push_str("</div></div></aside>");
 }
 
-pub(crate) fn push_mobile_nav_and_dialogs(html: &mut String, turn_status: &str) {
+pub(crate) fn push_mobile_nav_and_dialogs(html: &mut String, turn_status: &str, is_home: bool) {
     let diff_dot = if turn_status == "parked" {
         "<span id=\"wb-diff-dot\" class=\"led led-warn nav-dot\"></span>"
     } else {
         "<span id=\"wb-diff-dot\" class=\"led led-warn nav-dot\" hidden></span>"
     };
+    let home_cls = if is_home { " is-active" } else { "" };
+    let stream_cls = if is_home { "" } else { " is-active" };
     wfmt(
         html,
         format_args!(
             "<nav class=\"wb-bottom-nav wb-mobile-only\" aria-label=\"Navigation\">\
-<button type=\"button\" class=\"wb-bnav is-active\" data-mtab=\"stream\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"square\" aria-hidden=\"true\"><path d=\"M2 4h12M2 8h9M2 12h6\"/></svg><span>Stream</span></button>\
+<a href=\"/\" class=\"wb-bnav{home_cls}\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"square\" aria-hidden=\"true\"><path d=\"M2 7.5L8 2l6 5.5V14H9.5v-4h-3v4H2z\"/></svg><span>Home</span></a>\
+<button type=\"button\" class=\"wb-bnav{stream_cls}\" data-mtab=\"stream\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"square\" aria-hidden=\"true\"><path d=\"M2 4h12M2 8h9M2 12h6\"/></svg><span>Stream</span></button>\
 <button type=\"button\" class=\"wb-bnav\" data-mtab=\"diff\"><span class=\"bnav-icon\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"square\" aria-hidden=\"true\"><path d=\"M5 3v6M2 6h6M8 12h6\"/></svg>{diff_dot}</span><span>Diff</span></button>\
 <button type=\"button\" class=\"wb-bnav\" data-open-dialog=\"dlg-inspector\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"square\" aria-hidden=\"true\"><path d=\"M2 10h3l2-5 2 8 2-3h3\"/></svg><span>Trace</span></button>\
-<button type=\"button\" class=\"wb-bnav\" data-open-dialog=\"dlg-runs\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"square\" aria-hidden=\"true\"><rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\"/><path d=\"M6.5 5.5l4 2.5-4 2.5z\"/></svg><span>Runs</span></button>\
-<button type=\"button\" class=\"wb-bnav\" data-open-dialog=\"dlg-palette\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"square\" aria-hidden=\"true\"><path d=\"M4 5l3 3-3 3M8.5 11H12\"/></svg><span>Cmd</span></button>\
+<button type=\"button\" class=\"wb-bnav\" data-open-dialog=\"dlg-settings\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"square\" aria-hidden=\"true\"><circle cx=\"8\" cy=\"8\" r=\"2.5\"/><path d=\"M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2\"/></svg><span>Settings</span></button>\
 </nav>\
 <dialog id=\"dlg-sessions\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Sessions\"><div class=\"wb-sheet-hdr\"><span class=\"wb-sheet-title\">Sessions</span><div class=\"wb-sheet-actions\"><button type=\"button\" class=\"btn-ghost meta mono\" data-new-session=\"1\">+ New</button><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-sessions\" aria-label=\"Close\">✕</button></div></div><div id=\"wb-mobile-sessions\" class=\"wb-sheet-body\"><span class=\"meta\">No sessions yet.</span></div></dialog>\
 <dialog id=\"dlg-inspector\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Trace\"><div class=\"wb-sheet-hdr\"><span class=\"wb-sheet-title\">Trace &amp; Evidence</span><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-inspector\" aria-label=\"Close\">✕</button></div><div id=\"wb-mobile-trace\" class=\"wb-sheet-body\"></div></dialog>\
 <dialog id=\"dlg-runs\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Runs\"><div class=\"wb-sheet-hdr\"><span class=\"wb-sheet-title\">Runs</span><div class=\"wb-sheet-actions\"><button type=\"button\" class=\"btn-ghost meta mono\" data-new-session=\"1\">+ New</button><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-runs\" aria-label=\"Close\">✕</button></div></div><div id=\"wb-mobile-runs\" class=\"wb-sheet-body\"><span class=\"meta\">No runs yet.</span></div></dialog>\
-<dialog id=\"dlg-palette\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Command palette\"><div class=\"wb-sheet-hdr\"><input id=\"wb-palette-in\" type=\"text\" class=\"input wb-palette-in\" placeholder=\"Filter /cmd or @file…\"><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-palette\" aria-label=\"Close\">✕</button></div><div id=\"wb-palette-list\" class=\"wb-sheet-body\"></div></dialog>"
+<dialog id=\"dlg-settings\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Settings\"><div class=\"wb-sheet-hdr\"><span class=\"wb-sheet-title\">Settings</span><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-settings\" aria-label=\"Close\">✕</button></div><div id=\"wb-settings-body\" class=\"wb-sheet-body\">"
         ),
+    );
+    push_settings_controls_html(html, "wb-mset", is_home);
+    html.push_str(
+        "</div></dialog>\
+<dialog id=\"dlg-palette\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Command palette\"><div class=\"wb-sheet-hdr\"><input id=\"wb-palette-in\" type=\"text\" class=\"input wb-palette-in\" placeholder=\"Filter /cmd or @file…\"><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-palette\" aria-label=\"Close\">✕</button></div><div id=\"wb-palette-list\" class=\"wb-sheet-body\"></div></dialog>",
     );
 }
 
 fn push_snapshot_records(html: &mut String, snap: Option<&Json>) -> bool {
-    let Some(doc) = snap else { return false };
+    let Some(doc) = snap else {
+        return false;
+    };
     let mut any = false;
     if let Some(records) = doc.field("visible_records").and_then(Json::as_array) {
         for rec in records {
