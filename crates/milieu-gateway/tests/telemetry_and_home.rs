@@ -511,14 +511,21 @@ fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
             "data-theme-set=\"warm-light\"",
             "data-compact-zone2",
             "data-undo-turn",
-            "/theme.js?v=11",
-            "?v=11",
+            "Profile &amp; Reasoning",
+            "aria-label=\"Profile\"",
+            "data-trace-field=\"profile\"",
+            "/theme.js?v=12",
+            "?v=12",
         ] {
             assert!(html.contains(needle), "{path} missing `{needle}`");
         }
         assert!(
-            !html.contains("?v=10"),
-            "{path} must not reference stale ?v=10 assets"
+            !html.contains("?v=11") && !html.contains("?v=10"),
+            "{path} must not reference stale ?v=11/?v=10 assets"
+        );
+        assert!(
+            !html.contains("Model &amp; Reasoning"),
+            "{path} must replace raw Model & Reasoning header with Profile & Reasoning"
         );
         assert!(
             !html.contains("/pocket.js"),
@@ -556,8 +563,8 @@ fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
 
     let sw = include_str!("../assets/sw.js");
     assert!(
-        sw.contains("milieu-workbench-v11") && !sw.contains("milieu-workbench-v10"),
-        "sw.js cache version must be milieu-workbench-v11"
+        sw.contains("milieu-workbench-v12") && !sw.contains("milieu-workbench-v11"),
+        "sw.js cache version must be milieu-workbench-v12"
     );
     assert!(
         sw.contains("/ui_machine.js")

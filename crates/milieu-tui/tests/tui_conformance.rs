@@ -1017,3 +1017,79 @@ fn in_process_resolve_park_and_cli_approve_switches_inactive_work_item() {
         st.resolved_parks
     );
 }
+
+#[test]
+fn tui_renders_system_profiles_and_route_evidence_within_border_budget() {
+    let mut app = MilieuApp::new();
+    // Default profile is `runner` with zero raw vendor model paths.
+    assert_eq!(app.ui_state().profile_label, "runner");
+
+    // Apply session list carrying legacy raw vendor ID -> must normalize to `runner`.
+    app.set_work_items(vec![WorkItemView {
+        work_item_id: String::from("1"),
+        name: String::from("default"),
+        model_id: String::from("accounts/fireworks/models/deepseek-v4p1-flash-1017"),
+        active: true,
+        turn_status: String::from("idle"),
+    }]);
+    assert_eq!(app.ui_state().profile_label, "runner");
+
+    // Apply switch_model ControlApplied to `tandem` and publish `profile · tandem` route evidence.
+    app.apply_protocol_event(&SequencedEvent {
+        seq: 1,
+        work_item_id: 1,
+        payload: EventPayload::ControlApplied {
+            ok: true,
+            command: ControlCommand::SwitchModel {
+                model_id: String::from("tandem"),
+            },
+            active_session: String::from("default"),
+            sessions: vec![String::from("default")],
+            session_cards: vec![],
+            summary: String::from("Switched active profile to `tandem`"),
+            zone2_pct: None,
+            reasoning_effort: None,
+            active_work_item_id: 1,
+        },
+    });
+    app.apply_protocol_event(&SequencedEvent {
+        seq: 2,
+        work_item_id: 1,
+        payload: EventPayload::EvidencePublished {
+            turn_id: 1,
+            title: String::from("profile · tandem"),
+            summary: String::from(
+                "plan=glm-5p3-flash(low, 240 tok) · runner=deepseek-v4p1-flash-1214 · kv_hit=96%",
+            ),
+            artifact_ref: None,
+            admission: EvidenceAdmission::Checked,
+            exit: None,
+        },
+    });
+    assert_eq!(app.ui_state().profile_label, "tandem");
+
+    for (w, h) in [(80u16, 24u16), (120u16, 40u16)] {
+        let buf = render_buffer(&app, w, h);
+        let rendered = buffer_text(&buf);
+        assert!(
+            rendered.contains("tandem"),
+            "TUI {w}x{h} must render active profile `tandem`:\n{rendered}"
+        );
+        assert!(
+            !rendered.contains("accounts/fireworks/"),
+            "TUI {w}x{h} must never leak raw vendor paths:\n{rendered}"
+        );
+        let borders = border_cell_count(&rendered);
+        let ratio = (borders as f64) / f64::from(u32::from(w) * u32::from(h));
+        assert!(
+            ratio < 0.15,
+            "TUI {w}x{h} border ratio {ratio:.3} must stay < 0.15"
+        );
+        if w >= 100 {
+            assert!(
+                rendered.contains("profile") && rendered.contains("kv_hit=96%"),
+                "TUI 120x40 Trace inspector must surface active profile and route receipt:\n{rendered}"
+            );
+        }
+    }
+}
