@@ -20,6 +20,7 @@ futures.workspace = true
 hexcore-protocol.workspace = true
 milieu-bridge.workspace = true
 milieu-core.workspace = true
+milieu-gateway.workspace = true
 nix.workspace = true
 pulldown-cmark.workspace = true
 ratatui.workspace = true
