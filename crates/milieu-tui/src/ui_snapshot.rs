@@ -8,6 +8,7 @@ use crate::bridge_driver::BridgeCommand;
 use crate::runs::WorkItemView;
 use crate::ui_state::{
     ActiveView, ArchivedBlock, EvidenceItemView, MAX_EVIDENCE_ITEMS, MilieuApp, TimelineEntry,
+    normalize_profile_slug,
 };
 
 impl MilieuApp {
@@ -188,6 +189,10 @@ impl MilieuApp {
 
     pub fn set_work_items(&mut self, items: Vec<WorkItemView>) {
         let active_idx = items.iter().position(|w| w.active);
+        if let Some(idx) = active_idx {
+            self.ui_state.profile_label =
+                String::from(normalize_profile_slug(&items[idx].model_id));
+        }
         self.runs_view.work_items = items;
         if let Some(idx) = active_idx {
             self.runs_view.selected_work_item = idx;

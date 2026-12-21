@@ -1,11 +1,13 @@
 //! Direct typed `hexcore-protocol` projection helpers for [`MilieuApp`].
 
-use hexcore_protocol::{EventPayload, SequencedEvent, TurnLifecycleStatus, WorkflowStepState};
+use hexcore_protocol::{
+    ControlCommand, EventPayload, SequencedEvent, TurnLifecycleStatus, WorkflowStepState,
+};
 use milieu_core::ProjectionStepOutcome;
 
 use crate::bridge_driver::{BridgeCommand, BridgeEvent, InProcessBridgeHandle};
 use crate::runs::{WorkflowRunView, WorkflowStepView};
-use crate::ui_state::{ActiveView, MilieuApp, TimelineEntry};
+use crate::ui_state::{ActiveView, MilieuApp, TimelineEntry, normalize_profile_slug};
 
 impl MilieuApp {
     /// Attaches a typed [`InProcessBridgeHandle`] to receive events and send commands.
@@ -176,6 +178,13 @@ impl MilieuApp {
                     output_preview,
                     trunc,
                 );
+            }
+            EventPayload::ControlApplied {
+                ok: true,
+                command: ControlCommand::SwitchModel { model_id },
+                ..
+            } => {
+                self.ui_state.profile_label = String::from(normalize_profile_slug(model_id));
             }
             _ => {}
         }

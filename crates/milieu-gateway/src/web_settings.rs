@@ -6,6 +6,25 @@ use crate::web_meta::SessionRenderMeta;
 const REASONING_OPTS: &[&str] = &["auto", "none", "low", "medium", "high", "xhigh", "max"];
 const POSTURE_OPTS: &[&str] = &["ask-edits", "read-only", "auto-workspace", "no-bars"];
 
+pub(crate) fn normalize_profile_slug(raw: &str) -> &'static str {
+    let t = raw.trim();
+    if t.eq_ignore_ascii_case("tandem") {
+        "tandem"
+    } else if t.eq_ignore_ascii_case("arbiter") {
+        "arbiter"
+    } else {
+        "runner"
+    }
+}
+
+pub(crate) fn profile_display_label(slug: &str) -> &'static str {
+    match normalize_profile_slug(slug) {
+        "tandem" => "Tandem · Pooled Runner + Synthesis",
+        "arbiter" => "Arbiter · Cross-Family Verification",
+        _ => "Runner · Fast Sticky Execution",
+    }
+}
+
 /// Renders the shared Settings controls used in both the Desktop Inspector `Settings` tab
 /// and the Mobile/Tablet `#dlg-settings` sheet without duplicating element IDs.
 pub(crate) fn push_settings_controls_html(
@@ -20,21 +39,18 @@ pub(crate) fn push_settings_controls_html(
         format_args!(
             "<div class=\"wb-settings-form\" data-settings-root=\"{id_prefix}\">\
 <div class=\"setting-sec\">\
-<div class=\"setting-hdr meta\">Model &amp; Reasoning · {scope_txt}</div>\
-<label class=\"setting-row\"><span class=\"meta\">Model</span>\
-<select class=\"input setting-select mono\" data-setting=\"model\" id=\"{id_prefix}-model\" aria-label=\"Model\">"
+<div class=\"setting-hdr meta\">Profile &amp; Reasoning · {scope_txt}</div>\
+<label class=\"setting-row\"><span class=\"meta\">Profile</span>\
+<select class=\"input setting-select mono\" data-setting=\"model\" id=\"{id_prefix}-model\" aria-label=\"Profile\">"
         ),
     );
-    if meta.model_id.is_empty() {
-        html.push_str("<option value=\"\">Loading models…</option>");
-    } else {
-        let short = meta.model_id.rsplit('/').next().unwrap_or(&meta.model_id);
-        html.push_str("<option value=\"");
-        push_html_escaped(html, &meta.model_id);
-        html.push_str("\" selected>");
-        push_html_escaped(html, short);
-        html.push_str("</option>");
-    }
+    let slug = normalize_profile_slug(&meta.model_id);
+    let label = profile_display_label(slug);
+    html.push_str("<option value=\"");
+    push_html_escaped(html, slug);
+    html.push_str("\" selected>");
+    push_html_escaped(html, label);
+    html.push_str("</option>");
     wfmt(
         html,
         format_args!(
