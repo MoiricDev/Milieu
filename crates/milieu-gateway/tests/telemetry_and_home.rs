@@ -107,6 +107,14 @@ fn app_css_enforces_hidden_attribute_rule() {
         !sw.contains("milieu-workbench-v2"),
         "sw.js cache version must be bumped past milieu-workbench-v2"
     );
+    let mobile_css = css
+        .split("@media (max-width: 767px)")
+        .nth(1)
+        .expect("app.css must define @media (max-width: 767px)");
+    assert!(
+        mobile_css.contains(".wb-rail, .wb-inspector") && mobile_css.contains("display: none"),
+        "mobile media query must hide .wb-rail and .wb-inspector so panes do not stack on phones"
+    );
 }
 
 #[test]
@@ -455,7 +463,7 @@ fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
     assert_eq!(swj["ok"], true);
     assert_eq!(swj["work_item_id"], "1");
 
-    // Both Home and Session HTML expose global error banner, Settings dialog, controls, and ?v=5.
+    // Both Home and Session HTML expose global error banner, Settings dialog, controls, and ?v=6.
     for path in ["/", "/?work_item_id=1"] {
         let resp = send_http(
             addr,
@@ -474,7 +482,7 @@ fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
             "data-setting=\"posture\"",
             "data-compact-zone2",
             "data-undo-turn",
-            "?v=5",
+            "?v=6",
         ] {
             assert!(html.contains(needle), "{path} missing `{needle}`");
         }
@@ -497,8 +505,8 @@ fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
 
     let sw = include_str!("../assets/sw.js");
     assert!(
-        !sw.contains("milieu-workbench-v4"),
-        "sw.js cache version must be bumped past milieu-workbench-v4"
+        !sw.contains("milieu-workbench-v4") && !sw.contains("milieu-workbench-v5"),
+        "sw.js cache version must be bumped past milieu-workbench-v5"
     );
     assert!(
         sw.contains("/ui_machine.js"),
