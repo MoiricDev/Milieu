@@ -1,7 +1,7 @@
 //! Unit tests for `ui_discipline` and `trust::matches_any` wildcards.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::trust::matches_any;
 use crate::ui_discipline::check_ui_discipline;
@@ -14,7 +14,7 @@ fn temp_dir(label: &str) -> PathBuf {
     p
 }
 
-fn seed_valid_tree(root: &PathBuf) {
+fn seed_valid_tree(root: &Path) {
     fs::create_dir_all(root.join("crates/milieu-gateway/assets")).expect("mkdir assets");
     fs::create_dir_all(root.join("crates/milieu-gateway/src")).expect("mkdir gw src");
     fs::create_dir_all(root.join("crates/milieu-tui/src")).expect("mkdir tui src");
