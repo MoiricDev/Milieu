@@ -55,6 +55,16 @@
     document.querySelectorAll('[data-theme-toggle]').forEach(function (b) {
       b.textContent = state.theme === 'dark' ? 'Obsidian' : 'Paper';
     });
+    document.querySelectorAll('[data-theme-set]').forEach(function (b) {
+      var on = b.getAttribute('data-theme-set') === state.theme;
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    var metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      var panelBg = getComputedStyle(root).getPropertyValue('--bg-panel').trim();
+      if (panelBg) metaTheme.setAttribute('content', panelBg);
+    }
     if (errorBar && errorTxt) {
       errorTxt.textContent = state.error;
       errorBar.hidden = !state.error;
@@ -152,9 +162,15 @@
     while ((m = re.exec(text)) !== null) {
       if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
       var tok = m[0];
-      var el = document.createElement(tok.startsWith('**') ? 'strong' : 'code');
-      el.textContent = tok.startsWith('**') ? tok.slice(2, -2) : tok.slice(1, -1);
-      parent.appendChild(el);
+      if (tok.startsWith('**')) {
+        var strong = document.createElement('strong');
+        appendInlineMd(strong, tok.slice(2, -2));
+        parent.appendChild(strong);
+      } else {
+        var code = document.createElement('code');
+        code.textContent = tok.slice(1, -1);
+        parent.appendChild(code);
+      }
       last = re.lastIndex;
     }
     if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
@@ -601,6 +617,8 @@
     if (!t) return;
     if (t.hasAttribute('data-theme-toggle')) {
       dispatch({ type: 'SET_THEME', theme: state.theme === 'dark' ? 'warm-light' : 'dark' });
+    } else if (t.hasAttribute('data-theme-set')) {
+      dispatch({ type: 'SET_THEME', theme: t.getAttribute('data-theme-set') });
     } else if (t.hasAttribute('data-new-session')) {
       createNewSession();
     } else if (t.hasAttribute('data-clear-error')) {
