@@ -98,7 +98,7 @@ fn concurrent_two_client_park_approval_has_exact_single_winner() {
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();
 
-        let digest_bytes: [u8; 32] = hexcore_protocol::confirm_prompt_digest(
+        let digest_hex = confirm_prompt_digest_hex(
             "rule-fs",
             "patch_apply",
             r#"{"path":"src/lib.rs"}"#,
@@ -114,7 +114,7 @@ fn concurrent_two_client_park_approval_has_exact_single_winner() {
                         turn_id: 1,
                         expected_seq: 5,
                         approved: true,
-                        approved_digest: Some(digest_bytes),
+                        approved_digest: Some(digest_hex),
                         scope: Some(hexcore_protocol::ApprovalScope::Once),
                         note: None,
                     },

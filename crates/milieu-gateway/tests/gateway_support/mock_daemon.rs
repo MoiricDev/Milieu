@@ -177,7 +177,7 @@ pub(super) fn handle_client(
                             seq,
                             work_item_id: 1,
                             payload: EventPayload::SoftInterrupt {
-                                source: SoftInterruptSource::SurfaceClient,
+                                source: SoftInterruptSource::UserSteer,
                                 client_id: Some(client_id.clone()),
                                 note: text,
                             },
