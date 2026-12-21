@@ -732,7 +732,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 [[package]]
 name = "hexcore-protocol"
 version = "0.1.0"
-source = "git+https://github.com/MoiricDev/HexCore.git?rev=fdb9dca01f54d3dcd72d3c0dcf08a206d377d9c8#fdb9dca01f54d3dcd72d3c0dcf08a206d377d9c8"
+source = "git+https://github.com/MoiricDev/HexCore.git?rev=eeb092cfdd9b5581469a5c5d8e62209bc32b8024#eeb092cfdd9b5581469a5c5d8e62209bc32b8024"
 
 [[package]]
 name = "ident_case"

@@ -24,7 +24,7 @@ version = "0.1.0"
 unsafe_code = "deny"
 
 [workspace.dependencies]
-hexcore-protocol = { git = "https://github.com/MoiricDev/HexCore.git", rev = "fdb9dca01f54d3dcd72d3c0dcf08a206d377d9c8" }
+hexcore-protocol = { git = "https://github.com/MoiricDev/HexCore.git", rev = "eeb092cfdd9b5581469a5c5d8e62209bc32b8024" }
 milieu-core = { path = "crates/milieu-core" }
 milieu-bridge = { path = "crates/milieu-bridge" }
 milieu-tui = { path = "crates/milieu-tui" }
