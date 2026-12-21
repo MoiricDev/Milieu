@@ -397,6 +397,22 @@ fn app_js_handles_flat_sse_streaming_events_and_sw_bumped() {
         !sw.contains("milieu-workbench-v3"),
         "sw.js cache version must be bumped past milieu-workbench-v3"
     );
+    for needle in [
+        "md-table-wrap",
+        "md-h",
+        "createElement('ol')",
+        "createElement('em')",
+    ] {
+        assert!(
+            js.contains(needle),
+            "app.js missing safe-DOM Markdown feature `{needle}`"
+        );
+    }
+    let css = include_str!("../assets/app.css");
+    assert!(
+        css.contains(".md-table-wrap") && css.contains("overflow-x: auto"),
+        "app.css must wrap Markdown tables with overflow-x: auto for mobile"
+    );
 }
 
 #[test]
@@ -473,7 +489,7 @@ fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
     assert_eq!(swj["ok"], true);
     assert_eq!(swj["work_item_id"], "1");
 
-    // Both Home and Session HTML expose global error banner, Settings dialog, controls, and ?v=7.
+    // Both Home and Session HTML expose global error banner, Settings dialog, controls, and ?v=8.
     for path in ["/", "/?work_item_id=1"] {
         let resp = send_http(
             addr,
@@ -494,7 +510,7 @@ fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
             "data-theme-set=\"warm-light\"",
             "data-compact-zone2",
             "data-undo-turn",
-            "?v=7",
+            "?v=8",
         ] {
             assert!(html.contains(needle), "{path} missing `{needle}`");
         }
@@ -532,8 +548,9 @@ fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
     assert!(
         !sw.contains("milieu-workbench-v4")
             && !sw.contains("milieu-workbench-v5")
-            && !sw.contains("milieu-workbench-v6"),
-        "sw.js cache version must be bumped past milieu-workbench-v6"
+            && !sw.contains("milieu-workbench-v6")
+            && !sw.contains("milieu-workbench-v7"),
+        "sw.js cache version must be bumped past milieu-workbench-v7"
     );
     assert!(
         sw.contains("/ui_machine.js"),
