@@ -19,7 +19,7 @@ use hexcore_protocol::{
     ApprovalPayload, ApprovalScope, EventPayload, SequencedEvent, SubmissionKind,
     confirm_prompt_digest_hex,
 };
-use milieu_bridge::vcr::{ArtifactKind, CassetteKey, VcrConfig, VcrMode, VcrStore};
+use milieu_bridge::vcr::{CassetteKey, VcrConfig, VcrMode, VcrStore};
 use milieu_bridge::{BridgeConfig, BridgeError, MAX_SUN_PATH_BYTES};
 use milieu_core::{StreamProjection, translate_hexcore_event_to_tau};
 use milieu_tui::{
@@ -341,7 +341,7 @@ fn approval_overlay_renders_diff_verifies_digest_gates_session_scope_and_handles
         target_path: Some(String::from("src/lib.rs")),
         unified_diff: None,
         command_preview: None,
-        digest: [0x11; 32],
+        digest: String::new(),
     };
     let mut projection = StreamProjection::new();
     let _ = projection.apply_event(&SequencedEvent {
@@ -352,7 +352,7 @@ fn approval_overlay_renders_diff_verifies_digest_gates_session_scope_and_handles
             reason_summary: String::from("parked"),
             expires_ms: Some(12345),
             approval: ApprovalPayload {
-                digest: hexcore_protocol::confirm_prompt_digest(
+                digest: confirm_prompt_digest_hex(
                     &valid_payload.rule_id,
                     &valid_payload.tool_name,
                     &valid_payload.canonical_args_json,
@@ -519,7 +519,7 @@ fn zero_flag_unix_stream_pair_bridge_roundtrip_paste_detach_and_vcr_replay() {
 
     // Verify VCR record + replay determinism over the recorded transcript.
     let vcr_dir = root.path().join("vcr");
-    let key = CassetteKey::new("tui_pair_roundtrip", ArtifactKind::Json);
+    let key = CassetteKey::parse("tui_pair_roundtrip").unwrap();
     let transcript = RecordedTranscript {
         lines: vec![
             String::from(
@@ -530,9 +530,18 @@ fn zero_flag_unix_stream_pair_bridge_roundtrip_paste_detach_and_vcr_replay() {
             ),
         ],
     };
-    let rec = VcrStore::open(VcrConfig::new(VcrMode::Record, vcr_dir.clone())).unwrap();
+    let rec_cfg = VcrConfig {
+        mode: VcrMode::RecordIfMissing,
+        dir: vcr_dir.clone(),
+    };
+    let rec = VcrStore::open(&rec_cfg.dir).unwrap();
     rec.put(&key, &transcript).unwrap();
-    let rep = VcrStore::open(VcrConfig::new(VcrMode::Replay, vcr_dir)).unwrap();
+    let rep_cfg = VcrConfig {
+        mode: VcrMode::ReplayOnly,
+        dir: vcr_dir,
+    };
+    assert_eq!(rep_cfg.mode, VcrMode::ReplayOnly);
+    let rep = VcrStore::open(&rep_cfg.dir).unwrap();
     assert_eq!(
         rep.get::<RecordedTranscript>(&key).unwrap().unwrap(),
         transcript
