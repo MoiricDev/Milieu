@@ -13,9 +13,9 @@ use std::thread;
 use std::time::Duration;
 
 use hexcore_protocol::{
-    ApprovalPayload, ApprovalScope, EventPayload, Lane, ModelInfo, PROTOCOL_MAJOR, PROTOCOL_MINOR,
-    RequestOp, ResponseBody, ResponseEnvelope, ResponseResult, SequencedEvent, SessionInfo,
-    TurnLifecycleStatus, confirm_prompt_digest_hex, decode_request, encode_response,
+    ApprovalPayload, ApprovalScope, EventPayload, InFlightTurn, Lane, ModelInfo, PROTOCOL_MAJOR,
+    PROTOCOL_MINOR, RequestOp, ResponseBody, ResponseEnvelope, ResponseResult, SequencedEvent,
+    SessionInfo, TurnLifecycleStatus, confirm_prompt_digest_hex, decode_request, encode_response,
 };
 
 use crate::{BridgeConfig, BridgeError, HexCoreBridge, default_daemon_socket_path};
@@ -145,7 +145,11 @@ fn spawn_parked_daemon(
                 turn_status: TurnLifecycleStatus::Parked,
                 active_head: None,
                 visible_records: Vec::new(),
-                in_flight: None,
+                in_flight: Some(InFlightTurn {
+                    turn_id: 10,
+                    text: String::new(),
+                    reasoning: None,
+                }),
                 parked: Some(parked_ev),
             },
             RequestOp::ListSessions => ResponseResult::ListSessions {
