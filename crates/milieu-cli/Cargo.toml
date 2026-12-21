@@ -1,11 +1,14 @@
 [package]
-name = "skeleton-kernel"
+name = "milieu-cli"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 version.workspace = true
 
 [dependencies]
+milieu-kernel.workspace = true
+milieu-app.workspace = true
+milieu-adapter-fake.workspace = true
 
 [lints]
 workspace = true

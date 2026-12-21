@@ -1,12 +1,12 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-//! Single-operation port contracts depending only on `skeleton-kernel`.
+//! Single-operation port contracts depending only on `milieu-kernel`.
 
 extern crate alloc;
 
 use alloc::string::String;
-use skeleton_kernel::MachineEffect;
+use milieu_kernel::MachineEffect;
 
 /// Sink port accepting one bounded effect per call.
 pub trait EffectSink {

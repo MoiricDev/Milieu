@@ -1,8 +1,8 @@
 //! Composition root: the only crate that wires outer adapters into the application layer.
 
-use skeleton_adapter_fake::FakeSink;
-use skeleton_app::run_sequence;
-use skeleton_kernel::{MachineEvent, MachineState};
+use milieu_adapter_fake::FakeSink;
+use milieu_app::run_sequence;
+use milieu_kernel::{MachineEvent, MachineState};
 
 fn main() {
     let events = [
@@ -26,7 +26,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use skeleton_kernel::MachineEffect;
+    use milieu_kernel::MachineEffect;
 
     #[test]
     fn composition_root_runs_with_fake_sink() {

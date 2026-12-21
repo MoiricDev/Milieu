@@ -1,7 +1,7 @@
 //! Stateful protocol fake implementing `EffectSink` for offline zero-quota verification.
 
-use skeleton_kernel::MachineEffect;
-use skeleton_ports::EffectSink;
+use milieu_kernel::MachineEffect;
+use milieu_ports::EffectSink;
 
 /// In-memory recording sink with optional fault injection.
 #[derive(Debug, Default)]

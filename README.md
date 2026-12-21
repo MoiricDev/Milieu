@@ -1,37 +1,34 @@
-# Skeleton
+# Milieu
 
-Baseline `MoiricDev` Rust `1.100.1` workspace combining a `#![no_std]` Sans-I/O hexagonal layout, Two-Room Frozen-Proof commit checks, and a zero-dependency `xtask` verifier.
+Human–agent interface for [`HexCore`](https://github.com/MoiricDev/HexCore). `HexCore` runs headless and owns sessions, policy, model calls, tool execution, and warrant verification; Milieu is the terminal UI, protocol bridge, and phone gateway a human uses to steer it, approve irreversible actions, and review evidence.
+
+Scope, authority rule, and forbidden dependencies: [docs/architecture/02-milieu-scope.md](docs/architecture/02-milieu-scope.md).
+
+> **Status:** bootstrap. The crates below are the `moiric-template` skeleton; they are replaced by `milieu-core`, `milieu-bridge`, `milieu-tui` (Tau TUI fork), and `milieu-gateway` as each milestone lands.
 
 ## Quick Start
 
-1. Click **Use this template** on GitHub to create your repository under `MoiricDev` (or clone this repo).
-2. Rename the placeholder `skeleton` crates, paths, and docs using pure Rust:
-
-   ```sh
-   cargo xtask rename my-service
-   ```
-
-3. Run the full offline verification suite:
+1. Run the full offline verification suite:
 
    ```sh
    cargo xtask verify --base develop
    ```
 
-4. Run the example composition root against its stateful fake adapter:
+2. Run the example composition root against its stateful fake adapter:
 
    ```sh
-   cargo run --locked -p skeleton-cli
+   cargo run --locked -p milieu-cli
    ```
 
 ## Workspace Layout
 
 | Layer | Path | Purpose |
 | --- | --- | --- |
-| 1. Kernel | `crates/skeleton-kernel` | `#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`, zero deps. Pure state machine. |
-| 2. Ports | `crates/skeleton-ports` | `#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`. Single-operation trait contracts. |
-| 3. App | `crates/skeleton-app` | `#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`. Orchestrates kernel and ports. |
+| 1. Kernel | `crates/milieu-kernel` | `#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`, zero deps. Pure state machine. |
+| 2. Ports | `crates/milieu-ports` | `#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`. Single-operation trait contracts. |
+| 3. App | `crates/milieu-app` | `#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`. Orchestrates kernel and ports. |
 | 4. Adapters | `adapters/fake` | Stateful protocol fake implementing `EffectSink`. |
-| 5. CLI | `crates/skeleton-cli` | Composition root wiring adapters into `app`. |
+| 5. CLI | `crates/milieu-cli` | Composition root wiring adapters into `app`. |
 | Tooling | `xtask` | Zero-dependency Rust verification, ratchet, and rename CLI. |
 
 ## References

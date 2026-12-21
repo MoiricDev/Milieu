@@ -1,13 +1,13 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-//! Pure Sans-I/O application orchestration over `skeleton-kernel` and `skeleton-ports`.
+//! Pure Sans-I/O application orchestration over `milieu-kernel` and `milieu-ports`.
 
 extern crate alloc;
 
 use alloc::string::String;
-use skeleton_kernel::{MachineEffect, MachineEvent, MachineState, step_machine};
-use skeleton_ports::EffectSink;
+use milieu_kernel::{MachineEffect, MachineEvent, MachineState, step_machine};
+use milieu_ports::EffectSink;
 
 /// Runs a fixed sequence of events through the kernel and forwards emitted effects to `sink`.
 pub fn run_sequence<S: EffectSink>(
