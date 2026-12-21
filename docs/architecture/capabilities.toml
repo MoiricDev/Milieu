@@ -2,10 +2,26 @@
 # Every active entry binds one canonical symbol to its owning crate, Rust api_surface,
 # and honest cli_command.
 
-[capabilities.bounded-counter-machine]
-owner = "milieu-kernel::step_machine"
+[capabilities.stream-projection]
+owner = "milieu-core::StreamProjection"
 layer = "kernel"
 status = "active"
-api_surface = "milieu_app::run_sequence"
+api_surface = "milieu_core::StreamProjection"
+cli_command = "milieu-cli tail"
+consumers = ["milieu-bridge", "milieu-cli"]
+
+[capabilities.uds-bridge]
+owner = "milieu-bridge::HexCoreBridge"
+layer = "adapter"
+status = "active"
+api_surface = "milieu_bridge::HexCoreBridge"
+cli_command = "milieu-cli approve"
+consumers = ["milieu-cli"]
+
+[capabilities.clean-room-vcr]
+owner = "milieu-bridge::vcr::VcrStore"
+layer = "adapter"
+status = "active"
+api_surface = "milieu_bridge::vcr::VcrStore"
 cli_command = "milieu-cli"
-consumers = ["milieu-ports", "milieu-app", "milieu-cli", "milieu-adapter-fake"]
+consumers = ["milieu-bridge"]

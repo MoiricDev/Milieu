@@ -3,12 +3,34 @@
 use std::path::Path;
 
 use crate::checks::{Layer, classify_layer};
-use crate::manifest::load_workspace_members;
+use crate::manifest::{load_normal_deps, load_workspace_members};
 use crate::scan::{is_ident_before, scrub_comments_and_strings, strip_cfg_test_items};
 use crate::util::{
     CheckResult, CheckStatus, collect_rs_files, find_value, parse_sections, parse_string_list,
     read_text,
 };
+
+const MAX_WORKSPACE_CRATES: usize = 5;
+const FORBIDDEN_CLIENT_DEPS: &[&str] = &["reqwest", "ureq", "async-openai", "webauthn", "p256"];
+const FORBIDDEN_TOKENS_LOWER: &[&str] = &[
+    "reqwest",
+    "ureq",
+    "async_openai",
+    "async-openai",
+    "deepseek",
+    "qwen",
+    "nemotron",
+    "glm-",
+    "accounts/fireworks",
+    "webauthn",
+    "p256",
+];
+const FORBIDDEN_EXACT_TOKENS: &[&str] = &[
+    "std::process::Command",
+    "process::Command",
+    "0.0.0.0",
+    "[::]",
+];
 
 pub fn check_ratchet(root: &Path) -> CheckResult {
     match run_check_ratchet(root) {
@@ -39,8 +61,23 @@ fn run_check_ratchet(root: &Path) -> Result<usize, String> {
     let mut errors = Vec::new();
     let mut total_files = 0usize;
 
+    if members.len() > MAX_WORKSPACE_CRATES {
+        errors.push(format!(
+            "workspace has {} crates (max {MAX_WORKSPACE_CRATES})",
+            members.len()
+        ));
+    }
+
     for (name, dir) in &members {
         let layer = classify_layer(root, name, dir)?;
+        if name != "xtask" {
+            for dep in load_normal_deps(dir)? {
+                let lower = dep.to_ascii_lowercase();
+                if FORBIDDEN_CLIENT_DEPS.iter().any(|f| lower == *f) {
+                    errors.push(format!("{name}: forbidden dependency `{dep}`"));
+                }
+            }
+        }
         let limit = if layer == Layer::Ports {
             ports_max
         } else {
@@ -58,8 +95,9 @@ fn run_check_ratchet(root: &Path) -> Result<usize, String> {
                     file.display()
                 ));
             }
+            let scrubbed = scrub_comments_and_strings(&src);
+            let code = strip_cfg_test_items(&scrubbed);
             if matches!(layer, Layer::Kernel | Layer::Ports | Layer::App) {
-                let code = strip_cfg_test_items(&scrub_comments_and_strings(&src));
                 for mask in &masks {
                     if code.contains(mask.as_str()) {
                         errors.push(format!("{}: silent error mask `{mask}`", file.display()));
@@ -72,12 +110,78 @@ fn run_check_ratchet(root: &Path) -> Result<usize, String> {
                     ));
                 }
             }
+            if name != "xtask" {
+                let non_test_with_strings = mask_comments_and_cfg_test(&src, &scrubbed, &code);
+                let lower = non_test_with_strings.to_ascii_lowercase();
+                for tok in FORBIDDEN_TOKENS_LOWER {
+                    if lower.contains(tok) {
+                        errors.push(format!("{}: forbidden token `{tok}`", file.display()));
+                    }
+                }
+                for tok in FORBIDDEN_EXACT_TOKENS {
+                    if non_test_with_strings.contains(tok) {
+                        errors.push(format!("{}: forbidden token `{tok}`", file.display()));
+                    }
+                }
+            }
         }
     }
     if !errors.is_empty() {
         return Err(errors.join("; "));
     }
     Ok(total_files)
+}
+
+/// Preserves non-test string literals while masking `//`/`/* */` comments and `#[cfg(test)]` items.
+pub(crate) fn mask_comments_and_cfg_test(
+    raw: &str,
+    scrubbed: &str,
+    non_test_scrubbed: &str,
+) -> String {
+    let raw_b = raw.as_bytes();
+    let scr_b = scrubbed.as_bytes();
+    let nts_b = non_test_scrubbed.as_bytes();
+    let len = raw_b.len().min(scr_b.len()).min(nts_b.len());
+    let mut out = String::with_capacity(len);
+    let mut i = 0usize;
+    while i < len {
+        if scr_b[i] != nts_b[i] {
+            out.push(if raw_b[i] == b'\n' { '\n' } else { ' ' });
+            i += 1;
+            continue;
+        }
+        if raw_b[i] == b'/' && i + 1 < len && raw_b[i + 1] == b'/' {
+            while i < len && raw_b[i] != b'\n' {
+                out.push(' ');
+                i += 1;
+            }
+            continue;
+        }
+        if raw_b[i] == b'/' && i + 1 < len && raw_b[i + 1] == b'*' {
+            let mut depth = 1usize;
+            out.push_str("  ");
+            i += 2;
+            while i < len && depth > 0 {
+                if raw_b[i] == b'/' && i + 1 < len && raw_b[i + 1] == b'*' {
+                    depth += 1;
+                    out.push_str("  ");
+                    i += 2;
+                } else if raw_b[i] == b'*' && i + 1 < len && raw_b[i + 1] == b'/' {
+                    depth -= 1;
+                    out.push_str("  ");
+                    i += 2;
+                } else {
+                    out.push(if raw_b[i] == b'\n' { '\n' } else { ' ' });
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        let ch = raw[i..].chars().next().unwrap_or(' ');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 /// Returns `true` when scrubbed non-test code hides a call result via `drop(expr())`.

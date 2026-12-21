@@ -5,10 +5,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::checks::contains_std_import;
+use crate::checks::{Layer, classify_layer, contains_std_import};
 use crate::manifest::parse_normal_deps_toml;
 use crate::policy::check_repo_hygiene;
-use crate::ratchet::contains_drop_call_mask;
+use crate::ratchet::{check_ratchet, contains_drop_call_mask, mask_comments_and_cfg_test};
 use crate::scan::{scrub_comments_and_strings, strip_cfg_test_items};
 use crate::should_fail;
 use crate::trust::check_trust_boundary;
@@ -206,4 +206,82 @@ fn five_state_exit_semantics_fail_closed_in_ci() {
     assert!(should_fail(CheckStatus::Inconclusive, true));
     assert!(should_fail(CheckStatus::Failed, false));
     assert!(should_fail(CheckStatus::Failed, true));
+}
+
+#[test]
+fn milieu_layer_and_ratchet_enforce_crate_cap_and_forbidden_tokens() {
+    let tmp = TempDirGuard::create("milieu-ratchet-probe");
+    assert_eq!(
+        classify_layer(
+            tmp.path(),
+            "milieu-core",
+            &tmp.path().join("crates/milieu-core")
+        )
+        .unwrap(),
+        Layer::Kernel
+    );
+    assert_eq!(
+        classify_layer(
+            tmp.path(),
+            "milieu-bridge",
+            &tmp.path().join("crates/milieu-bridge")
+        )
+        .unwrap(),
+        Layer::Adapter
+    );
+    assert_eq!(
+        classify_layer(
+            tmp.path(),
+            "milieu-cli",
+            &tmp.path().join("crates/milieu-cli")
+        )
+        .unwrap(),
+        Layer::Cli
+    );
+
+    let src = r#"
+// deepseek in comment is ignored
+pub const BIND: &str = "0.0.0.0:7420";
+pub const MODEL: &str = "accounts/fireworks/models/deepseek";
+pub fn run() { let _c = std::process::Command::new("ls"); }
+#[cfg(test)]
+mod tests {
+    pub fn ok() { let _c = std::process::Command::new("echo"); let _m = "qwen"; }
+}
+"#;
+    let scrubbed = scrub_comments_and_strings(src);
+    let nts = strip_cfg_test_items(&scrubbed);
+    let kept = mask_comments_and_cfg_test(src, &scrubbed, &nts);
+    assert!(kept.contains("0.0.0.0"));
+    assert!(kept.contains("accounts/fireworks"));
+    assert!(kept.contains("std::process::Command"));
+    assert!(!kept.contains("qwen"));
+    assert!(!kept.contains("echo"));
+
+    fs::create_dir_all(tmp.path().join("xtask")).unwrap();
+    fs::write(
+        tmp.path().join("xtask/RATCHET.toml"),
+        "[global]\nnew_file_max_lines = 350\nports_file_max_lines = 200\n",
+    )
+    .unwrap();
+    let mut members = String::new();
+    for idx in 0..6 {
+        let dir = tmp.path().join(format!("crates/c{idx}/src"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            tmp.path().join(format!("crates/c{idx}/Cargo.toml")),
+            format!("[package]\nname = \"c{idx}-cli\"\nversion = \"0.1.0\"\n"),
+        )
+        .unwrap();
+        fs::write(dir.join("lib.rs"), "pub fn ok() {}\n").unwrap();
+        members.push_str(&format!("\"crates/c{idx}\", "));
+    }
+    fs::write(
+        tmp.path().join("Cargo.toml"),
+        format!("[workspace]\nmembers = [{members}]\n"),
+    )
+    .unwrap();
+    let res = check_ratchet(tmp.path());
+    assert_eq!(res.status, CheckStatus::Failed);
+    assert!(res.detail.contains("max 5"), "{}", res.detail);
 }
