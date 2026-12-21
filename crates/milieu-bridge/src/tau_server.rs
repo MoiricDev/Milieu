@@ -4,11 +4,13 @@ use std::collections::VecDeque;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::time::Duration;
 
-use hexcore_protocol::{RequestOp, ResponseResult};
+use hexcore_protocol::{
+    ControlCommand, EventPayload, RequestOp, ResponseResult, SequencedEvent, SubmissionKind,
+};
 use milieu_core::{
     BoundedJsonlReader, DEFAULT_MAX_REQUEST_BYTES, TauQueryKind, TranslatedTauRequest,
     encode_tau_error, encode_tau_messages_snapshot, encode_tau_ok, parse_tau_request,
-    translate_tau_request,
+    translate_hexcore_event_to_tau, translate_tau_request,
 };
 use serde::Serialize;
 use smol::Async;
@@ -61,6 +63,9 @@ struct TauModelEntry {
 }
 
 pub(crate) async fn handle_tau_line_inner(bridge: &mut HexCoreBridge, line: &str) -> Vec<String> {
+    if let Some(target) = parse_switch_session_target(line) {
+        return handle_switch_session(bridge, &target).await;
+    }
     let inbound = match parse_tau_request(line) {
         Ok(req) => req,
         Err(msg) => return vec![encode_tau_error(&msg)],
@@ -89,11 +94,8 @@ pub(crate) async fn handle_tau_line_inner(bridge: &mut HexCoreBridge, line: &str
 
 async fn handle_tau_query(bridge: &mut HexCoreBridge, query: TauQueryKind) -> Vec<String> {
     match query {
-        TauQueryKind::GetMessages => vec![encode_tau_messages_snapshot(bridge.projection())],
-        TauQueryKind::Subscribe => vec![
-            encode_tau_ok(),
-            encode_tau_messages_snapshot(bridge.projection()),
-        ],
+        TauQueryKind::GetMessages => snapshot_tau_frames(bridge, false),
+        TauQueryKind::Subscribe => snapshot_tau_frames(bridge, true),
         TauQueryKind::ListSessions => match bridge.send_op(RequestOp::ListSessions).await {
             Ok(ResponseResult::ListSessions { sessions }) => {
                 let env = TauSessionsEnvelope {
@@ -255,4 +257,92 @@ fn serialize_tau_json<T: Serialize>(val: &T) -> Vec<String> {
         Ok(s) => vec![s],
         Err(err) => vec![encode_tau_error(&format!("Tau JSON encode failed: {err}"))],
     }
+}
+
+fn snapshot_tau_frames(bridge: &HexCoreBridge, include_ok: bool) -> Vec<String> {
+    let mut frames = Vec::new();
+    if include_ok {
+        frames.push(encode_tau_ok());
+    }
+    frames.push(encode_tau_messages_snapshot(bridge.projection()));
+    frames.extend(parked_approval_tau_frames(bridge));
+    frames
+}
+
+pub(crate) fn parked_approval_tau_frames(bridge: &HexCoreBridge) -> Vec<String> {
+    let Some(parked) = bridge.projection().parked() else {
+        return Vec::new();
+    };
+    let ev = SequencedEvent {
+        seq: parked.seq,
+        work_item_id: bridge.active_work_item_id(),
+        payload: EventPayload::TurnParked {
+            turn_id: parked.turn_id,
+            reason_summary: parked.reason_summary.clone(),
+            expires_ms: parked.expires_ms,
+            approval: parked.approval.clone(),
+        },
+    };
+    translate_hexcore_event_to_tau(&ev, bridge.projection())
+}
+
+fn parse_switch_session_target(line: &str) -> Option<String> {
+    let doc = serde_json::from_str::<serde_json::Value>(line).ok()?;
+    let obj = doc.as_object()?;
+    if obj.get("type")?.as_str()? != "switch_session" {
+        return None;
+    }
+    for key in ["name", "session_id", "work_item_id"] {
+        if let Some(val) = obj.get(key).and_then(serde_json::Value::as_str)
+            && !val.trim().is_empty()
+        {
+            return Some(val.trim().to_owned());
+        }
+    }
+    Some(String::new())
+}
+
+async fn handle_switch_session(bridge: &mut HexCoreBridge, target: &str) -> Vec<String> {
+    if target.is_empty() {
+        return vec![encode_tau_error(
+            "switch_session requires `name`, `session_id`, or `work_item_id`",
+        )];
+    }
+    let (session_name, target_wid) = match bridge.send_op(RequestOp::ListSessions).await {
+        Ok(ResponseResult::ListSessions { sessions }) => {
+            if let Some(found) = sessions
+                .into_iter()
+                .find(|s| s.name == target || s.work_item_id.to_string() == target)
+            {
+                (found.name, Some(found.work_item_id))
+            } else {
+                return vec![encode_tau_error(&format!(
+                    "unknown HexCore session `{target}`"
+                ))];
+            }
+        }
+        Ok(_) => (target.to_owned(), None),
+        Err(BridgeError::Protocol(detail)) if detail.starts_with("unknown_op") => {
+            (target.to_owned(), None)
+        }
+        Err(err) => return vec![encode_tau_error(&err.to_string())],
+    };
+
+    let req_id = u128::from(bridge.alloc_req_id());
+    let kind = SubmissionKind::Control {
+        command: ControlCommand::SessionSwitch { name: session_name },
+    };
+    if let Err(err) = bridge.submit_kind(req_id, kind).await {
+        return vec![encode_tau_error(&err.to_string())];
+    }
+
+    if let Some(wid) = target_wid {
+        bridge.active_work_item_id = wid;
+        if let Err(err) = bridge.sync_snapshot().await {
+            return vec![encode_tau_error(&err.to_string())];
+        }
+        return snapshot_tau_frames(bridge, true);
+    }
+
+    vec![encode_tau_ok()]
 }

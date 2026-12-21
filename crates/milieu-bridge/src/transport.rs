@@ -19,6 +19,7 @@ use smol::io::{AsyncReadExt, AsyncWriteExt};
 use crate::client::HexCoreBridge;
 use crate::error::BridgeError;
 use crate::state_store::{CursorState, XdgStateStore};
+use crate::tau_server::parked_approval_tau_frames;
 
 const MAX_POLL_BATCH: u32 = 256;
 const MAX_POLL_WAIT_MS: u64 = 25_000;
@@ -89,6 +90,7 @@ impl HexCoreBridge {
                     self.sync_snapshot().await?;
                     if let Some(frames) = tau_out.as_deref_mut() {
                         frames.push(encode_tau_messages_snapshot(&self.projection));
+                        frames.extend(parked_approval_tau_frames(self));
                     }
                     if attempt == 0 {
                         continue;
@@ -110,6 +112,7 @@ impl HexCoreBridge {
                         self.sync_snapshot().await?;
                         if let Some(frames) = tau_out.as_deref_mut() {
                             frames.push(encode_tau_messages_snapshot(&self.projection));
+                            frames.extend(parked_approval_tau_frames(self));
                         }
                         continue;
                     }
@@ -121,6 +124,7 @@ impl HexCoreBridge {
                     }
                     if let Some(frames) = tau_out.as_deref_mut() {
                         frames.push(encode_tau_messages_snapshot(&self.projection));
+                        frames.extend(parked_approval_tau_frames(self));
                     }
                     continue;
                 }
@@ -211,7 +215,7 @@ impl HexCoreBridge {
     }
 
     pub(crate) async fn reconnect_with_backoff(&mut self) -> Result<(), BridgeError> {
-        let backoffs = [25u64, 50, 100];
+        let backoffs = [50u64, 100, 200, 400, 800, 1600];
         for delay_ms in backoffs {
             smol::Timer::after(Duration::from_millis(delay_ms)).await;
             if let Ok(stream) = connect_uds_async(&self.cfg.socket_path).await {

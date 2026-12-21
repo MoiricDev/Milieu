@@ -7,8 +7,9 @@ use alloc::vec::Vec;
 use hexcore_protocol::json::Json;
 use hexcore_protocol::{
     ApprovalPayload, ControlCommand, EventPayload, InFlightTurn, ResponseResult, SequencedEvent,
-    SoftInterruptSource, StopReason, SubmissionKind, TurnDoneStatus, TurnLifecycleStatus,
-    TurnStopReason, VisibleRecord, VisibleRecordKind, confirm_prompt_digest_hex,
+    SoftInterruptSource, StopReason, SubmissionKind, ToolOutputTruncated, TurnDoneStatus,
+    TurnLifecycleStatus, TurnStopReason, VisibleRecord, VisibleRecordKind, WorkflowStepState,
+    WorkflowStepStatus, confirm_prompt_digest_hex,
 };
 
 use crate::{
@@ -109,10 +110,39 @@ fn snapshot_and_control_switch_update_projection_cleanly() {
     let snap_msg = encode_tau_messages_snapshot(&proj);
     assert!(snap_msg.contains("working"));
     assert!(snap_msg.contains("think"));
+    assert!(snap_msg.contains(r#""turn_id":9"#), "{snap_msg}");
 
-    // ControlApplied switching work item clears parked and volatile state.
+    // TurnDone populates committed_turns; same-epoch snapshot resync must clear stale committed_turns.
     proj.apply_event(&SequencedEvent {
         seq: 6,
+        work_item_id: 2,
+        payload: EventPayload::TurnDone {
+            turn_id: 9,
+            success: true,
+            stop_reason: TurnStopReason::Completed,
+            pending_soft_interrupts: 0,
+            status: TurnDoneStatus::Sealed,
+        },
+    })
+    .unwrap();
+    assert_eq!(proj.committed_turns().len(), 1);
+    proj.apply_snapshot_response(&ResponseResult::Snapshot {
+        snapshot_seq: 6,
+        stream_epoch: String::from("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+        work_item_id: 2,
+        turn_status: TurnLifecycleStatus::Idle,
+        active_head: None,
+        visible_records: Vec::new(),
+        in_flight: None,
+        parked: None,
+    })
+    .unwrap();
+    assert!(proj.committed_turns().is_empty());
+    assert_eq!(proj.turn_cost_uusd(), None);
+
+    // ControlApplied switching work item clears parked, visible_records, committed_turns, and volatile state.
+    proj.apply_event(&SequencedEvent {
+        seq: 7,
         work_item_id: 2,
         payload: EventPayload::ControlApplied {
             ok: true,
@@ -131,6 +161,8 @@ fn snapshot_and_control_switch_update_projection_cleanly() {
     .unwrap();
     assert_eq!(proj.active_work_item_id(), Some(3));
     assert!(proj.parked().is_none());
+    assert!(proj.visible_records().is_empty());
+    assert!(proj.committed_turns().is_empty());
     assert_eq!(proj.turn_status(), TurnLifecycleStatus::Idle);
 }
 
@@ -237,6 +269,66 @@ fn cost_formatting_and_tau_roundtrips() {
         parse_tau_request(r#"{"type":"create_session"}"#),
         Ok(TauInbound::CreateSession)
     ));
+    let abort = parse_tau_request(r#"{"type":"abort"}"#).unwrap();
+    assert_eq!(
+        translate_tau_request(&abort, Some(4), "s2"),
+        TranslatedTauRequest::Submit(SubmissionKind::AbortTurn { turn_id: 4 })
+    );
+
+    let wf_ev = SequencedEvent {
+        seq: 6,
+        work_item_id: 1,
+        payload: EventPayload::WorkflowProgress {
+            turn_id: 4,
+            workflow: String::from("engineering"),
+            label: String::from("Verify"),
+            completed_steps: 1,
+            total_steps: 3,
+            steps: vec![
+                WorkflowStepStatus {
+                    label: String::from("Plan"),
+                    state: WorkflowStepState::Done,
+                },
+                WorkflowStepStatus {
+                    label: String::from("Patch"),
+                    state: WorkflowStepState::Active,
+                },
+                WorkflowStepStatus {
+                    label: String::from("Test"),
+                    state: WorkflowStepState::Queued,
+                },
+            ],
+        },
+    };
+    let wf_tau = translate_hexcore_event_to_tau(&wf_ev, &proj);
+    assert!(wf_tau[0].contains(r#""steps":[{"name":"Plan","status":"done"},{"name":"Patch","status":"active"},{"name":"Test","status":"queued"}]"#), "{}", wf_tau[0]);
+
+    let tc_ev = SequencedEvent {
+        seq: 7,
+        work_item_id: 1,
+        payload: EventPayload::ToolCallCard {
+            turn_id: 4,
+            running: false,
+            call_id: String::from("c1"),
+            tool_name: String::from("exec_command"),
+            args_preview: String::from("{}"),
+            exit_code: Some(0),
+            duration_ms: Some(12),
+            stdout_sha256: None,
+            diff_preview: None,
+            output_preview: String::from("head"),
+            truncated: Some(ToolOutputTruncated {
+                spilled_ref: String::from("spill/1"),
+                omitted_bytes: 4096,
+            }),
+        },
+    };
+    let tc_tau = translate_hexcore_event_to_tau(&tc_ev, &proj);
+    assert!(
+        tc_tau[0].contains(r#""truncated":{"spilled_ref":"spill/1","omitted_bytes":4096}"#),
+        "{}",
+        tc_tau[0]
+    );
 }
 
 #[test]

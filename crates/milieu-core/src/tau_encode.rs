@@ -51,8 +51,10 @@ pub fn translate_hexcore_event_to_tau(
             args_preview,
             exit_code,
             duration_ms,
+            stdout_sha256: _,
+            diff_preview: _,
             output_preview,
-            ..
+            truncated,
         } => {
             let mut out = format!(
                 r#"{{"type":"tool_call","turn_id":{turn_id},"running":{running},"call_id":"#
@@ -70,6 +72,11 @@ pub fn translate_hexcore_event_to_tau(
             }
             out.push_str(r#","output_preview":"#);
             push_quoted(&mut out, output_preview);
+            if let Some(tr) = truncated {
+                out.push_str(r#","truncated":{"spilled_ref":"#);
+                push_quoted(&mut out, &tr.spilled_ref);
+                out.push_str(&format!(r#","omitted_bytes":{}}}"#, tr.omitted_bytes));
+            }
             out.push('}');
             vec![out]
         }
@@ -79,7 +86,7 @@ pub fn translate_hexcore_event_to_tau(
             label,
             completed_steps,
             total_steps,
-            ..
+            steps,
         } => {
             let mut out =
                 format!(r#"{{"type":"workflow_progress","turn_id":{turn_id},"workflow":"#);
@@ -87,8 +94,19 @@ pub fn translate_hexcore_event_to_tau(
             out.push_str(r#","label":"#);
             push_quoted(&mut out, label);
             out.push_str(&format!(
-                r#","completed_steps":{completed_steps},"total_steps":{total_steps}}}"#
+                r#","completed_steps":{completed_steps},"total_steps":{total_steps},"steps":["#
             ));
+            for (idx, step) in steps.iter().enumerate() {
+                if idx > 0 {
+                    out.push(',');
+                }
+                out.push_str(r#"{"name":"#);
+                push_quoted(&mut out, &step.label);
+                out.push_str(r#","status":"#);
+                push_quoted(&mut out, step.state.as_str());
+                out.push('}');
+            }
+            out.push_str("]}");
             vec![out]
         }
         EventPayload::EvidencePublished {

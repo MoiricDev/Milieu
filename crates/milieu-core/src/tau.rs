@@ -89,6 +89,12 @@ pub fn parse_tau_request(line: &str) -> Result<TauInbound, String> {
         "cancel_chat" => Ok(TauInbound::CancelChat {
             session_id: req_str(&doc, "session_id")?,
         }),
+        "abort" => Ok(TauInbound::CancelChat {
+            session_id: match doc.field("session_id") {
+                Some(_) => req_str(&doc, "session_id")?,
+                None => String::from("active"),
+            },
+        }),
         "compact" => Ok(TauInbound::Compact {
             session_id: req_str(&doc, "session_id")?,
         }),
