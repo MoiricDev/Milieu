@@ -5,8 +5,10 @@
 mod approval;
 mod approval_render;
 mod bridge_driver;
+mod composer;
 mod markdown;
 mod runs;
+mod stream_pane;
 pub mod theme;
 mod ui_fixture;
 mod ui_input;
@@ -26,22 +28,29 @@ pub use bridge_driver::{
 };
 pub use runs::{RunsViewState, WorkItemView, WorkflowRunView, WorkflowStepView};
 pub use theme::{ThemeMode, TuiTheme};
+pub use ui_input::should_detach_on_event;
 pub use ui_state::{
-    ActiveView, ArchivedBlock, ComposerLane, FocusPane, InspectorTab, MilieuApp, MilieuUiState,
-    SoftInterruptNotice,
+    ActiveView, ArchivedBlock, ComposerLane, EvidenceItemView, FocusPane, InspectorTab, MilieuApp,
+    MilieuUiState,
 };
 
 #[doc(hidden)]
 pub fn fetch_work_items_from_daemon(
     socket_path: &std::path::Path,
 ) -> Result<Vec<WorkItemView>, String> {
-    bridge_driver::fetch_work_items_from_daemon(socket_path)
-}
-
-#[doc(hidden)]
-pub fn submit_approval_to_daemon(
-    socket_path: &std::path::Path,
-    decision: &ApprovalDecision,
-) -> Result<(), (String, String)> {
-    bridge_driver::submit_approval_to_daemon(socket_path, decision)
+    let cfg = milieu_bridge::BridgeConfig {
+        socket_path: socket_path.to_path_buf(),
+        state_dir: None,
+        client_kind: String::from("milieu-tui-runs"),
+    };
+    smol::block_on(async move {
+        let mut bridge = milieu_bridge::HexCoreBridge::connect(cfg)
+            .await
+            .map_err(|e| e.to_string())?;
+        let items = bridge.list_sessions().await.map_err(|e| e.to_string())?;
+        Ok(items
+            .into_iter()
+            .map(bridge_driver::session_info_to_view)
+            .collect())
+    })
 }

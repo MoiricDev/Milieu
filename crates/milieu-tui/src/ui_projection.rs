@@ -5,12 +5,11 @@ use milieu_core::ProjectionStepOutcome;
 
 use crate::bridge_driver::{BridgeCommand, BridgeEvent, InProcessBridgeHandle};
 use crate::runs::{WorkflowRunView, WorkflowStepView};
-use crate::ui_state::{ActiveView, MilieuApp, SoftInterruptNotice, TimelineEntry};
+use crate::ui_state::{ActiveView, MilieuApp, TimelineEntry};
 
 impl MilieuApp {
     /// Attaches a typed [`InProcessBridgeHandle`] to receive events and send commands.
     pub fn attach_bridge(&mut self, handle: InProcessBridgeHandle) {
-        self.daemon_socket_path = Some(handle.daemon_socket_path.clone());
         self.bridge_handle = Some(handle);
     }
 
@@ -44,7 +43,7 @@ impl MilieuApp {
                 BridgeEvent::ResolveError { code, detail } => {
                     self.handle_resolve_park_error(&code, &detail);
                 }
-                BridgeEvent::Notice(msg) => self.ui_state.status_notice = Some(msg),
+                BridgeEvent::Notice(msg) => self.set_status_notice(msg),
             }
         }
         Ok(count)
@@ -55,7 +54,7 @@ impl MilieuApp {
         let outcome = match self.projection.apply_event(ev) {
             Ok(out) => out,
             Err(err) => {
-                self.ui_state.status_notice = Some(format!("Projection error: {err}"));
+                self.set_status_notice(format!("Projection error: {err}"));
                 return;
             }
         };
@@ -84,7 +83,7 @@ impl MilieuApp {
             EventPayload::TurnStopped { reason, .. } => {
                 self.seal_provisional();
                 self.ui_state.active_turn_id = None;
-                self.ui_state.status_notice = Some(format!("Turn stopped: {}", reason.as_str()));
+                self.set_status_notice(format!("Turn stopped: {}", reason.as_str()));
             }
             EventPayload::TurnParked { .. } => {
                 if let Some(parked) = self.projection.parked().cloned() {
@@ -96,11 +95,6 @@ impl MilieuApp {
                 client_id,
                 note,
             } => {
-                self.ui_state.soft_interrupts.push(SoftInterruptNotice {
-                    source: String::from(source.as_str()),
-                    client_id: client_id.clone(),
-                    note: note.clone(),
-                });
                 self.timeline.push(TimelineEntry::SoftInterrupt {
                     source: String::from(source.as_str()),
                     client_id: client_id.clone(),
@@ -142,6 +136,21 @@ impl MilieuApp {
                         .collect(),
                 });
             }
+            EventPayload::EvidencePublished {
+                turn_id,
+                title,
+                summary,
+                artifact_ref,
+                admission,
+                exit,
+            } => self.push_evidence_item(
+                *turn_id,
+                title,
+                summary,
+                artifact_ref.as_deref(),
+                admission.as_str(),
+                *exit,
+            ),
             EventPayload::ToolCallCard {
                 call_id,
                 tool_name,
@@ -182,24 +191,8 @@ impl MilieuApp {
         if self.ui_state.active_view == ActiveView::Approval {
             self.ui_state.active_view = ActiveView::Chat;
         }
-        self.ui_state.status_notice = Some(format!("Approval {code}: {detail}"));
+        self.set_status_notice(format!("Approval {code}: {detail}"));
         self.pending_commands.push(BridgeCommand::SyncSnapshot);
-    }
-
-    pub(crate) fn preserved_approval_scroll(&self, turn_id: u64, seq: u64) -> usize {
-        if let Some(existing) = &self.approval_overlay
-            && existing.prompt.turn_id == turn_id
-            && existing.prompt.seq == seq
-        {
-            return existing.diff_scroll;
-        }
-        if let Some((prev_tid, prev_seq, scroll)) = self.last_approval_scroll
-            && prev_tid == turn_id
-            && prev_seq == seq
-        {
-            return scroll;
-        }
-        0
     }
 
     fn apply_retract_from_projection(&mut self) {
@@ -236,10 +229,10 @@ impl MilieuApp {
         if let Some(TimelineEntry::Reasoning {
             turn_id: tid,
             text,
-            provisional: prev_prov,
+            provisional: prev,
         }) = self.timeline.last_mut()
             && *tid == turn_id
-            && *prev_prov == provisional
+            && *prev == provisional
         {
             text.push_str(delta);
             return;
@@ -258,10 +251,10 @@ impl MilieuApp {
         if let Some(TimelineEntry::Assistant {
             turn_id: tid,
             text,
-            provisional: prev_prov,
+            provisional: prev,
         }) = self.timeline.last_mut()
             && *tid == turn_id
-            && *prev_prov == provisional
+            && *prev == provisional
         {
             text.push_str(delta);
             return;

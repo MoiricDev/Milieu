@@ -1,7 +1,7 @@
 //! Low-level `smol` 2 UDS transport, handshake, reconnect, and wire framing helpers.
 
 use std::os::unix::net::UnixStream as StdUnixStream;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use hexcore_protocol::{
@@ -15,7 +15,7 @@ use smol::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::client::HexCoreBridge;
 use crate::error::BridgeError;
-use crate::state_store::{CursorState, XdgStateStore};
+use crate::state_store::CursorState;
 
 const MAX_POLL_BATCH: u32 = 256;
 const MAX_POLL_WAIT_MS: u64 = 25_000;
@@ -26,25 +26,24 @@ pub(crate) async fn connect_uds_async(path: &Path) -> Result<Async<StdUnixStream
     Async::new(std_stream).map_err(|err| BridgeError::Io(format!("async UDS wrap failed: {err}")))
 }
 
-pub(crate) fn open_state_store(
-    state_dir: &Option<PathBuf>,
-) -> Result<Option<XdgStateStore>, BridgeError> {
-    match state_dir {
-        Some(dir) => XdgStateStore::open_dir(dir.clone()).map(Some),
-        None => {
-            if std::env::var_os("XDG_STATE_HOME").is_some() || std::env::var_os("HOME").is_some() {
-                XdgStateStore::open_default().map(Some)
-            } else {
-                Ok(None)
-            }
-        }
-    }
-}
-
 pub(crate) fn format_wire_error(err: &WireError) -> String {
     match &err.detail {
         Some(detail) => format!("{}: {detail}", err.code().as_str()),
         None => String::from(err.code().as_str()),
+    }
+}
+
+pub(crate) fn map_response_body(body: ResponseBody) -> Result<ResponseResult, BridgeError> {
+    match body {
+        ResponseBody::Ok(res) => Ok(res),
+        ResponseBody::Err(wire_err) => match wire_err.kind {
+            WireErrorKind::InactiveWorkItem {
+                active_work_item_id,
+            } => Err(BridgeError::InactiveWorkItem {
+                active_work_item_id,
+            }),
+            _ => Err(BridgeError::Protocol(format_wire_error(&wire_err))),
+        },
     }
 }
 
@@ -81,19 +80,31 @@ impl HexCoreBridge {
                         "unexpected poll_deltas response: {other:?}"
                     )));
                 }
-                Ok(ResponseBody::Err(wire_err)) => {
-                    if matches!(
-                        wire_err.kind,
-                        WireErrorKind::StreamEpochChanged { .. }
-                            | WireErrorKind::InvalidCursor { .. }
-                    ) && attempt == 0
+                Ok(ResponseBody::Err(wire_err)) => match wire_err.kind {
+                    WireErrorKind::StreamEpochChanged { .. }
+                    | WireErrorKind::InvalidCursor { .. }
+                        if attempt == 0 =>
                     {
                         self.sync_snapshot().await?;
                         continue;
                     }
-                    return Err(BridgeError::Protocol(format_wire_error(&wire_err)));
-                }
-                Err(BridgeError::Io(detail)) if attempt == 0 => {
+                    WireErrorKind::InactiveWorkItem {
+                        active_work_item_id,
+                    } if attempt == 0 => {
+                        self.active_work_item_id = active_work_item_id;
+                        self.sync_snapshot().await?;
+                        continue;
+                    }
+                    WireErrorKind::InactiveWorkItem {
+                        active_work_item_id,
+                    } => {
+                        return Err(BridgeError::InactiveWorkItem {
+                            active_work_item_id,
+                        });
+                    }
+                    _ => return Err(BridgeError::Protocol(format_wire_error(&wire_err))),
+                },
+                Err(BridgeError::Io(detail)) if attempt == 0 && !self.is_vcr_replay() => {
                     if self.reconnect_with_backoff().await.is_err() {
                         return Err(BridgeError::Io(detail));
                     }
@@ -146,8 +157,12 @@ impl HexCoreBridge {
     }
 
     pub(crate) async fn handshake_and_sync(&mut self) -> Result<(), BridgeError> {
+        let saved_cursor = match &self.state_store {
+            Some(store) => store.load_cursor()?,
+            None => None,
+        };
         let resp = self
-            .send_op(RequestOp::Hello {
+            .send_op_once(RequestOp::Hello {
                 major: PROTOCOL_MAJOR,
                 minor: PROTOCOL_MINOR,
                 client_kind: self.cfg.client_kind.clone(),
@@ -168,25 +183,41 @@ impl HexCoreBridge {
             )));
         };
 
-        let head = match head_seq.get(&active_work_item_id) {
-            Some(&h) => h,
-            None => 0,
-        };
+        let daemon_head = head_seq.get(&active_work_item_id).copied();
+        let prev_wid = self.projection.active_work_item_id();
         self.client_id = client_id;
         self.stream_epoch = stream_epoch.clone();
         self.active_work_item_id = active_work_item_id;
-        let _epoch_changed = self
-            .projection
-            .on_hello(&stream_epoch, active_work_item_id, head);
-        self.sync_snapshot().await
+        let epoch_changed = self.projection.on_hello(&stream_epoch, active_work_item_id);
+        if epoch_changed || prev_wid != Some(active_work_item_id) {
+            let snap = self
+                .send_op_once(RequestOp::Snapshot {
+                    work_item_id: self.active_work_item_id,
+                })
+                .await?;
+            self.apply_snapshot_and_persist(&snap)?;
+        }
+        if let Some(saved) = saved_cursor
+            && saved.stream_epoch == self.stream_epoch
+            && saved.work_item_id == self.active_work_item_id
+            && daemon_head.is_none_or(|h| saved.after_seq <= h)
+        {
+            let before = self.projection.head_seq();
+            self.projection.restore_head_seq(saved.after_seq);
+            if self.projection.head_seq() > before {
+                self.persist_cursor()?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) async fn reconnect_with_backoff(&mut self) -> Result<(), BridgeError> {
-        let backoffs = [50u64, 100, 200, 400, 800, 1600];
-        for delay_ms in backoffs {
-            smol::Timer::after(Duration::from_millis(delay_ms)).await;
+        for delay_ms in [0u64, 50, 100, 200, 400, 800, 1600] {
+            if delay_ms > 0 {
+                smol::Timer::after(Duration::from_millis(delay_ms)).await;
+            }
             if let Ok(stream) = connect_uds_async(&self.cfg.socket_path).await {
-                self.stream = stream;
+                self.stream = Some(stream);
                 self.reader = BoundedJsonlReader::new(DEFAULT_MAX_DECODED_BYTES, false);
                 self.pending_lines.clear();
                 if self.handshake_and_sync().await.is_ok() {
@@ -199,16 +230,38 @@ impl HexCoreBridge {
         )))
     }
 
+    fn is_vcr_replay(&self) -> bool {
+        self.vcr
+            .as_ref()
+            .is_some_and(crate::vcr::session::VcrSession::is_replaying)
+    }
+
+    async fn send_op_once(&mut self, op: RequestOp) -> Result<ResponseResult, BridgeError> {
+        map_response_body(self.send_op_raw(op).await?)
+    }
+
     pub(crate) async fn send_op(&mut self, op: RequestOp) -> Result<ResponseResult, BridgeError> {
-        match self.send_op_raw(op).await? {
-            ResponseBody::Ok(res) => Ok(res),
-            ResponseBody::Err(wire_err) => Err(BridgeError::Protocol(format_wire_error(&wire_err))),
+        match self.send_op_raw(op.clone()).await {
+            Ok(body) => map_response_body(body),
+            Err(BridgeError::Io(detail)) if !self.is_vcr_replay() => {
+                if self.reconnect_with_backoff().await.is_err() {
+                    return Err(BridgeError::Io(detail));
+                }
+                map_response_body(self.send_op_raw(op).await?)
+            }
+            Err(err) => Err(err),
         }
     }
 
     pub(crate) async fn send_op_raw(&mut self, op: RequestOp) -> Result<ResponseBody, BridgeError> {
+        if self.is_vcr_replay() {
+            return self.replay_vcr_op(&op).await;
+        }
         let req_id = self.alloc_req_id();
-        let req = RequestEnvelope { id: req_id, op };
+        let req = RequestEnvelope {
+            id: req_id,
+            op: op.clone(),
+        };
         let mut line = encode_request(&req);
         if line.len() > MAX_REQUEST_LINE_BYTES {
             return Err(BridgeError::Protocol(format!(
@@ -217,11 +270,15 @@ impl HexCoreBridge {
             )));
         }
         line.push('\n');
-        self.stream
+        let stream = self
+            .stream
+            .as_mut()
+            .ok_or_else(|| BridgeError::Io(String::from("UDS stream not connected")))?;
+        stream
             .write_all(line.as_bytes())
             .await
             .map_err(|err| BridgeError::Io(format!("UDS write failed: {err}")))?;
-        self.stream
+        stream
             .flush()
             .await
             .map_err(|err| BridgeError::Io(format!("UDS flush failed: {err}")))?;
@@ -235,7 +292,27 @@ impl HexCoreBridge {
                 env.id
             )));
         }
+        if let Some(session) = &mut self.vcr {
+            session.record(&op, &raw_resp, &env.body);
+        }
         Ok(env.body)
+    }
+
+    async fn replay_vcr_op(&mut self, op: &RequestOp) -> Result<ResponseBody, BridgeError> {
+        let head_seq = self.projection.head_seq();
+        let wait_ms = match op {
+            RequestOp::PollDeltas { wait_ms, .. } => *wait_ms,
+            _ => None,
+        };
+        let session = self
+            .vcr
+            .as_mut()
+            .ok_or_else(|| BridgeError::Protocol(String::from("VCR replay session missing")))?;
+        let (body, exhausted_poll) = session.replay_next(op, head_seq)?;
+        if exhausted_poll && let Some(ms) = wait_ms {
+            smol::Timer::after(Duration::from_millis(ms.min(50))).await;
+        }
+        Ok(body)
     }
 
     async fn read_next_line(&mut self) -> Result<String, BridgeError> {
@@ -244,8 +321,11 @@ impl HexCoreBridge {
                 return Ok(line);
             }
             let mut buf = [0u8; 8192];
-            let n = self
+            let stream = self
                 .stream
+                .as_mut()
+                .ok_or_else(|| BridgeError::Io(String::from("UDS stream not connected")))?;
+            let n = stream
                 .read(&mut buf)
                 .await
                 .map_err(|err| BridgeError::Io(format!("UDS read failed: {err}")))?;

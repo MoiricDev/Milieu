@@ -13,6 +13,7 @@ pub enum BridgeError {
     SocketPathTooLong { path: PathBuf, len: usize },
     Io(String),
     Protocol(String),
+    InactiveWorkItem { active_work_item_id: u128 },
     DigestMismatch { expected: String, actual: String },
     InvalidSessionScope { tool_name: String },
     NoParkedTurn,
@@ -31,6 +32,12 @@ impl fmt::Display for BridgeError {
             ),
             Self::Io(detail) => write!(f, "bridge I/O error: {detail}"),
             Self::Protocol(detail) => write!(f, "bridge protocol error: {detail}"),
+            Self::InactiveWorkItem {
+                active_work_item_id,
+            } => write!(
+                f,
+                "work item is inactive; active daemon work item is {active_work_item_id}"
+            ),
             Self::DigestMismatch { expected, actual } => write!(
                 f,
                 "approval digest mismatch: expected `{expected}`, recomputed `{actual}`"

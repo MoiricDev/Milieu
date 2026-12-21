@@ -153,12 +153,7 @@ impl StreamProjection {
     }
 
     /// Returns `true` if `stream_epoch` changed or was previously unset (volatile state reset; caller must call `snapshot`).
-    pub fn on_hello(
-        &mut self,
-        stream_epoch: &str,
-        active_work_item_id: u128,
-        _head_seq: u64,
-    ) -> bool {
+    pub fn on_hello(&mut self, stream_epoch: &str, active_work_item_id: u128) -> bool {
         let changed = self.stream_epoch.as_deref() != Some(stream_epoch);
         if changed {
             self.reset_volatile();
@@ -167,6 +162,13 @@ impl StreamProjection {
             return true;
         }
         false
+    }
+
+    /// Advances `head_seq` monotonically from a validated persisted resume cursor.
+    pub fn restore_head_seq(&mut self, seq: u64) {
+        if seq > self.head_seq {
+            self.head_seq = seq;
+        }
     }
 
     /// Resets volatile projection state from a `ResponseResult::Snapshot` frame.

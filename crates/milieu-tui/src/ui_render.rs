@@ -7,10 +7,9 @@ use ratatui::widgets::Paragraph;
 
 use crate::approval_render::render_approval_overlay;
 use crate::runs::render_runs_overlay;
+use crate::stream_pane::render_stream_pane;
 use crate::ui_state::{ActiveView, MilieuApp};
-use crate::workbench_panes::{
-    render_inspector_pane, render_palette_overlay, render_sessions_rail, render_stream_pane,
-};
+use crate::workbench_panes::{render_inspector_pane, render_palette_overlay, render_sessions_rail};
 
 /// Renders [`MilieuApp`] onto `frame` obeying `< 15%` border-cell overhead (`DESIGN.md`).
 pub fn draw_app(app: &MilieuApp, frame: &mut Frame<'_>) {
@@ -20,7 +19,14 @@ pub fn draw_app(app: &MilieuApp, frame: &mut Frame<'_>) {
     }
     let t = &app.theme;
     let wide = area.width >= 100;
-    let composer_h: u16 = if wide { 2 } else { 1 };
+    let multiline = app.composer.contains('\n');
+    let composer_h: u16 = if wide {
+        if multiline { 3 } else { 2 }
+    } else if multiline {
+        2
+    } else {
+        1
+    };
 
     let rows = Layout::default()
         .direction(Direction::Vertical)
@@ -174,35 +180,83 @@ fn render_composer_divider(
 
 fn render_composer(frame: &mut Frame<'_>, app: &MilieuApp, area: Rect) {
     let t = &app.theme;
-    let lines: Vec<Line<'static>> = if app.composer.is_empty() {
-        vec![Line::from(vec![
+    if app.composer.is_empty() {
+        let lines = vec![Line::from(vec![
             Span::styled(" › ", t.fg(t.accent_primary, t.bg_elevated)),
             Span::styled("█", t.fg(t.accent_primary, t.bg_elevated)),
-        ])]
+        ])];
+        frame.render_widget(Paragraph::new(lines).style(t.elevated()), area);
+        return;
+    }
+
+    let cursor = app.composer_cursor.min(app.composer.len());
+    let mut rendered: Vec<Line<'static>> = Vec::new();
+    let mut cursor_line = 0usize;
+    let mut byte_offset = 0usize;
+
+    for (idx, seg) in app.composer.split('\n').enumerate() {
+        let line_start = byte_offset;
+        let line_end = line_start + seg.len();
+        let prefix = if idx == 0 { " › " } else { "   " };
+        let mut spans = vec![Span::styled(prefix, t.fg(t.accent_primary, t.bg_elevated))];
+
+        if cursor >= line_start && cursor <= line_end {
+            cursor_line = idx;
+            let rel = cursor - line_start;
+            let before = &seg[..rel];
+            let after = &seg[rel..];
+            if !before.is_empty() {
+                spans.push(Span::styled(before.to_owned(), t.elevated()));
+            }
+            if let Some(ch) = after.chars().next() {
+                let ch_len = ch.len_utf8();
+                spans.push(Span::styled(ch.to_string(), t.accent_btn()));
+                let tail = &after[ch_len..];
+                if !tail.is_empty() {
+                    spans.push(Span::styled(tail.to_owned(), t.elevated()));
+                }
+            } else {
+                spans.push(Span::styled("█", t.fg(t.accent_primary, t.bg_elevated)));
+            }
+        } else {
+            spans.push(Span::styled(seg.to_owned(), t.elevated()));
+        }
+
+        rendered.push(Line::from(spans));
+        byte_offset = line_end + 1;
+    }
+
+    let cap = usize::from(area.height.max(1));
+    let start = if cursor_line >= cap {
+        cursor_line + 1 - cap
     } else {
-        app.composer
-            .split('\n')
-            .take(usize::from(area.height))
-            .enumerate()
-            .map(|(idx, seg)| {
-                let prefix = if idx == 0 { " › " } else { "   " };
-                Line::from(vec![
-                    Span::styled(prefix, t.fg(t.accent_primary, t.bg_elevated)),
-                    Span::styled(seg.to_owned(), t.elevated()),
-                ])
-            })
-            .collect()
+        0
     };
-    frame.render_widget(Paragraph::new(lines).style(t.elevated()), area);
+    let visible: Vec<Line<'static>> = rendered.into_iter().skip(start).take(cap).collect();
+    frame.render_widget(Paragraph::new(visible).style(t.elevated()), area);
 }
 
 fn render_keybar(frame: &mut Frame<'_>, app: &MilieuApp, area: Rect, wide: bool) {
     let t = &app.theme;
+    let in_flight = app.ui_state.is_provisional || app.ui_state.active_turn_id.is_some();
     let line = if let Some(notice) = &app.ui_state.status_notice {
         Line::from(Span::styled(
             format!(" {notice}"),
             t.bold(t.state_warn, t.bg_panel),
         ))
+    } else if in_flight {
+        Line::from(vec![
+            Span::styled(" ⏎", t.fg(t.fg_primary, t.bg_panel)),
+            Span::styled(" steer  ", t.muted(t.bg_panel)),
+            Span::styled("^X", t.fg(t.state_warn, t.bg_panel)),
+            Span::styled(" abort  ", t.muted(t.bg_panel)),
+            Span::styled("^D", t.fg(t.fg_primary, t.bg_panel)),
+            Span::styled(" detach  ", t.muted(t.bg_panel)),
+            Span::styled("^O", t.fg(t.fg_primary, t.bg_panel)),
+            Span::styled(" tool  ", t.muted(t.bg_panel)),
+            Span::styled("^K", t.fg(t.fg_primary, t.bg_panel)),
+            Span::styled(" cmd", t.muted(t.bg_panel)),
+        ])
     } else if wide {
         Line::from(vec![
             Span::styled(" ⏎", t.fg(t.fg_primary, t.bg_panel)),
@@ -213,6 +267,8 @@ fn render_keybar(frame: &mut Frame<'_>, app: &MilieuApp, area: Rect, wide: bool)
             Span::styled(" pane  ", t.muted(t.bg_panel)),
             Span::styled("f2", t.fg(t.fg_primary, t.bg_panel)),
             Span::styled(" runs  ", t.muted(t.bg_panel)),
+            Span::styled("^O", t.fg(t.fg_primary, t.bg_panel)),
+            Span::styled(" tool  ", t.muted(t.bg_panel)),
             Span::styled("^T", t.fg(t.fg_primary, t.bg_panel)),
             Span::styled(" theme  ", t.muted(t.bg_panel)),
             Span::styled("^K", t.fg(t.fg_primary, t.bg_panel)),

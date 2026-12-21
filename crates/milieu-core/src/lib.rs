@@ -13,9 +13,7 @@ mod projection_types;
 #[cfg(test)]
 mod tests;
 
-pub use jsonl::{
-    BoundedJsonlReader, DEFAULT_MAX_DECODED_BYTES, DEFAULT_MAX_REQUEST_BYTES, JsonlError,
-};
+pub use jsonl::{BoundedJsonlReader, DEFAULT_MAX_DECODED_BYTES, JsonlError};
 pub use projection::{
     CommittedTurnSummary, ParkedApprovalState, ProjectionError, ProjectionStepOutcome,
     StreamProjection, classify_tool_scope,

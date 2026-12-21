@@ -1,7 +1,7 @@
 //! `AppMode::Approval` overlay state, local SHA-256 verification, and scroll handling.
 
 use crossterm::event::{KeyCode, KeyEvent};
-use hexcore_protocol::{ApprovalScope, confirm_prompt_digest_hex};
+use hexcore_protocol::{ApprovalScope, confirm_prompt_digest_hex, decode_hex_32};
 use milieu_core::{ParkedApprovalState, classify_tool_scope};
 
 /// Prompt metadata displayed inside the confirmation approval overlay.
@@ -67,9 +67,9 @@ impl ApprovalOverlayState {
     /// Verifies the prompt digest locally and computes the allowed session scope.
     #[must_use]
     pub fn from_prompt(prompt: ApprovalPrompt) -> Self {
-        let parsed = decode_digest_hex(&prompt.digest_hex);
+        let parsed = decode_hex_32(&prompt.digest_hex);
         let digest_verified = match (&prompt.canonical_args_json, parsed) {
-            (Some(args), Some(_)) => {
+            (Some(args), Ok(_)) => {
                 confirm_prompt_digest_hex(
                     &prompt.rule_id,
                     &prompt.tool_name,
@@ -96,15 +96,9 @@ impl ApprovalOverlayState {
         }
     }
 
-    /// Returns the current line scroll offset for tall `unified_diff` payloads.
-    #[must_use]
-    pub fn diff_scroll(&self) -> usize {
-        self.diff_scroll
-    }
-
     /// Processes a keypress in `ActiveView::Approval`, returning `(close_overlay, Option<ApprovalDecision>)`.
     pub fn handle_key(&mut self, key: KeyEvent) -> (bool, Option<ApprovalDecision>) {
-        let parsed = decode_digest_hex(&self.prompt.digest_hex);
+        let parsed = decode_hex_32(&self.prompt.digest_hex);
         match key.code {
             KeyCode::Down | KeyCode::Char('j' | 'J') => {
                 let max_scroll = self.max_diff_scroll();
@@ -132,7 +126,7 @@ impl ApprovalOverlayState {
                 if !self.digest_verified {
                     return (false, None);
                 }
-                let Some(digest_bytes) = parsed else {
+                let Ok(digest_bytes) = parsed else {
                     return (false, None);
                 };
                 (
@@ -154,7 +148,7 @@ impl ApprovalOverlayState {
                 let Some(scope) = self.valid_session_scope else {
                     return (false, None);
                 };
-                let Some(digest_bytes) = parsed else {
+                let Ok(digest_bytes) = parsed else {
                     return (false, None);
                 };
                 (
@@ -189,29 +183,5 @@ impl ApprovalOverlayState {
             .unified_diff
             .as_deref()
             .map_or(0, |d| d.lines().count().saturating_sub(1))
-    }
-}
-
-/// Decodes a 64-character lowercase hex SHA-256 digest string.
-#[must_use]
-pub fn decode_digest_hex(hex: &str) -> Option<[u8; 32]> {
-    let bytes = hex.as_bytes();
-    if bytes.len() != 64 {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (idx, pair) in bytes.as_chunks::<2>().0.iter().enumerate() {
-        let hi = hex_nibble(pair[0])?;
-        let lo = hex_nibble(pair[1])?;
-        out[idx] = (hi << 4) | lo;
-    }
-    Some(out)
-}
-
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        _ => None,
     }
 }

@@ -4,6 +4,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 version.workspace = true
+publish.workspace = true
+repository.workspace = true
+description.workspace = true
 
 [lib]
 name = "milieu_tui"
@@ -19,11 +22,8 @@ hexcore-protocol.workspace = true
 milieu-bridge.workspace = true
 milieu-core.workspace = true
 milieu-gateway.workspace = true
-nix.workspace = true
 pulldown-cmark.workspace = true
 ratatui.workspace = true
-serde.workspace = true
-serde_json.workspace = true
 smol.workspace = true
 unicode-width.workspace = true
 

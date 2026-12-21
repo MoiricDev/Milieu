@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use hexcore_protocol::{EventPayload, SequencedEvent, decode_event};
+use milieu_bridge::vcr::VcrConfig;
 use milieu_bridge::{BridgeConfig, BridgeError, HexCoreBridge, default_daemon_socket_path};
 use milieu_core::{
     BoundedJsonlReader, DEFAULT_MAX_DECODED_BYTES, ProjectionStepOutcome, StreamProjection,
@@ -44,8 +45,14 @@ pub(crate) fn run_tail(args: &[String]) -> Result<(), String> {
         return tail_from_file(&path);
     }
 
+    let vcr_active = match VcrConfig::from_env() {
+        Ok(Some(_)) => true,
+        Ok(None) => false,
+        Err(err) => return Err(err.to_string()),
+    };
     let daemon_sock = match socket_path {
         Some(p) => p,
+        None if vcr_active => PathBuf::from("vcr-replay.sock"),
         None => default_daemon_socket_path().map_err(|e| e.to_string())?,
     };
 
@@ -123,11 +130,35 @@ async fn tail_live_daemon(socket_path: PathBuf) -> Result<(), String> {
         }
 
         loop {
+            let prev_wid = bridge.active_work_item_id();
+            let prev_epoch = bridge.stream_epoch().to_owned();
+            let prev_snap = bridge.projection().snapshot_seq();
             match bridge.poll_once(64, Some(5_000)).await {
                 Ok(events) => {
+                    if bridge.active_work_item_id() != prev_wid
+                        || bridge.stream_epoch() != prev_epoch
+                        || bridge.projection().snapshot_seq() != prev_snap
+                    {
+                        println!(
+                            "[resynced] work_item={} epoch={} snapshot_seq={} status={}",
+                            bridge.active_work_item_id(),
+                            bridge.stream_epoch(),
+                            bridge.projection().snapshot_seq(),
+                            bridge.projection().turn_status().as_str()
+                        );
+                    }
                     for ev in events {
                         print_live_event(&ev, bridge.projection());
                     }
+                }
+                Err(BridgeError::InactiveWorkItem {
+                    active_work_item_id,
+                }) => {
+                    eprintln!(
+                        "milieu tail active work_item changed to {active_work_item_id}; re-syncing..."
+                    );
+                    smol::Timer::after(Duration::from_millis(200)).await;
+                    break;
                 }
                 Err(BridgeError::Io(detail)) => {
                     eprintln!("milieu tail disconnected ({detail}); reconnecting...");

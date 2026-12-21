@@ -4,6 +4,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 version.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "Pure no_std HexCore stream projection, tool-class scope classifier, and bounded JSONL framing"
 
 [dependencies]
 hexcore-protocol.workspace = true

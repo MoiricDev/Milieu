@@ -13,7 +13,7 @@ pub mod vcr;
 #[cfg(test)]
 mod tests;
 
-pub use client::{BridgeConfig, HexCoreBridge};
+pub use client::{BridgeConfig, HexCoreBridge, next_request_id};
 pub use error::{BridgeError, MAX_SUN_PATH_BYTES};
 pub use path::{default_daemon_socket_path, validate_sun_path};
 pub use state_store::{CursorState, XdgStateStore};

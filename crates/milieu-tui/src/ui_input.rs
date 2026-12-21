@@ -1,12 +1,46 @@
-//! Terminal key and paste input routing for [`MilieuApp`].
+//! Terminal key, detach, focus, and composer cursor input routing for [`MilieuApp`].
+
+use std::time::{Duration, Instant};
 
 use crossterm::event::{Event as TerminalEvent, KeyCode, KeyEvent, KeyModifiers};
 
 use crate::bridge_driver::BridgeCommand;
 use crate::runs::RunsKeyOutcome;
-use crate::ui_state::{
-    ActiveView, ComposerLane, FocusPane, InspectorTab, MilieuApp, TimelineEntry,
-};
+use crate::stream_pane::stream_max_scroll;
+use crate::ui_state::{ActiveView, ComposerLane, FocusPane, InspectorTab, MilieuApp};
+
+/// Returns `true` when `ev` should detach/quit `milieu tui` cleanly without aborting turns.
+///
+/// - `Ctrl+D` detaches immediately in `ActiveView::Chat` when the composer is empty (even mid-turn).
+/// - Single `Ctrl+C` detaches when idle in `ActiveView::Chat`; double `Ctrl+C` within 800 ms
+///   detaches even during an active turn or overlay without ever emitting `AbortTurn`.
+pub fn should_detach_on_event(
+    ev: &TerminalEvent,
+    app: &MilieuApp,
+    last_ctrl_c: &mut Option<Instant>,
+) -> bool {
+    let TerminalEvent::Key(key) = ev else {
+        return false;
+    };
+    let ui = app.ui_state();
+    let in_flight = ui.is_provisional || ui.active_turn_id.is_some();
+    if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('d') {
+        return app.active_view() == ActiveView::Chat && app.composer_text().is_empty();
+    }
+    if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+        if !in_flight && app.active_view() == ActiveView::Chat {
+            return true;
+        }
+        let now = Instant::now();
+        if let Some(prev) = *last_ctrl_c
+            && now.saturating_duration_since(prev) <= Duration::from_millis(800)
+        {
+            return true;
+        }
+        *last_ctrl_c = Some(now);
+    }
+    false
+}
 
 impl MilieuApp {
     /// Processes a crossterm terminal event (key or bracketed paste) for the active view.
@@ -16,10 +50,11 @@ impl MilieuApp {
                 if self.show_palette {
                     self.palette_query.push_str(&text);
                 } else if self.ui_state.active_view == ActiveView::Chat {
-                    self.composer.push_str(&text);
+                    self.insert_composer_str(&text);
                 }
             }
             TerminalEvent::Key(key) => {
+                self.clear_status_notice();
                 if self.show_palette {
                     self.handle_palette_key(key);
                     return;
@@ -29,7 +64,12 @@ impl MilieuApp {
                         if let Some(overlay) = &mut self.approval_overlay {
                             let (close, decision) = overlay.handle_key(key);
                             if let Some(d) = decision {
-                                self.pending_approval_decision = Some(d);
+                                if self.bridge_handle.is_some() {
+                                    self.pending_commands
+                                        .push(BridgeCommand::ResolvePark { decision: d });
+                                } else {
+                                    self.pending_approval_decision = Some(d);
+                                }
                             }
                             if close {
                                 self.approval_overlay = None;
@@ -42,12 +82,8 @@ impl MilieuApp {
                         RunsKeyOutcome::Stay => {}
                         RunsKeyOutcome::Close => self.ui_state.active_view = ActiveView::Chat,
                         RunsKeyOutcome::SwitchWorkItem(work_item_id) => {
-                            self.ui_state.archived_blocks.clear();
-                            self.archived_focus = None;
-                            self.select_work_item(&work_item_id);
+                            self.switch_to_work_item(&work_item_id);
                             self.ui_state.active_view = ActiveView::Chat;
-                            self.ui_state.status_notice =
-                                Some(format!("Switched to work item {work_item_id}"));
                         }
                     },
                     ActiveView::Chat => self.handle_chat_key(key),
@@ -57,45 +93,20 @@ impl MilieuApp {
         }
     }
 
-    fn handle_palette_key(&mut self, key: KeyEvent) {
-        match key.code {
-            KeyCode::Esc => {
-                self.show_palette = false;
-                self.palette_query.clear();
-            }
-            KeyCode::Enter => {
-                let q = self.palette_query.trim().to_ascii_lowercase();
-                self.show_palette = false;
-                self.palette_query.clear();
-                self.run_palette_command(&q);
-            }
-            KeyCode::Backspace => {
-                self.palette_query.pop();
-            }
-            KeyCode::Char(ch) => self.palette_query.push(ch),
-            _ => {}
-        }
-    }
-
-    fn run_palette_command(&mut self, q: &str) {
-        if q.contains("theme") || q.contains("paper") || q.contains("obsidian") {
-            let next = self.theme.mode.toggle();
-            self.set_theme_mode(next);
-            self.ui_state.status_notice = Some(format!("Theme: {}", next.label()));
-        } else if q.contains("runs") || q.contains("sess") {
-            self.open_runs_view();
-            self.pending_commands.push(BridgeCommand::ListSessions);
-        } else if q.contains("steer") {
-            self.lane = ComposerLane::Steer;
-        } else if q.contains("immediate") {
-            self.lane = ComposerLane::Immediate;
-        } else if !q.is_empty() {
-            self.composer.push_str(q);
-        }
-    }
-
     fn handle_chat_key(&mut self, key: KeyEvent) {
         let turn_in_flight = self.ui_state.is_provisional || self.ui_state.active_turn_id.is_some();
+        let sessions_nav = self.show_sessions_drawer || self.focus_pane == FocusPane::Sessions;
+
+        if sessions_nav && self.handle_sessions_nav_key(key) {
+            return;
+        }
+        if self.focus_pane == FocusPane::Inspector
+            && self.composer.is_empty()
+            && self.handle_inspector_nav_key(key)
+        {
+            return;
+        }
+
         match (key.code, key.modifiers) {
             (KeyCode::Char('k'), KeyModifiers::CONTROL) => {
                 self.show_palette = true;
@@ -104,38 +115,39 @@ impl MilieuApp {
             (KeyCode::Char('t'), KeyModifiers::CONTROL) => {
                 let next = self.theme.mode.toggle();
                 self.set_theme_mode(next);
-                self.ui_state.status_notice = Some(format!("Theme: {}", next.label()));
+                self.set_status_notice(format!("Theme: {}", next.label()));
             }
             (KeyCode::Char('b'), KeyModifiers::CONTROL) => {
                 self.show_sessions_drawer = !self.show_sessions_drawer;
+                if self.show_sessions_drawer {
+                    self.sync_selected_work_item();
+                    if self.bridge_handle.is_some() {
+                        self.pending_commands.push(BridgeCommand::ListSessions);
+                    }
+                }
+            }
+            (KeyCode::Char('o'), KeyModifiers::CONTROL) => {
+                self.toggle_latest_tool_output();
+            }
+            (KeyCode::Char('o'), KeyModifiers::NONE)
+                if self.composer.is_empty() && self.focus_pane == FocusPane::Stream =>
+            {
+                self.toggle_latest_tool_output();
             }
             (KeyCode::Char('i'), KeyModifiers::NONE) if self.composer.is_empty() => {
                 self.show_inspector_drawer = !self.show_inspector_drawer;
             }
-            (KeyCode::Tab, _) => {
-                self.focus_pane = match self.focus_pane {
-                    FocusPane::Sessions => FocusPane::Stream,
-                    FocusPane::Stream => FocusPane::Inspector,
-                    FocusPane::Inspector => {
-                        self.inspector_tab = match self.inspector_tab {
-                            InspectorTab::Trace => InspectorTab::Evidence,
-                            InspectorTab::Evidence => InspectorTab::Runs,
-                            InspectorTab::Runs => InspectorTab::Trace,
-                        };
-                        FocusPane::Sessions
-                    }
-                };
+            (KeyCode::Tab, _) => self.cycle_focus_pane(),
+            (KeyCode::Char('x'), KeyModifiers::CONTROL) if turn_in_flight => {
+                self.request_explicit_abort();
             }
-            (KeyCode::Esc, _) | (KeyCode::Char('c'), KeyModifiers::CONTROL) if turn_in_flight => {
-                if let Some(tid) = self.ui_state.active_turn_id {
-                    self.pending_commands
-                        .push(BridgeCommand::AbortTurn { turn_id: tid });
-                }
-                self.ui_state.status_notice = Some(String::from("Abort requested for active turn"));
+            (KeyCode::Char('c'), KeyModifiers::CONTROL) if turn_in_flight => {
+                self.set_status_notice("Press Ctrl+C again or Ctrl+D to detach; Ctrl+X to abort");
             }
             (KeyCode::Esc, _) => {
                 self.show_sessions_drawer = false;
                 self.show_inspector_drawer = false;
+                self.focus_pane = FocusPane::Stream;
             }
             (KeyCode::F(2), _) => {
                 self.open_runs_view();
@@ -145,29 +157,152 @@ impl MilieuApp {
             }
             (KeyCode::F(3), _) => self.toggle_focused_archived_fold(),
             (KeyCode::PageUp, _) => {
-                self.scroll_from_bottom = self.scroll_from_bottom.saturating_add(5);
+                let max_scroll = stream_max_scroll(self);
+                self.scroll_from_bottom = self.scroll_from_bottom.saturating_add(5).min(max_scroll);
             }
             (KeyCode::PageDown, _) => {
-                self.scroll_from_bottom = self.scroll_from_bottom.saturating_sub(5);
+                let max_scroll = stream_max_scroll(self);
+                self.scroll_from_bottom = self.scroll_from_bottom.min(max_scroll).saturating_sub(5);
             }
             (KeyCode::Char('z'), KeyModifiers::NONE)
                 if self.composer.is_empty() && !self.ui_state.archived_blocks.is_empty() =>
             {
                 self.toggle_focused_archived_fold();
             }
+            (KeyCode::Left, KeyModifiers::NONE) => self.move_cursor_left(),
+            (KeyCode::Right, KeyModifiers::NONE) => self.move_cursor_right(),
+            (KeyCode::Home, _) | (KeyCode::Char('a'), KeyModifiers::CONTROL) => {
+                self.composer_cursor = 0;
+            }
+            (KeyCode::End, _) | (KeyCode::Char('e'), KeyModifiers::CONTROL) => {
+                self.composer_cursor = self.composer.len();
+            }
+            (KeyCode::Char('u'), KeyModifiers::CONTROL) => self.delete_to_line_start(),
+            (KeyCode::Char('w'), KeyModifiers::CONTROL) => self.delete_prev_word(),
             (KeyCode::Enter, KeyModifiers::ALT) => self.submit_composer(true),
-            (KeyCode::Enter, KeyModifiers::SHIFT) => self.composer.push('\n'),
+            (KeyCode::Enter, KeyModifiers::SHIFT) => self.insert_composer_char('\n'),
             (KeyCode::Enter, KeyModifiers::NONE) => {
                 let steer = self.ui_state.is_provisional || self.lane == ComposerLane::Steer;
                 self.submit_composer(steer);
             }
-            (KeyCode::Backspace, _) => {
-                self.composer.pop();
-            }
+            (KeyCode::Backspace, _) => self.backspace_composer(),
+            (KeyCode::Delete, _) => self.delete_at_cursor(),
             (KeyCode::Char(ch), KeyModifiers::NONE | KeyModifiers::SHIFT) => {
-                self.composer.push(ch);
+                self.insert_composer_char(ch);
             }
             _ => {}
+        }
+    }
+
+    fn handle_sessions_nav_key(&mut self, key: KeyEvent) -> bool {
+        match (key.code, key.modifiers) {
+            (KeyCode::Up, KeyModifiers::NONE) => {
+                self.runs_view.selected_work_item =
+                    self.runs_view.selected_work_item.saturating_sub(1);
+                true
+            }
+            (KeyCode::Down, KeyModifiers::NONE) => {
+                let max_idx = self.runs_view.work_items.len().saturating_sub(1);
+                self.runs_view.selected_work_item = self
+                    .runs_view
+                    .selected_work_item
+                    .saturating_add(1)
+                    .min(max_idx);
+                true
+            }
+            (KeyCode::Char('k' | 'K'), KeyModifiers::NONE | KeyModifiers::SHIFT)
+                if self.composer.is_empty() =>
+            {
+                self.runs_view.selected_work_item =
+                    self.runs_view.selected_work_item.saturating_sub(1);
+                true
+            }
+            (KeyCode::Char('j' | 'J'), KeyModifiers::NONE | KeyModifiers::SHIFT)
+                if self.composer.is_empty() =>
+            {
+                let max_idx = self.runs_view.work_items.len().saturating_sub(1);
+                self.runs_view.selected_work_item = self
+                    .runs_view
+                    .selected_work_item
+                    .saturating_add(1)
+                    .min(max_idx);
+                true
+            }
+            (KeyCode::Enter, KeyModifiers::NONE)
+                if self.composer.is_empty() && !self.runs_view.work_items.is_empty() =>
+            {
+                let idx = self
+                    .runs_view
+                    .selected_work_item
+                    .min(self.runs_view.work_items.len().saturating_sub(1));
+                let wid = self.runs_view.work_items[idx].work_item_id.clone();
+                self.switch_to_work_item(&wid);
+                self.show_sessions_drawer = false;
+                self.focus_pane = FocusPane::Stream;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn handle_inspector_nav_key(&mut self, key: KeyEvent) -> bool {
+        match (key.code, key.modifiers) {
+            (KeyCode::Left, KeyModifiers::NONE) | (KeyCode::Char('h'), KeyModifiers::NONE) => {
+                self.inspector_tab = match self.inspector_tab {
+                    InspectorTab::Trace => InspectorTab::Runs,
+                    InspectorTab::Evidence => InspectorTab::Trace,
+                    InspectorTab::Runs => InspectorTab::Evidence,
+                };
+                true
+            }
+            (KeyCode::Right, KeyModifiers::NONE) | (KeyCode::Char('l'), KeyModifiers::NONE) => {
+                self.inspector_tab = match self.inspector_tab {
+                    InspectorTab::Trace => InspectorTab::Evidence,
+                    InspectorTab::Evidence => InspectorTab::Runs,
+                    InspectorTab::Runs => InspectorTab::Trace,
+                };
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn cycle_focus_pane(&mut self) {
+        self.focus_pane = match self.focus_pane {
+            FocusPane::Sessions => FocusPane::Stream,
+            FocusPane::Stream => FocusPane::Inspector,
+            FocusPane::Inspector => {
+                self.inspector_tab = match self.inspector_tab {
+                    InspectorTab::Trace => InspectorTab::Evidence,
+                    InspectorTab::Evidence => InspectorTab::Runs,
+                    InspectorTab::Runs => InspectorTab::Trace,
+                };
+                self.sync_selected_work_item();
+                FocusPane::Sessions
+            }
+        };
+    }
+
+    fn sync_selected_work_item(&mut self) {
+        if let Some(idx) = self.runs_view.work_items.iter().position(|w| w.active) {
+            self.runs_view.selected_work_item = idx;
+        }
+    }
+
+    fn switch_to_work_item(&mut self, work_item_id: &str) {
+        self.ui_state.archived_blocks.clear();
+        self.archived_focus = None;
+        self.evidence_items.clear();
+        self.scroll_from_bottom = 0;
+        self.select_work_item(work_item_id);
+        self.set_status_notice(format!("Switched to work item {work_item_id}"));
+    }
+
+    pub(crate) fn request_explicit_abort(&mut self) {
+        if let Some(tid) = self.ui_state.active_turn_id {
+            self.pending_commands
+                .push(BridgeCommand::AbortTurn { turn_id: tid });
+            self.set_status_notice("Abort requested for active turn");
         }
     }
 
@@ -185,21 +320,5 @@ impl MilieuApp {
         } else {
             self.archived_focus = Some(idx);
         }
-    }
-
-    fn submit_composer(&mut self, steer: bool) {
-        let trimmed = self.composer.trim().to_owned();
-        if trimmed.is_empty() {
-            return;
-        }
-        self.composer.clear();
-        self.timeline.push(TimelineEntry::User {
-            text: trimmed.clone(),
-            steer,
-        });
-        self.pending_commands.push(BridgeCommand::SubmitTurn {
-            text: trimmed,
-            steer,
-        });
     }
 }
