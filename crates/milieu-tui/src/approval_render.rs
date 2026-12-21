@@ -104,8 +104,11 @@ pub fn render_approval_overlay(
         render_diff_pane(frame, chunks[3], diff, overlay.diff_scroll, theme);
     } else {
         frame.render_widget(
-            Paragraph::new(Line::from(Span::styled("  no unified diff attached", theme.muted(bg))))
-                .style(theme.canvas()),
+            Paragraph::new(Line::from(Span::styled(
+                "  no unified diff attached",
+                theme.muted(bg),
+            )))
+            .style(theme.canvas()),
             chunks[3],
         );
     }
@@ -117,8 +120,14 @@ pub fn render_approval_overlay(
 
     let mut actions = vec![Span::styled(" ", theme.panel())];
     if overlay.digest_verified {
-        actions.push(Span::styled("y", theme.bold(theme.state_ok, theme.bg_panel)));
-        actions.push(Span::styled(" approve once   ", theme.muted(theme.bg_panel)));
+        actions.push(Span::styled(
+            "y",
+            theme.bold(theme.state_ok, theme.bg_panel),
+        ));
+        actions.push(Span::styled(
+            " approve once   ",
+            theme.muted(theme.bg_panel),
+        ));
         if let Some(scope) = overlay.valid_session_scope {
             actions.push(Span::styled(
                 "a",
@@ -130,10 +139,16 @@ pub fn render_approval_overlay(
             ));
         }
     }
-    actions.push(Span::styled("n/esc", theme.bold(theme.state_err, theme.bg_panel)));
+    actions.push(Span::styled(
+        "n/esc",
+        theme.bold(theme.state_err, theme.bg_panel),
+    ));
     actions.push(Span::styled(" deny   ", theme.muted(theme.bg_panel)));
     if p.unified_diff.is_some() {
-        actions.push(Span::styled("j/k", theme.fg(theme.fg_primary, theme.bg_panel)));
+        actions.push(Span::styled(
+            "j/k",
+            theme.fg(theme.fg_primary, theme.bg_panel),
+        ));
         actions.push(Span::styled(" scroll", theme.muted(theme.bg_panel)));
     }
     frame.render_widget(

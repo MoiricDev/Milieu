@@ -60,7 +60,15 @@ pub(crate) fn handle_pair_post(
             (code, lbl)
         }
     };
-    finish_pair(stream, req, &candidate, label.as_deref(), policy, auth, true)
+    finish_pair(
+        stream,
+        req,
+        &candidate,
+        label.as_deref(),
+        policy,
+        auth,
+        true,
+    )
 }
 
 fn is_authenticated(req: &HttpRequest, auth: &GatewayAuth) -> bool {

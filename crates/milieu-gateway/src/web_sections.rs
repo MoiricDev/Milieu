@@ -190,13 +190,19 @@ fn push_snapshot_records(html: &mut String, snap: Option<&Json>) -> bool {
                     html.push_str("</div></article>");
                 }
                 Some("assistant_message") => {
-                    let text = rec.field("visible_text").and_then(Json::as_str).unwrap_or("");
+                    let text = rec
+                        .field("visible_text")
+                        .and_then(Json::as_str)
+                        .unwrap_or("");
                     html.push_str("<article class=\"msg msg-asst\"><div class=\"meta\">Assistant</div><div class=\"msg-body\">");
                     push_html_escaped(html, text);
                     html.push_str("</div></article>");
                 }
                 Some("tool_call_settled") => {
-                    let preview = rec.field("inline_preview").and_then(Json::as_str).unwrap_or("");
+                    let preview = rec
+                        .field("inline_preview")
+                        .and_then(Json::as_str)
+                        .unwrap_or("");
                     html.push_str("<details class=\"tool-row\"><summary class=\"tool-summary\"><span class=\"ok-txt\">✓</span><span class=\"mono tool-name\">tool</span><span class=\"meta mono tool-preview\">");
                     push_html_escaped(html, preview);
                     html.push_str("</span></summary><div class=\"tool-detail mono meta\">");
@@ -224,12 +230,24 @@ fn push_snapshot_records(html: &mut String, snap: Option<&Json>) -> bool {
 }
 
 fn push_parked_card(html: &mut String, parked: &Json) {
-    let seq = parked.field("seq").and_then(Json::as_u64).unwrap_or_else(|| 0);
+    let seq = parked
+        .field("seq")
+        .and_then(Json::as_u64)
+        .unwrap_or_else(|| 0);
     let turn_id = parked.field("turn_id").and_then(Json::as_u64).unwrap_or(1);
-    let reason = parked.field("reason_summary").and_then(Json::as_str).unwrap_or("Approval required");
+    let reason = parked
+        .field("reason_summary")
+        .and_then(Json::as_str)
+        .unwrap_or("Approval required");
     let ap = parked.field("approval");
-    let tool = ap.and_then(|a| a.field("tool_name")).and_then(Json::as_str).unwrap_or("");
-    let digest = ap.and_then(|a| a.field("digest")).and_then(Json::as_str).unwrap_or("");
+    let tool = ap
+        .and_then(|a| a.field("tool_name"))
+        .and_then(Json::as_str)
+        .unwrap_or("");
+    let digest = ap
+        .and_then(|a| a.field("digest"))
+        .and_then(Json::as_str)
+        .unwrap_or("");
     let scope = classify_tool_scope(tool);
     wfmt(
         html,
@@ -250,19 +268,29 @@ fn push_parked_card(html: &mut String, parked: &Json) {
         }
     }
     let scope_str = scope.map_or("", |s| s.as_str());
-    let sess_dis = if scope.is_some() { "" } else { " disabled aria-disabled=\"true\"" };
+    let sess_dis = if scope.is_some() {
+        ""
+    } else {
+        " disabled aria-disabled=\"true\""
+    };
     wfmt(
         html,
-        format_args!("<div class=\"warrant-actions\"><button type=\"button\" class=\"btn btn-ok\" data-approve=\"{turn_id}\" data-seq=\"{seq}\" data-digest=\""),
+        format_args!(
+            "<div class=\"warrant-actions\"><button type=\"button\" class=\"btn btn-ok\" data-approve=\"{turn_id}\" data-seq=\"{seq}\" data-digest=\""
+        ),
     );
     push_html_escaped(html, digest);
     wfmt(
         html,
-        format_args!("\">Approve</button><button type=\"button\" class=\"btn\" data-approve-session=\"{turn_id}\" data-seq=\"{seq}\" data-scope=\"{scope_str}\" data-digest=\""),
+        format_args!(
+            "\">Approve</button><button type=\"button\" class=\"btn\" data-approve-session=\"{turn_id}\" data-seq=\"{seq}\" data-scope=\"{scope_str}\" data-digest=\""
+        ),
     );
     push_html_escaped(html, digest);
     wfmt(
         html,
-        format_args!("\"{sess_dis}>Allow Session</button><button type=\"button\" class=\"btn btn-err\" data-reject=\"{turn_id}\" data-seq=\"{seq}\">Deny</button></div></section>"),
+        format_args!(
+            "\"{sess_dis}>Allow Session</button><button type=\"button\" class=\"btn btn-err\" data-reject=\"{turn_id}\" data-seq=\"{seq}\">Deny</button></div></section>"
+        ),
     );
 }

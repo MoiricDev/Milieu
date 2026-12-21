@@ -97,7 +97,11 @@ fn render_top_bar(frame: &mut Frame<'_>, app: &MilieuApp, area: Rect, wide: bool
         Span::styled("milieu", t.bold(t.fg_primary, t.bg_panel)),
         Span::styled(
             if wide {
-                format!(" · {status} · {} · {}", t.mode.label(), app.ui_state.cost_label)
+                format!(
+                    " · {status} · {} · {}",
+                    t.mode.label(),
+                    app.ui_state.cost_label
+                )
             } else {
                 format!(" · {status} · {}", app.ui_state.cost_label)
             },
@@ -127,7 +131,12 @@ fn render_v_hairline(
     area: Rect,
 ) {
     let lines: Vec<Line<'static>> = (0..area.height)
-        .map(|_| Line::from(Span::styled("│", ratatui::style::Style::default().bg(bg).fg(fg))))
+        .map(|_| {
+            Line::from(Span::styled(
+                "│",
+                ratatui::style::Style::default().bg(bg).fg(fg),
+            ))
+        })
         .collect();
     frame.render_widget(Paragraph::new(lines), area);
 }
@@ -158,10 +167,7 @@ fn render_composer_divider(
     }
     let line_str: String = chars.into_iter().collect();
     frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(
-            line_str,
-            t.hairline(t.bg_canvas),
-        ))),
+        Paragraph::new(Line::from(Span::styled(line_str, t.hairline(t.bg_canvas)))),
         area,
     );
 }

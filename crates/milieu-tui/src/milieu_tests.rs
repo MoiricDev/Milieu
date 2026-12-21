@@ -61,7 +61,10 @@ fn approval_overlay_enforces_digest_and_tool_class_scope_gating() {
         bad.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE)),
         (false, None)
     );
-    assert!(bad.handle_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE)).0);
+    assert!(
+        bad.handle_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE))
+            .0
+    );
 }
 
 #[test]
