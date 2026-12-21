@@ -12,7 +12,10 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use hexcore_protocol::{ApprovalPayload, EventPayload, SequencedEvent, confirm_prompt_digest_hex};
+use hexcore_protocol::{
+    ApprovalPayload, EventPayload, SequencedEvent, SessionInfo, TurnLifecycleStatus,
+    confirm_prompt_digest_hex,
+};
 use mock_daemon::handle_client;
 
 pub const TEST_EPOCH: &str = "0123456789abcdef0123456789abcdef";
@@ -122,6 +125,8 @@ pub struct MockDaemonState {
     pub abort_seen: bool,
     pub resolve_winners: Vec<(String, u64)>,
     pub steers: Vec<(String, String)>,
+    pub sessions: Vec<SessionInfo>,
+    pub next_wid: u128,
 }
 
 pub struct MockHexCoreDaemon {
@@ -179,6 +184,17 @@ impl MockHexCoreDaemon {
             abort_seen: false,
             resolve_winners: Vec::new(),
             steers: Vec::new(),
+            sessions: vec![SessionInfo {
+                work_item_id: 1,
+                name: String::from("default"),
+                model_id: String::from("model-alpha"),
+                active: true,
+                turn_status: TurnLifecycleStatus::Idle,
+                created_ms: 1_700_000_000_000,
+                last_activity_ms: 1_700_000_000_000,
+                parked_seq: None,
+            }],
+            next_wid: 2,
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let stop_bg = Arc::clone(&stop);

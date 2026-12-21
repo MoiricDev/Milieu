@@ -8,9 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hexcore_protocol::{
-    ErrorCode, EventPayload, Lane, PROTOCOL_MAJOR, PROTOCOL_MINOR, RequestOp, ResponseBody,
-    ResponseEnvelope, ResponseResult, SequencedEvent, SoftInterruptSource, SubmissionKind,
-    TurnLifecycleStatus, WireError, WireErrorKind, decode_request, encode_response,
+    ControlCommand, ErrorCode, EventPayload, Lane, ModelInfo, PROTOCOL_MAJOR, PROTOCOL_MINOR,
+    RequestOp, ResponseBody, ResponseEnvelope, ResponseResult, SequencedEvent, SessionInfo,
+    SoftInterruptSource, SubmissionKind, TurnLifecycleStatus, WireError, WireErrorKind,
+    decode_request, encode_response,
 };
 
 use super::{MockDaemonState, TEST_EPOCH};
@@ -112,9 +113,44 @@ pub(super) fn handle_client(
                 RequestOp::ListSessions => ResponseEnvelope {
                     id: Some(req.id),
                     body: ResponseBody::Ok(ResponseResult::ListSessions {
-                        sessions: Vec::new(),
+                        sessions: st.sessions.clone(),
                     }),
                 },
+                RequestOp::ListModels => ResponseEnvelope {
+                    id: Some(req.id),
+                    body: ResponseBody::Ok(ResponseResult::ListModels {
+                        models: vec![
+                            ModelInfo {
+                                model_id: String::from("model-alpha"),
+                                display_name: String::from("Model Alpha"),
+                                context_window: 262_144,
+                            },
+                            ModelInfo {
+                                model_id: String::from("model-beta"),
+                                display_name: String::from("Model Beta"),
+                                context_window: 131_072,
+                            },
+                        ],
+                        active_model_id: String::from("model-alpha"),
+                    }),
+                },
+                RequestOp::SessionInfo { work_item_id } => {
+                    match st.sessions.iter().find(|s| s.work_item_id == work_item_id) {
+                        Some(s) => ResponseEnvelope {
+                            id: Some(req.id),
+                            body: ResponseBody::Ok(ResponseResult::SessionInfo {
+                                session: s.clone(),
+                            }),
+                        },
+                        None => ResponseEnvelope {
+                            id: Some(req.id),
+                            body: ResponseBody::Err(WireError {
+                                detail: Some(String::from("unknown session")),
+                                kind: WireErrorKind::UnknownWorkItem,
+                            }),
+                        },
+                    }
+                }
                 RequestOp::PollDeltas {
                     since_seq,
                     max_batch,
@@ -201,6 +237,55 @@ pub(super) fn handle_client(
                                 request_id: submission.request_id,
                                 accepted_seq,
                                 lane: Lane::Immediate,
+                            }),
+                        }
+                    }
+                    SubmissionKind::Control {
+                        command: ControlCommand::SessionNew { name },
+                    } => {
+                        let new_id = st.next_wid;
+                        st.next_wid += 1;
+                        for s in &mut st.sessions {
+                            s.active = false;
+                        }
+                        st.sessions.insert(
+                            0,
+                            SessionInfo {
+                                work_item_id: new_id,
+                                name,
+                                model_id: String::from("model-alpha"),
+                                active: true,
+                                turn_status: TurnLifecycleStatus::Idle,
+                                created_ms: 1_700_000_000_000,
+                                last_activity_ms: 1_700_000_000_000,
+                                parked_seq: None,
+                            },
+                        );
+                        accepted_seq += 1;
+                        ResponseEnvelope {
+                            id: Some(req.id),
+                            body: ResponseBody::Ok(ResponseResult::Submit {
+                                request_id: submission.request_id,
+                                accepted_seq,
+                                lane: Lane::Control,
+                            }),
+                        }
+                    }
+                    SubmissionKind::Control {
+                        command: ControlCommand::SessionSwitch { name },
+                    } => {
+                        if let Some(pos) = st.sessions.iter().position(|s| s.name == name) {
+                            for (idx, s) in st.sessions.iter_mut().enumerate() {
+                                s.active = idx == pos;
+                            }
+                        }
+                        accepted_seq += 1;
+                        ResponseEnvelope {
+                            id: Some(req.id),
+                            body: ResponseBody::Ok(ResponseResult::Submit {
+                                request_id: submission.request_id,
+                                accepted_seq,
+                                lane: Lane::Control,
                             }),
                         }
                     }
