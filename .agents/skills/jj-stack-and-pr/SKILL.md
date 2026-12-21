@@ -9,7 +9,7 @@ description: Manage colocated Jujutsu (jj) commits, isolated parallel workspaces
 
 - Always pass `--no-pager` to every `jj` command (`jj --no-pager status`, `jj --no-pager log -r 'all()' --limit 10`).
 - Use SSH remotes (`git@github.com:<owner>/<repo>.git`) when pushing `.github/workflows/*.yml`.
-- Keep `Cargo.lock` unchanged unless a dependency change is approved (`--locked` runs in CI); after `cargo xtask rename`, verify `Cargo.lock` was refreshed offline (`cargo update --workspace --offline`) and `enforced_since` points at the new repository root.
+- Keep `Cargo.lock` unchanged unless a dependency change is approved (`--locked` runs in CI). When updating workspace manifests or git pins, refresh `Cargo.lock` deliberately and confirm `enforced_since` in `verification/trust-boundary.toml` remains an ancestor of `develop`.
 - When a CI gate checks PR labels or description metadata, declare `pull_request.types: [opened, edited, synchronize, reopened, labeled, unlabeled]` so label/body updates re-trigger CI.
 - Never pass `--allow-new` to `jj git push --bookmark <name>`.
 
@@ -17,9 +17,9 @@ description: Manage colocated Jujutsu (jj) commits, isolated parallel workspaces
 
 Order each change as separate commits:
 
-1. `Trust-Boundary: specification` (docs/architecture, `capabilities.toml`, `docs/philosophy.md`).
-2. `Trust-Boundary: verifier` (`xtask/`, `verification/`, `PURITY.toml`, `RATCHET.toml`, manifests, `.github/workflows/`, `.agents/`).
-3. Implementation (no `Trust-Boundary:` trailer; `crates/*/src/`, `adapters/`).
+1. `Trust-Boundary: specification` (`DESIGN.md`, `docs/architecture/`, `docs/specs/`, `docs/philosophy.md`).
+2. `Trust-Boundary: verifier` (`xtask/`, `verification/`, `crates/milieu-core/PURITY.toml`, `THIRD_PARTY.md`, `crates/*/tests/`, `.github/workflows/`, `.github/CODEOWNERS`, `.agents/`, `.cargo/`, `Cargo.toml`, `rust-toolchain.toml`, `deny.toml`).
+3. Implementation (no `Trust-Boundary:` trailer; `crates/*/src/`, `crates/milieu-gateway/assets/`).
 
 ## 3. Isolated Workspaces for Parallel Work
 

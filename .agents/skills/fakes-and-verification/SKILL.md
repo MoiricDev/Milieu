@@ -9,20 +9,20 @@ description: Run offline zero-quota verification against stateful protocol fakes
 
 Never get a pass by weakening a contract, strengthening a precondition, deleting or skipping a failing test, adding silent error masks (`let _ =`, `.unwrap_or_default()`), or adding unallowlisted escapes, unless explicitly requested. If a claim cannot be proved or a check fails, state which obligation is open and why.
 
-## 2. Stateful Fakes First
+## 2. Offline Fixtures and VCR First
 
-- Keep routine tests and CI offline with zero external API spend by running against stateful fakes under `adapters/fake`.
-- Verify both happy paths and injected fault paths (for example `FakeSink::failing_after`).
+- Keep routine tests and CI offline with zero external API spend by running against clean-room VCR cassettes (`milieu_bridge::vcr`), `TestBackend` terminal snapshots, and mock `HexCore` UDS servers in crate integration tests (`crates/milieu-bridge/tests/`, `crates/milieu-gateway/tests/`, and `crates/milieu-tui/tests/`).
+- Verify both happy paths and injected fault paths (for example stale `expected_seq`, `StreamEpochChanged`, `InactiveWorkItem`, digest mismatch, and oversize `.jsonl` lines).
 
 ## 3. Negative Invariant Probing, Runner Stability, and Break-the-Body Rule
 
 A contract or check can be too weak and still pass. Prove guardrails actually fire in an isolated scratch copy:
 
-1. **Purity probe:** add `use std::fs;` or a `[target.'cfg(unix)'.dependencies]` / `package = "tokio"` alias to `*-kernel` and confirm `cargo xtask check-core-purity` fails.
-2. **Layer probe:** add a dependency from `*-ports` to `adapters/fake` and confirm `cargo xtask check-layers` fails.
-3. **Ratchet probe:** add a `> 350`-line `.rs` file, a `.ok();` / `drop(call())` mask, or production code under `#[cfg(any(unix, test))]` and confirm `cargo xtask ratchet` fails.
-4. **Trust-boundary probe:** commit a change touching both `verification/trust-boundary.toml` and kernel `src/` with no trailer, or pass an unresolved `--base`, and confirm `cargo xtask check-trust-boundary` fails.
-5. **Break-the-body check (Rattle rule):** for any new test or verifier check, break the implementation body on purpose and confirm the check refuses it before reverting the break.
+1. **Purity probe.** Add `use std::fs;` or a `[target.'cfg(unix)'.dependencies]` / `package = "tokio"` alias to `crates/milieu-core` and confirm `cargo xtask check-core-purity` fails.
+2. **Layer probe.** Add a lateral dependency from `crates/milieu-gateway` to `milieu-bridge` (or from `crates/milieu-core` to `milieu-bridge`) and confirm `cargo xtask check-layers` fails.
+3. **Ratchet probe.** Add a `> 350`-line `.rs` file, a `.ok();` / `drop(call())` mask, or production code under `#[cfg(any(unix, test))]` and confirm `cargo xtask ratchet` fails.
+4. **Trust-boundary probe.** Commit a change touching both `verification/trust-boundary.toml` and `crates/milieu-core/src/` with no trailer, or pass an unresolved `--base`, and confirm `cargo xtask check-trust-boundary` fails.
+5. **Break-the-body check (Rattle rule).** For any new test or verifier check, break the implementation body on purpose and confirm the check refuses it before reverting the break.
 
 Keep CI tests deterministic under `cargo-nextest` and `ubuntu-latest`:
 
