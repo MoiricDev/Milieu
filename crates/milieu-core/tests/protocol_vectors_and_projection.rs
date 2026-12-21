@@ -213,8 +213,8 @@ fn stream_projection_handles_provisional_retract_dedup_park_and_turn_done() {
     let mut proj = StreamProjection::new();
     assert_eq!(proj.format_cost_label(), "—");
 
-    assert!(proj.on_hello("0123456789abcdef0123456789abcdef", 1, 0));
-    assert!(!proj.on_hello("0123456789abcdef0123456789abcdef", 1, 0));
+    assert!(proj.on_hello("0123456789abcdef0123456789abcdef", 1));
+    assert!(!proj.on_hello("0123456789abcdef0123456789abcdef", 1));
 
     let ev = |seq: u64, payload: EventPayload| SequencedEvent {
         seq,
@@ -578,5 +578,30 @@ fn regression_b2_b4_and_provisional_turn_id_snapshot_invariants() {
             },
         ))
         .is_ok()
+    );
+}
+
+#[test]
+fn restore_head_seq_advances_monotonically_without_regressing() {
+    let mut proj = StreamProjection::new();
+    assert!(proj.on_hello("0123456789abcdef0123456789abcdef", 1));
+    assert_eq!(proj.head_seq(), 0);
+
+    proj.restore_head_seq(5);
+    assert_eq!(proj.head_seq(), 5);
+
+    // Must never regress head_seq backwards.
+    proj.restore_head_seq(2);
+    assert_eq!(proj.head_seq(), 5);
+
+    // Events at or below restored head_seq are ignored idempotently.
+    let dup = SequencedEvent {
+        seq: 5,
+        work_item_id: 1,
+        payload: EventPayload::TurnStarted { turn_id: 1 },
+    };
+    assert_eq!(
+        proj.apply_event(&dup).unwrap(),
+        ProjectionStepOutcome::IgnoredDuplicate { seq: 5 }
     );
 }

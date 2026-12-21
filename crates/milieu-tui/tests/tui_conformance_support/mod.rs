@@ -11,10 +11,10 @@ use std::time::Duration;
 
 use crossterm::event::{Event as TerminalEvent, KeyCode, KeyEvent, KeyModifiers};
 use hexcore_protocol::{
-    ErrorCode, EventPayload, InFlightTurn, Lane, PROTOCOL_MAJOR, PROTOCOL_MINOR, RequestOp,
-    ResponseBody, ResponseEnvelope, ResponseResult, SequencedEvent, SessionInfo, SubmissionKind,
-    TurnDoneStatus, TurnLifecycleStatus, TurnStopReason, WireError, WireErrorKind, decode_request,
-    encode_response,
+    ControlCommand, ErrorCode, EventPayload, InFlightTurn, Lane, PROTOCOL_MAJOR, PROTOCOL_MINOR,
+    RequestOp, ResponseBody, ResponseEnvelope, ResponseResult, SequencedEvent, SessionInfo,
+    SubmissionKind, TurnDoneStatus, TurnLifecycleStatus, TurnStopReason, WireError, WireErrorKind,
+    decode_request, encode_response,
 };
 use milieu_tui::MilieuApp;
 use ratatui::Terminal;
@@ -106,13 +106,17 @@ pub fn find_text_styles(buf: &Buffer, needle: &str) -> Vec<Vec<Style>> {
 }
 
 pub struct MockDaemonState {
+    pub active_work_item_id: u128,
     pub events: Vec<SequencedEvent>,
     pub next_seq: u64,
     pub next_turn_id: u64,
     pub parked: Option<SequencedEvent>,
+    pub parked_by_wid: BTreeMap<u128, SequencedEvent>,
     pub sessions: Vec<SessionInfo>,
     pub abort_seen: bool,
     pub recorded_submissions: Vec<SubmissionKind>,
+    pub recorded_submit_ids: Vec<u128>,
+    pub resolved_parks: Vec<(u128, u64, u64, bool)>,
 }
 
 pub struct ScriptedUdsDaemon {
@@ -132,13 +136,17 @@ impl ScriptedUdsDaemon {
         listener.set_nonblocking(true).expect("nonblocking");
 
         let state = Arc::new(Mutex::new(MockDaemonState {
+            active_work_item_id: 1,
             events: Vec::new(),
             next_seq: 1,
             next_turn_id: 1,
             parked: None,
+            parked_by_wid: BTreeMap::new(),
             sessions: Vec::new(),
             abort_seen: false,
             recorded_submissions: Vec::new(),
+            recorded_submit_ids: Vec::new(),
+            resolved_parks: Vec::new(),
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let stop_bg = Arc::clone(&stop);
@@ -231,7 +239,12 @@ fn handle_client(
                 RequestOp::Hello { .. } => {
                     hello_done = true;
                     let st = state.lock().expect("lock state");
-                    let head = st.events.last().map_or(0, |e| e.seq);
+                    let active_wid = st.active_work_item_id;
+                    let head = st
+                        .events
+                        .iter()
+                        .rfind(|e| e.work_item_id == active_wid)
+                        .map_or(0, |e| e.seq);
                     ResponseEnvelope {
                         id: Some(req.id),
                         body: ResponseBody::Ok(ResponseResult::Hello {
@@ -240,8 +253,8 @@ fn handle_client(
                             server_minor: PROTOCOL_MINOR,
                             stream_epoch: String::from("0123456789abcdef0123456789abcdef"),
                             server_caps: vec![String::from("soft_interrupt")],
-                            active_work_item_id: 1,
-                            head_seq: BTreeMap::from([(1u128, head)]),
+                            active_work_item_id: active_wid,
+                            head_seq: BTreeMap::from([(active_wid, head)]),
                         }),
                     }
                 }
@@ -257,7 +270,12 @@ fn handle_client(
             let mut st = state.lock().expect("lock state");
             match req.op {
                 RequestOp::Snapshot { work_item_id } => {
-                    let in_flight = st.parked.as_ref().and_then(|ev| match &ev.payload {
+                    let parked = st
+                        .parked_by_wid
+                        .get(&work_item_id)
+                        .cloned()
+                        .or_else(|| st.parked.clone());
+                    let in_flight = parked.as_ref().and_then(|ev| match &ev.payload {
                         EventPayload::TurnParked { turn_id, .. } => Some(InFlightTurn {
                             turn_id: *turn_id,
                             text: String::new(),
@@ -265,13 +283,25 @@ fn handle_client(
                         }),
                         _ => None,
                     });
+                    let snap_seq = parked
+                        .as_ref()
+                        .map(|p| p.seq)
+                        .into_iter()
+                        .chain(
+                            st.events
+                                .iter()
+                                .filter(|e| e.work_item_id == work_item_id)
+                                .map(|e| e.seq),
+                        )
+                        .max()
+                        .unwrap_or(0);
                     ResponseEnvelope {
                         id: Some(req.id),
                         body: ResponseBody::Ok(ResponseResult::Snapshot {
-                            snapshot_seq: st.events.last().map_or(0, |e| e.seq),
+                            snapshot_seq: snap_seq,
                             stream_epoch: String::from("0123456789abcdef0123456789abcdef"),
                             work_item_id,
-                            turn_status: if st.parked.is_some() {
+                            turn_status: if parked.is_some() {
                                 TurnLifecycleStatus::Parked
                             } else {
                                 TurnLifecycleStatus::Idle
@@ -279,7 +309,7 @@ fn handle_client(
                             active_head: None,
                             visible_records: Vec::new(),
                             in_flight,
-                            parked: st.parked.clone(),
+                            parked,
                         }),
                     }
                 }
@@ -290,34 +320,83 @@ fn handle_client(
                     }),
                 },
                 RequestOp::PollDeltas {
+                    work_item_id,
                     since_seq,
                     max_batch,
                     ..
                 } => {
-                    let head = st.events.last().map_or(0, |e| e.seq);
-                    let cap = (max_batch as usize).clamp(1, 256);
-                    let events = st
-                        .events
-                        .iter()
-                        .filter(|e| e.seq > since_seq)
-                        .take(cap)
-                        .cloned()
-                        .collect();
-                    ResponseEnvelope {
-                        id: Some(req.id),
-                        body: ResponseBody::Ok(ResponseResult::PollDeltasEvents {
-                            head_seq: head,
-                            events,
-                        }),
+                    if work_item_id != st.active_work_item_id {
+                        ResponseEnvelope {
+                            id: Some(req.id),
+                            body: ResponseBody::Err(WireError {
+                                detail: Some(format!("work item {work_item_id} inactive")),
+                                kind: WireErrorKind::InactiveWorkItem {
+                                    active_work_item_id: st.active_work_item_id,
+                                },
+                            }),
+                        }
+                    } else {
+                        let head = st
+                            .events
+                            .iter()
+                            .rfind(|e| e.work_item_id == work_item_id)
+                            .map_or(0, |e| e.seq);
+                        let cap = (max_batch as usize).clamp(1, 256);
+                        let events = st
+                            .events
+                            .iter()
+                            .filter(|e| e.work_item_id == work_item_id && e.seq > since_seq)
+                            .take(cap)
+                            .cloned()
+                            .collect();
+                        ResponseEnvelope {
+                            id: Some(req.id),
+                            body: ResponseBody::Ok(ResponseResult::PollDeltasEvents {
+                                head_seq: head,
+                                events,
+                            }),
+                        }
                     }
                 }
                 RequestOp::Submit { submission } => {
                     accepted_seq += 1;
+                    st.recorded_submit_ids.push(submission.request_id);
+                    let wid = submission.work_item_id;
                     let lane = match &submission.kind {
                         SubmissionKind::Steer { .. } => Lane::Steer,
                         SubmissionKind::AbortTurn { .. } => {
                             st.abort_seen = true;
                             Lane::Immediate
+                        }
+                        SubmissionKind::Control {
+                            command: ControlCommand::SessionSwitch { name },
+                        } => {
+                            if let Some(target_wid) = st
+                                .sessions
+                                .iter()
+                                .find(|s| s.name == *name || s.work_item_id.to_string() == *name)
+                                .map(|s| s.work_item_id)
+                            {
+                                st.active_work_item_id = target_wid;
+                                for s in &mut st.sessions {
+                                    s.active = s.work_item_id == target_wid;
+                                }
+                            }
+                            Lane::Control
+                        }
+                        SubmissionKind::ResolvePark {
+                            turn_id,
+                            expected_seq,
+                            approved,
+                            ..
+                        } => {
+                            st.resolved_parks
+                                .push((wid, *turn_id, *expected_seq, *approved));
+                            st.parked_by_wid.remove(&wid);
+                            if st.parked.as_ref().is_some_and(|p| p.work_item_id == wid) {
+                                st.parked = None;
+                            }
+                            Lane::Control
                         }
                         SubmissionKind::NewTurn { text, .. } => {
                             let turn_id = st.next_turn_id;
@@ -327,12 +406,12 @@ fn handle_client(
                             st.next_seq += 3;
                             st.events.push(SequencedEvent {
                                 seq: s1,
-                                work_item_id: 1,
+                                work_item_id: wid,
                                 payload: EventPayload::TurnStarted { turn_id },
                             });
                             st.events.push(SequencedEvent {
                                 seq: s1 + 1,
-                                work_item_id: 1,
+                                work_item_id: wid,
                                 payload: EventPayload::TextDelta {
                                     turn_id,
                                     delta: reply,
@@ -340,7 +419,7 @@ fn handle_client(
                             });
                             st.events.push(SequencedEvent {
                                 seq: s1 + 2,
-                                work_item_id: 1,
+                                work_item_id: wid,
                                 payload: EventPayload::TurnDone {
                                     turn_id,
                                     success: true,

@@ -19,14 +19,18 @@ use hexcore_protocol::{
 
 pub struct MockDaemonState {
     pub stream_epoch: String,
+    pub active_work_item_id: u128,
     pub events: Vec<SequencedEvent>,
     pub visible_records: Vec<VisibleRecord>,
     pub snapshot_seq: u64,
     pub turn_status: TurnLifecycleStatus,
     pub parked: Option<SequencedEvent>,
     pub force_snapshot_required: bool,
+    pub drop_next_request: bool,
     pub abort_seen: bool,
     pub recorded_submissions: Vec<SubmissionKind>,
+    pub recorded_req_ids: Vec<u64>,
+    pub recorded_submit_ids: Vec<u128>,
 }
 
 pub struct MockDaemon {
@@ -161,8 +165,14 @@ fn handle_client(
             match req.op {
                 RequestOp::Hello { .. } => {
                     hello_done = true;
-                    let st = state.lock().expect("lock state");
-                    let head = st.events.last().map_or(st.snapshot_seq, |e| e.seq);
+                    let mut st = state.lock().expect("lock state");
+                    st.recorded_req_ids.push(req.id);
+                    let active_wid = st.active_work_item_id;
+                    let head = st
+                        .events
+                        .iter()
+                        .rfind(|e| e.work_item_id == active_wid)
+                        .map_or(st.snapshot_seq, |e| e.seq);
                     ResponseEnvelope {
                         id: Some(req.id),
                         body: ResponseBody::Ok(ResponseResult::Hello {
@@ -171,8 +181,8 @@ fn handle_client(
                             server_minor: PROTOCOL_MINOR,
                             stream_epoch: st.stream_epoch.clone(),
                             server_caps: vec![String::from("soft_interrupt")],
-                            active_work_item_id: 1,
-                            head_seq: BTreeMap::from([(1u128, head)]),
+                            active_work_item_id: active_wid,
+                            head_seq: BTreeMap::from([(active_wid, head)]),
                         }),
                     }
                 }
@@ -186,14 +196,34 @@ fn handle_client(
             }
         } else {
             let mut st = state.lock().expect("lock state");
+            st.recorded_req_ids.push(req.id);
+            if st.drop_next_request {
+                st.drop_next_request = false;
+                let _ = stream.shutdown(Shutdown::Both);
+                break;
+            }
             match req.op {
                 RequestOp::PollDeltas {
+                    work_item_id,
                     since_seq,
                     stream_epoch,
                     max_batch,
                     ..
                 } => {
-                    if stream_epoch != st.stream_epoch {
+                    if work_item_id != st.active_work_item_id {
+                        ResponseEnvelope {
+                            id: Some(req.id),
+                            body: ResponseBody::Err(WireError {
+                                detail: Some(format!(
+                                    "work_item {work_item_id} inactive; active is {}",
+                                    st.active_work_item_id
+                                )),
+                                kind: WireErrorKind::InactiveWorkItem {
+                                    active_work_item_id: st.active_work_item_id,
+                                },
+                            }),
+                        }
+                    } else if stream_epoch != st.stream_epoch {
                         ResponseEnvelope {
                             id: Some(req.id),
                             body: ResponseBody::Err(WireError {
@@ -205,7 +235,11 @@ fn handle_client(
                         }
                     } else if st.force_snapshot_required {
                         st.force_snapshot_required = false;
-                        let head = st.events.last().map_or(st.snapshot_seq, |e| e.seq);
+                        let head = st
+                            .events
+                            .iter()
+                            .rfind(|e| e.work_item_id == work_item_id)
+                            .map_or(st.snapshot_seq, |e| e.seq);
                         ResponseEnvelope {
                             id: Some(req.id),
                             body: ResponseBody::Ok(ResponseResult::PollDeltasSnapshotRequired {
@@ -214,12 +248,16 @@ fn handle_client(
                             }),
                         }
                     } else {
-                        let head = st.events.last().map_or(st.snapshot_seq, |e| e.seq);
+                        let head = st
+                            .events
+                            .iter()
+                            .rfind(|e| e.work_item_id == work_item_id)
+                            .map_or(st.snapshot_seq, |e| e.seq);
                         let cap = (max_batch as usize).clamp(1, 256);
                         let evs: Vec<SequencedEvent> = st
                             .events
                             .iter()
-                            .filter(|e| e.seq > since_seq)
+                            .filter(|e| e.work_item_id == work_item_id && e.seq > since_seq)
                             .take(cap)
                             .cloned()
                             .collect();
@@ -289,6 +327,7 @@ fn handle_client(
                 },
                 RequestOp::Submit { submission } => {
                     accepted_seq += 1;
+                    st.recorded_submit_ids.push(submission.request_id);
                     let lane = match &submission.kind {
                         SubmissionKind::Steer { .. } => Lane::Steer,
                         SubmissionKind::Followup { .. } => Lane::Followup,
@@ -331,6 +370,7 @@ fn handle_client(
 pub fn sample_initial_state(epoch: &str) -> Arc<Mutex<MockDaemonState>> {
     Arc::new(Mutex::new(MockDaemonState {
         stream_epoch: epoch.to_owned(),
+        active_work_item_id: 1,
         events: vec![
             SequencedEvent {
                 seq: 1,
@@ -359,14 +399,18 @@ pub fn sample_initial_state(epoch: &str) -> Arc<Mutex<MockDaemonState>> {
         turn_status: TurnLifecycleStatus::Active,
         parked: None,
         force_snapshot_required: false,
+        drop_next_request: false,
         abort_seen: false,
         recorded_submissions: Vec::new(),
+        recorded_req_ids: Vec::new(),
+        recorded_submit_ids: Vec::new(),
     }))
 }
 
 pub fn sample_restarted_state(epoch: &str) -> Arc<Mutex<MockDaemonState>> {
     Arc::new(Mutex::new(MockDaemonState {
         stream_epoch: epoch.to_owned(),
+        active_work_item_id: 1,
         events: vec![
             SequencedEvent {
                 seq: 1,
@@ -414,8 +458,11 @@ pub fn sample_restarted_state(epoch: &str) -> Arc<Mutex<MockDaemonState>> {
         turn_status: TurnLifecycleStatus::Sealed,
         parked: None,
         force_snapshot_required: false,
+        drop_next_request: false,
         abort_seen: false,
         recorded_submissions: Vec::new(),
+        recorded_req_ids: Vec::new(),
+        recorded_submit_ids: Vec::new(),
     }))
 }
 

@@ -4,7 +4,7 @@
 //! - `108`-byte `sun_path` validation error naming path and exact byte length.
 //! - Direct typed `Steer`, `Retract`, `SoftInterrupt`, `list_sessions`, `switch_session`.
 //! - Detach-leaves-turn-running and daemon restart (`kill -9` simulation) `seq` continuity.
-//! - Full clean-room `milieu_bridge::vcr` conformance (`docs/specs/milieu-vcr-v1.md`).
+//! - Full clean-room `milieu_bridge::vcr` conformance (`docs/specs/milieu-vcr.md`).
 
 mod bridge_vcr_support;
 
@@ -28,7 +28,7 @@ use milieu_bridge::vcr::{
 };
 use milieu_bridge::{
     BridgeConfig, BridgeError, CursorState, HexCoreBridge, MAX_SUN_PATH_BYTES, XdgStateStore,
-    validate_sun_path,
+    next_request_id, validate_sun_path,
 };
 use serde::{Deserialize, Serialize};
 
@@ -211,7 +211,7 @@ fn detach_leaves_turn_running_and_restart_recovers_with_zero_gaps_or_dups() {
         assert_eq!(seqs, vec![3, 4], "expected contiguous seqs after snapshot");
     });
 
-    // Verify XdgStateStore cursor & draft atomic persistence with 0700/0600 modes.
+    // Verify XdgStateStore cursor atomic persistence with 0700/0600 modes.
     let store = XdgStateStore::open_dir(state_dir.clone()).expect("open state dir");
     let dir_mode = fs::metadata(&state_dir).unwrap().permissions().mode() & 0o777;
     assert_eq!(dir_mode, 0o700);
@@ -222,11 +222,6 @@ fn detach_leaves_turn_running_and_restart_recovers_with_zero_gaps_or_dups() {
     };
     store.save_cursor(&cursor).expect("save cursor");
     assert_eq!(store.load_cursor().expect("load cursor"), Some(cursor));
-    store.save_draft(1, "unsent draft").expect("save draft");
-    assert_eq!(
-        store.load_draft(1).expect("load draft"),
-        Some(String::from("unsent draft"))
-    );
 
     mock2.kill_and_drop();
     let _ = fs::remove_dir_all(&root);
@@ -596,5 +591,282 @@ fn regression_typed_park_switch_abort_and_reconnect_backoff() {
     assert!(reconnected.is_ok(), "{reconnected:?}");
     assert_eq!(bridge.stream_epoch(), "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
     mock2.kill_and_drop();
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn cursor_json_resumes_same_epoch_without_duplicate_replay_and_ignores_stale_epoch() {
+    let root = short_test_root("cursor");
+    let sock = root.join("daemon.sock");
+    let state_dir = root.join("state");
+    let epoch_1 = "33333333333333333333333333333333";
+    let state = sample_initial_state(epoch_1);
+    let mock = MockDaemon::start(sock.clone(), Arc::clone(&state));
+
+    smol::block_on(async {
+        let mut bridge1 = HexCoreBridge::connect(BridgeConfig {
+            socket_path: sock.clone(),
+            state_dir: Some(state_dir.clone()),
+            client_kind: String::from("milieu-cursor-1"),
+        })
+        .await
+        .expect("connect 1");
+        let first = bridge1.poll_once(64, Some(50)).await.expect("poll 1");
+        assert_eq!(first.iter().map(|e| e.seq).collect::<Vec<_>>(), vec![1, 2]);
+    });
+
+    // Add events 3 and 4 under the SAME stream_epoch while snapshot_seq stays 0.
+    {
+        let mut st = state.lock().unwrap();
+        st.events.push(SequencedEvent {
+            seq: 3,
+            work_item_id: 1,
+            payload: EventPayload::TextDelta {
+                turn_id: 10,
+                delta: String::from("resumed"),
+            },
+        });
+        st.events.push(SequencedEvent {
+            seq: 4,
+            work_item_id: 1,
+            payload: EventPayload::TurnDone {
+                turn_id: 10,
+                success: true,
+                stop_reason: hexcore_protocol::TurnStopReason::Completed,
+                pending_soft_interrupts: 0,
+                status: hexcore_protocol::TurnDoneStatus::Sealed,
+            },
+        });
+    }
+
+    smol::block_on(async {
+        let mut bridge2 = HexCoreBridge::connect(BridgeConfig {
+            socket_path: sock.clone(),
+            state_dir: Some(state_dir.clone()),
+            client_kind: String::from("milieu-cursor-2"),
+        })
+        .await
+        .expect("connect 2");
+        assert_eq!(
+            bridge2.projection().head_seq(),
+            2,
+            "same-epoch connect must load persisted cursor.json"
+        );
+        let second = bridge2.poll_once(64, Some(50)).await.expect("poll 2");
+        assert_eq!(
+            second.iter().map(|e| e.seq).collect::<Vec<_>>(),
+            vec![3, 4],
+            "resumed bridge must not replay already-persisted seq 1..=2"
+        );
+    });
+
+    // Change epoch: stale cursor must be ignored cleanly.
+    {
+        let mut st = state.lock().unwrap();
+        st.stream_epoch = String::from("44444444444444444444444444444444");
+    }
+    smol::block_on(async {
+        let bridge3 = HexCoreBridge::connect(BridgeConfig {
+            socket_path: sock.clone(),
+            state_dir: Some(state_dir.clone()),
+            client_kind: String::from("milieu-cursor-3"),
+        })
+        .await
+        .expect("connect 3");
+        assert_eq!(
+            bridge3.projection().head_seq(),
+            0,
+            "stale-epoch cursor.json must not override fresh snapshot_seq"
+        );
+    });
+
+    mock.kill_and_drop();
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn vcr_records_and_replays_bridge_session_offline_without_daemon() {
+    let root = short_test_root("vcr_e2e");
+    let sock = root.join("daemon.sock");
+    let vcr_dir = root.join("cassettes");
+    let state_dir = root.join("state");
+    let epoch = "55555555555555555555555555555555";
+    let key = CassetteKey::parse("bridge_replay_session").expect("key");
+
+    // Phase 1: Record from live mock daemon.
+    let mock = MockDaemon::start(sock.clone(), sample_initial_state(epoch));
+    smol::block_on(async {
+        let mut rec_bridge = HexCoreBridge::connect_with_vcr(
+            BridgeConfig {
+                socket_path: sock.clone(),
+                state_dir: Some(state_dir.clone()),
+                client_kind: String::from("milieu-vcr-rec"),
+            },
+            VcrConfig {
+                mode: VcrMode::RecordIfMissing,
+                dir: vcr_dir.clone(),
+            },
+            key.clone(),
+        )
+        .await
+        .expect("record connect");
+        let evs = rec_bridge.poll_once(64, Some(50)).await.expect("rec poll");
+        assert_eq!(evs.len(), 2);
+        assert_eq!(rec_bridge.projection().provisional_text(), "hello ");
+        rec_bridge.flush_vcr().expect("flush cassette");
+    });
+    mock.kill_and_drop();
+    assert!(!sock.exists(), "daemon socket must be gone before replay");
+
+    // Phase 2: Replay strictly offline with NO daemon and a non-existent socket path.
+    let missing_sock = root.join("no_daemon_running.sock");
+    smol::block_on(async {
+        let mut replay_bridge = HexCoreBridge::connect_with_vcr(
+            BridgeConfig {
+                socket_path: missing_sock.clone(),
+                state_dir: None,
+                client_kind: String::from("milieu-vcr-replay"),
+            },
+            VcrConfig {
+                mode: VcrMode::ReplayOnly,
+                dir: vcr_dir.clone(),
+            },
+            key.clone(),
+        )
+        .await
+        .expect("offline replay connect");
+        assert_eq!(replay_bridge.stream_epoch(), epoch);
+        let evs = replay_bridge
+            .poll_once(32, Some(10))
+            .await
+            .expect("replay poll");
+        assert_eq!(evs.len(), 2);
+        assert_eq!(replay_bridge.projection().provisional_text(), "hello ");
+
+        // Once cassette is exhausted, subsequent polls return empty cleanly (keeping TUI alive).
+        let idle = replay_bridge
+            .poll_once(32, Some(1))
+            .await
+            .expect("post-replay idle poll");
+        assert!(idle.is_empty());
+
+        // Unexpected non-poll op after exhaustion fails cleanly.
+        let err = replay_bridge
+            .list_sessions()
+            .await
+            .expect_err("exhausted non-poll op must fail");
+        assert!(matches!(err, BridgeError::Protocol(_)), "{err:?}");
+    });
+
+    // Missing cassette in ReplayOnly fails cleanly without touching a socket.
+    let missing_key = CassetteKey::parse("does_not_exist").expect("key");
+    let missing_res = smol::block_on(HexCoreBridge::connect_with_vcr(
+        BridgeConfig {
+            socket_path: missing_sock,
+            state_dir: None,
+            client_kind: String::from("milieu-vcr-missing"),
+        },
+        VcrConfig {
+            mode: VcrMode::ReplayOnly,
+            dir: vcr_dir,
+        },
+        missing_key,
+    ));
+    assert!(missing_res.is_err());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn epoch_seeded_request_ids_idle_reconnect_and_inactive_work_item_recovery() {
+    let id1 = next_request_id();
+    let id2 = next_request_id();
+    assert!(
+        id1 >= 1_000_000_000_000,
+        "request_id must be epoch-seeded >= 1e12, got {id1}"
+    );
+    assert!(id2 > id1, "request_id must advance monotonically");
+
+    let root = short_test_root("edge");
+    let sock = root.join("daemon.sock");
+    let state_dir = root.join("state");
+    let epoch = "66666666666666666666666666666666";
+    let state = sample_initial_state(epoch);
+    let mock = MockDaemon::start(sock.clone(), Arc::clone(&state));
+
+    smol::block_on(async {
+        let mut bridge = HexCoreBridge::connect(BridgeConfig {
+            socket_path: sock.clone(),
+            state_dir: Some(state_dir.clone()),
+            client_kind: String::from("milieu-edge"),
+        })
+        .await
+        .expect("connect");
+
+        // All wire envelope IDs sent by HexCoreBridge must be >= 1e12.
+        {
+            let st = state.lock().unwrap();
+            assert!(!st.recorded_req_ids.is_empty());
+            assert!(
+                st.recorded_req_ids
+                    .iter()
+                    .all(|&id| id >= 1_000_000_000_000),
+                "expected all req ids >= 1e12, got {:?}",
+                st.recorded_req_ids
+            );
+        }
+
+        // Simulate 300s idle socket close right before a command (`submit_kind`):
+        // bridge must transparently reconnect and complete the submission!
+        state.lock().unwrap().drop_next_request = true;
+        let submit_id = u128::from(next_request_id());
+        let (_seq, _lane) = bridge
+            .submit_kind(
+                submit_id,
+                SubmissionKind::Steer {
+                    text: String::from("after idle close"),
+                },
+            )
+            .await
+            .expect("submit_kind must recover from broken pipe / idle timeout");
+        assert!(
+            state
+                .lock()
+                .unwrap()
+                .recorded_submissions
+                .iter()
+                .any(|s| matches!(s, SubmissionKind::Steer { text } if text == "after idle close"))
+        );
+
+        // Simulate another client switching the daemon to work_item 2 while bridge is on 1:
+        // poll_once must handle WireErrorKind::InactiveWorkItem cleanly by switching & resyncing!
+        {
+            let mut st = state.lock().unwrap();
+            st.active_work_item_id = 2;
+            st.snapshot_seq = 0;
+            st.events.push(SequencedEvent {
+                seq: 1,
+                work_item_id: 2,
+                payload: EventPayload::TurnStarted { turn_id: 20 },
+            });
+            st.events.push(SequencedEvent {
+                seq: 2,
+                work_item_id: 2,
+                payload: EventPayload::TextDelta {
+                    turn_id: 20,
+                    delta: String::from("from wid 2"),
+                },
+            });
+        }
+        let wid2_evs = bridge
+            .poll_once(64, Some(50))
+            .await
+            .expect("poll_once must recover from InactiveWorkItem");
+        assert_eq!(bridge.active_work_item_id(), 2);
+        assert_eq!(wid2_evs.len(), 2);
+        assert_eq!(bridge.projection().provisional_text(), "from wid 2");
+    });
+
+    mock.kill_and_drop();
     let _ = fs::remove_dir_all(&root);
 }
