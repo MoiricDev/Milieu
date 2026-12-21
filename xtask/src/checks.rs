@@ -32,7 +32,7 @@ pub(crate) fn classify_layer(root: &Path, name: &str, dir: &Path) -> Result<Laye
         Ok(Layer::Kernel)
     } else if name == "milieu-bridge" || name == "milieu-gateway" || rel.starts_with("adapters/") {
         Ok(Layer::Adapter)
-    } else if name == "milieu-cli" || name == "milieu-tui" || name.ends_with("-cli") {
+    } else if name == "milieu-tui" || name.ends_with("-cli") {
         Ok(Layer::Cli)
     } else if name.ends_with("-ports") {
         Ok(Layer::Ports)

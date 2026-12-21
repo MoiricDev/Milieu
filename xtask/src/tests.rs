@@ -234,8 +234,8 @@ fn milieu_layer_and_ratchet_enforce_crate_cap_and_forbidden_tokens() {
     assert_eq!(
         classify_layer(
             tmp.path(),
-            "milieu-cli",
-            &tmp.path().join("crates/milieu-cli")
+            "milieu-tui",
+            &tmp.path().join("crates/milieu-tui")
         )
         .unwrap(),
         Layer::Cli
@@ -290,4 +290,54 @@ mod tests {
     let res = check_ratchet(tmp.path());
     assert_eq!(res.status, CheckStatus::Failed);
     assert!(res.detail.contains("max 5"), "{}", res.detail);
+}
+
+#[test]
+fn milieu_tui_upstream_exemption_and_fork_drift_ratchet() {
+    let tmp = TempDirGuard::create("milieu-tui-ratchet");
+    let root = tmp.path();
+    fs::create_dir_all(root.join("xtask")).unwrap();
+    fs::create_dir_all(root.join("crates/milieu-tui/src/upstream")).unwrap();
+    let app_ok = "let _ = Some(1).unwrap_or_default();\n".repeat(400);
+    let ui_ok = "pub fn ui() {}\n".repeat(100);
+    for (rel, body) in [
+        (
+            "xtask/RATCHET.toml",
+            "[global]\nnew_file_max_lines = 350\nports_file_max_lines = 200\nforbidden_inner_masks = [\"unwrap_or_default\"]\n",
+        ),
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"crates/milieu-tui\"]\n",
+        ),
+        ("THIRD_PARTY.md", "tau-agent\n"),
+        (
+            "crates/milieu-tui/Cargo.toml",
+            "[package]\nname = \"milieu-tui\"\n",
+        ),
+        ("crates/milieu-tui/LICENSE-MIT", "MIT\n"),
+        (
+            "crates/milieu-tui/UPSTREAM.toml",
+            "[baseline.line_counts]\n\"app.rs\" = 400\n\"ui.rs\" = 100\n",
+        ),
+        ("crates/milieu-tui/src/lib.rs", "pub mod upstream;\n"),
+        ("crates/milieu-tui/src/upstream/app.rs", &app_ok),
+        ("crates/milieu-tui/src/upstream/ui.rs", &ui_ok),
+    ] {
+        fs::write(root.join(rel), body).unwrap();
+    }
+    assert_eq!(check_ratchet(root).status, CheckStatus::Passed);
+
+    let compat = root.join("crates/milieu-tui/src/compat.rs");
+    fs::write(&compat, "pub fn x() -> u8 { None.unwrap_or_default() }\n").unwrap();
+    let res = check_ratchet(root);
+    assert!(res.status == CheckStatus::Failed && res.detail.contains("silent error mask"));
+    fs::remove_file(compat).unwrap();
+
+    let app_path = root.join("crates/milieu-tui/src/upstream/app.rs");
+    let ui_path = root.join("crates/milieu-tui/src/upstream/ui.rs");
+    fs::write(&app_path, "pub fn a() {}\n".repeat(1800)).unwrap();
+    fs::write(&ui_path, "pub fn u() {}\n".repeat(900)).unwrap();
+    assert!(check_ratchet(root).detail.contains("total upstream"));
+    fs::write(&app_path, "pub fn a() {}\n".repeat(2000)).unwrap();
+    assert!(check_ratchet(root).detail.contains("app.rs drift"));
 }

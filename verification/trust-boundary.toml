@@ -21,6 +21,9 @@ paths = [
     "xtask/",
     "verification/",
     "crates/milieu-core/PURITY.toml",
+    "crates/milieu-tui/UPSTREAM.toml",
+    "crates/milieu-tui/LICENSE-MIT",
+    "THIRD_PARTY.md",
     "crates/*/tests/",
     ".github/workflows/",
     ".github/CODEOWNERS",
@@ -35,5 +38,5 @@ paths = [
 paths = [
     "crates/milieu-core/src/",
     "crates/milieu-bridge/src/",
-    "crates/milieu-cli/src/",
+    "crates/milieu-tui/src/",
 ]
