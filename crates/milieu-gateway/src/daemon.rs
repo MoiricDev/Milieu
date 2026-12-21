@@ -3,8 +3,23 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// Epoch-seeded monotonic `request_id` generator so gateway restarts never collide with WAL IDs.
+pub(crate) fn next_request_id() -> u64 {
+    static NEXT_REQ_ID: OnceLock<AtomicU64> = OnceLock::new();
+    NEXT_REQ_ID
+        .get_or_init(|| {
+            let seed = match SystemTime::now().duration_since(UNIX_EPOCH) {
+                Ok(d) => u64::try_from(d.as_micros()).unwrap_or(1_000_000_000_000),
+                Err(_) => 1_000_000_000_000,
+            };
+            AtomicU64::new(seed.max(1_000_000_000_000))
+        })
+        .fetch_add(1, Ordering::Relaxed)
+}
 
 use hexcore_protocol::{
     MAX_REQUEST_LINE_BYTES, MAX_RESPONSE_LINE_BYTES, PROTOCOL_MAJOR, PROTOCOL_MINOR,

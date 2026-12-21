@@ -10,8 +10,13 @@
   var stopBtn = document.getElementById('wb-stop-btn');
   var anchorBar = document.getElementById('wb-steer-anchor');
   var anchorTxt = document.getElementById('wb-steer-anchor-txt');
+  var errorBar = document.getElementById('wb-error-banner');
+  var errorTxt = document.getElementById('wb-error-txt');
   var paletteIn = document.getElementById('wb-palette-in');
   var paletteList = document.getElementById('wb-palette-list');
+  var connLed = document.getElementById('wb-conn-led');
+  var statusLabel = document.getElementById('wb-status-label');
+  var turnStateEl = document.getElementById('wb-turn-state');
 
   var view = root.getAttribute('data-view') || 'session';
   var isHome = view === 'home';
@@ -21,6 +26,12 @@
   var observedFiles = new Set();
   var activeAnchor = '';
   var lastSessions = [];
+  var localReqSeq = 0;
+
+  var activeArticle = null;
+  var activeTurnId = null;
+  var activeRawText = '';
+  var activeRawReasoning = '';
 
   function saveTheme(mode) {
     root.setAttribute('data-theme', mode);
@@ -37,12 +48,83 @@
     saveTheme(saved);
   })();
 
-  function submitOp(kindObj) {
+  function showError(msg) {
+    if (errorBar && errorTxt) {
+      errorTxt.textContent = String(msg || 'Request failed');
+      errorBar.hidden = false;
+    } else if (statusLabel) {
+      statusLabel.textContent = String(msg || 'error');
+    }
+  }
+
+  function clearError() {
+    if (errorBar) errorBar.hidden = true;
+  }
+
+  function setStatus(txt) {
+    if (statusLabel) statusLabel.textContent = txt;
+    if (turnStateEl) turnStateEl.textContent = txt;
+  }
+
+  function isNearBottom() {
+    if (!streamEl) return false;
+    return (streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight) < 120;
+  }
+
+  function scrollToBottom(force) {
+    if (!streamEl) return;
+    if (force || isNearBottom()) streamEl.scrollTop = streamEl.scrollHeight;
+  }
+
+  function nextReqId() {
+    localReqSeq = (localReqSeq + 1) % 1000;
+    return String(Date.now() * 1000 + localReqSeq);
+  }
+
+  function activeSessionWid() {
+    var act = lastSessions.find(function (s) { return s.active; });
+    return act ? String(act.work_item_id) : wid;
+  }
+
+  function submitOpRaw(targetWid, kindObj) {
     return fetch('/api/v1/submit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ work_item_id: wid, kind: kindObj })
-    }).then(function (r) { return r.json().catch(function () { return {}; }); });
+      body: JSON.stringify({
+        request_id: nextReqId(),
+        work_item_id: String(targetWid),
+        kind: kindObj
+      })
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (data) {
+        var ok = r.ok && data.ok !== false;
+        return { ok: ok, status: r.status, data: data };
+      });
+    }).catch(function (err) {
+      return { ok: false, status: 0, data: { error: { detail: String(err) } } };
+    });
+  }
+
+  function submitOp(kindObj, targetWidOverride) {
+    var target = targetWidOverride ? String(targetWidOverride) : wid;
+    return submitOpRaw(target, kindObj).then(function (res) {
+      if (res.ok) return res;
+      var code = res.data && res.data.error ? res.data.error.code : '';
+      if (code === 'inactive_work_item') {
+        var sess = lastSessions.find(function (s) { return String(s.work_item_id) === String(target); });
+        var curActive = (res.data.error && res.data.error.active_work_item_id) || activeSessionWid();
+        if (sess && sess.name && String(curActive) !== String(target)) {
+          return submitOpRaw(curActive, {
+            type: 'control',
+            command: { op: 'session_switch', name: sess.name }
+          }).then(function (sw) {
+            if (!sw.ok) return sw;
+            return submitOpRaw(target, kindObj);
+          });
+        }
+      }
+      return res;
+    });
   }
 
   function appendInlineMd(parent, text) {
@@ -123,6 +205,214 @@
     });
   }
 
+  function removeEmptyBanner() {
+    if (!streamEl) return;
+    var empty = streamEl.querySelector('.wb-empty');
+    if (empty) empty.remove();
+  }
+
+  function appendUserMessage(text) {
+    if (!streamEl) return;
+    removeEmptyBanner();
+    var art = document.createElement('article');
+    art.className = 'msg msg-user';
+    var hdr = document.createElement('div');
+    hdr.className = 'meta';
+    hdr.textContent = 'Prompt';
+    var body = document.createElement('div');
+    body.className = 'msg-body';
+    body.textContent = text;
+    art.appendChild(hdr);
+    art.appendChild(body);
+    streamEl.appendChild(art);
+    scrollToBottom(true);
+  }
+
+  function ensureStreamingArticle(turnId) {
+    if (!streamEl) return null;
+    if (activeArticle && String(activeTurnId) === String(turnId)) return activeArticle;
+    removeEmptyBanner();
+    var existing = streamEl.querySelector('.msg-asst[data-streaming="true"]');
+    if (existing) {
+      activeArticle = existing;
+      activeTurnId = turnId;
+      return existing;
+    }
+    var art = document.createElement('article');
+    art.className = 'msg msg-asst';
+    art.setAttribute('data-streaming', 'true');
+    if (turnId != null) art.setAttribute('data-turn-id', String(turnId));
+    var hdr = document.createElement('div');
+    hdr.className = 'meta';
+    hdr.textContent = 'Assistant · streaming';
+    var body = document.createElement('div');
+    body.className = 'msg-body';
+    body.setAttribute('data-role', 'body');
+    art.appendChild(hdr);
+    art.appendChild(body);
+    streamEl.appendChild(art);
+    activeArticle = art;
+    activeTurnId = turnId;
+    activeRawText = '';
+    activeRawReasoning = '';
+    scrollToBottom(true);
+    return art;
+  }
+
+  function sealStreamingArticle(finalStatus) {
+    if (!activeArticle) {
+      var found = streamEl ? streamEl.querySelector('.msg-asst[data-streaming="true"]') : null;
+      if (!found) return;
+      activeArticle = found;
+      var bodyExisting = found.querySelector('[data-role="body"]');
+      activeRawText = bodyExisting ? (bodyExisting.textContent || '') : '';
+    }
+    var body = activeArticle.querySelector('[data-role="body"]');
+    if (body) {
+      body.textContent = '';
+      body.appendChild(formatMarkdown(activeRawText));
+      body.setAttribute('data-md-done', '1');
+    }
+    var hdr = activeArticle.querySelector('.meta');
+    if (hdr) hdr.textContent = 'Assistant';
+    var thSum = activeArticle.querySelector('[data-role="thinking"] summary span');
+    if (thSum) thSum.textContent = 'Thought';
+    activeArticle.removeAttribute('data-streaming');
+    activeArticle = null;
+    activeTurnId = null;
+    activeRawText = '';
+    activeRawReasoning = '';
+    setStatus(finalStatus || 'sealed');
+  }
+
+  function upsertToolCard(p) {
+    if (!streamEl) return;
+    removeEmptyBanner();
+    var callId = String(p.call_id || p.tool_name || 'tool');
+    var card = streamEl.querySelector('[data-call-id="' + callId.replace(/"/g, '') + '"]');
+    if (!card) {
+      card = document.createElement('details');
+      card.className = 'tool-row';
+      card.setAttribute('data-call-id', callId);
+      var sum = document.createElement('summary');
+      sum.className = 'tool-summary';
+      var glyph = document.createElement('span');
+      glyph.setAttribute('data-role', 'glyph');
+      var name = document.createElement('span');
+      name.className = 'mono tool-name';
+      name.setAttribute('data-role', 'name');
+      var prev = document.createElement('span');
+      prev.className = 'meta mono tool-preview';
+      prev.setAttribute('data-role', 'preview');
+      sum.appendChild(glyph);
+      sum.appendChild(name);
+      sum.appendChild(prev);
+      var det = document.createElement('div');
+      det.className = 'tool-detail mono meta';
+      det.setAttribute('data-role', 'detail');
+      card.appendChild(sum);
+      card.appendChild(det);
+      streamEl.appendChild(card);
+    }
+    var g = card.querySelector('[data-role="glyph"]');
+    if (g) {
+      if (p.running) { g.className = 'warn-txt'; g.textContent = '◐'; }
+      else if (p.exit_code === 0 || p.exit_code == null) { g.className = 'ok-txt'; g.textContent = '✓'; }
+      else { g.className = 'err-txt'; g.textContent = '✕'; }
+    }
+    var n = card.querySelector('[data-role="name"]');
+    if (n) n.textContent = p.tool_name || 'tool';
+    var pr = card.querySelector('[data-role="preview"]');
+    if (pr) pr.textContent = p.args_preview || p.output_preview || '';
+    var dt = card.querySelector('[data-role="detail"]');
+    if (dt) dt.textContent = p.output_preview || p.args_preview || '';
+    scrollToBottom(false);
+  }
+
+  function handleSurfaceEvent(msg) {
+    if (!msg) return;
+    if (msg.seq) {
+      cursorSeq = msg.seq;
+      var seqEl = document.getElementById('wb-seq');
+      if (seqEl) seqEl.textContent = String(cursorSeq);
+    }
+    var p = (msg && msg.payload) ? msg.payload : msg;
+    var kind = p.type || '';
+    if (kind === 'turn_started') {
+      clearError();
+      setStatus('active');
+      ensureStreamingArticle(p.turn_id);
+    } else if (kind === 'reasoning_delta') {
+      var artR = ensureStreamingArticle(p.turn_id);
+      if (artR && p.delta) {
+        activeRawReasoning += String(p.delta);
+        var th = artR.querySelector('[data-role="thinking"]');
+        if (!th) {
+          th = document.createElement('details');
+          th.className = 'tool-row';
+          th.setAttribute('data-role', 'thinking');
+          var s = document.createElement('summary');
+          s.className = 'tool-summary';
+          var st = document.createElement('span');
+          st.className = 'meta mono';
+          st.textContent = 'Thinking…';
+          s.appendChild(st);
+          var d = document.createElement('div');
+          d.className = 'tool-detail mono meta';
+          th.appendChild(s);
+          th.appendChild(d);
+          var bRef = artR.querySelector('[data-role="body"]');
+          artR.insertBefore(th, bRef || null);
+        }
+        var det = th.querySelector('.tool-detail');
+        if (det) det.textContent = activeRawReasoning;
+        scrollToBottom(false);
+      }
+    } else if (kind === 'text_delta') {
+      var artT = ensureStreamingArticle(p.turn_id);
+      if (artT && p.delta) {
+        var near = isNearBottom();
+        activeRawText += String(p.delta);
+        var b = artT.querySelector('[data-role="body"]');
+        if (b) b.textContent = activeRawText;
+        scrollToBottom(near);
+      }
+    } else if (kind === 'retract') {
+      activeRawText = '';
+      if (activeArticle) {
+        var rb = activeArticle.querySelector('[data-role="body"]');
+        if (rb) rb.textContent = '';
+      }
+    } else if (kind === 'tool_call_card') {
+      upsertToolCard(p);
+    } else if (kind === 'runtime_telemetry') {
+      var tEl = document.getElementById('wb-tokens');
+      var kEl = document.getElementById('wb-kv');
+      var cEl = document.getElementById('wb-cost');
+      var barEl = document.getElementById('wb-kv-bar');
+      var topEl = document.getElementById('wb-top-telemetry');
+      var tok = p.total_tokens || 0;
+      var kv = p.kv_total_pct || 0;
+      if (tEl) tEl.textContent = String(tok);
+      if (kEl) kEl.textContent = String(kv) + '%';
+      if (cEl && p.turn_cost_uusd != null) cEl.textContent = '$' + (p.turn_cost_uusd / 1000000).toFixed(4);
+      if (topEl) topEl.textContent = tok + ' tok · KV ' + kv + '%';
+      if (barEl) barEl.setAttribute('aria-valuenow', String(kv));
+    } else if (kind === 'turn_done') {
+      sealStreamingArticle(p.status || 'sealed');
+      loadSessions();
+    } else if (kind === 'turn_stopped') {
+      sealStreamingArticle('stopped');
+      loadSessions();
+    } else if (kind === 'control_applied') {
+      loadSessions();
+    } else if (kind === 'turn_parked') {
+      var dot = document.getElementById('wb-diff-dot');
+      if (dot) dot.hidden = false;
+      window.location.reload();
+    }
+  }
+
   function buildSessionLink(s, showActive) {
     var link = document.createElement('a');
     link.href = '/?work_item_id=' + encodeURIComponent(String(s.work_item_id));
@@ -167,9 +457,7 @@
         el.appendChild(note);
         return;
       }
-      lastSessions.forEach(function (s) {
-        el.appendChild(buildSessionLink(s, t.active));
-      });
+      lastSessions.forEach(function (s) { el.appendChild(buildSessionLink(s, t.active)); });
     });
   }
 
@@ -184,29 +472,46 @@
     return fetch('/api/v1/sessions')
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (data) {
-        if (data) {
-          lastSessions = extractSessions(data);
-          renderSessions();
-        }
+        if (data) { lastSessions = extractSessions(data); renderSessions(); }
         return lastSessions;
       })
       .catch(function () { return lastSessions; });
   }
 
+  function pollForNewSession(known, name, triesLeft) {
+    return loadSessions().then(function (list) {
+      var created = list.find(function (s) { return s.name === name; })
+        || list.find(function (s) { return !known.has(String(s.work_item_id)); });
+      if (created && created.work_item_id != null) {
+        window.location.href = '/?work_item_id=' + encodeURIComponent(String(created.work_item_id));
+        return;
+      }
+      if (triesLeft <= 1) {
+        showError('Session created but did not appear in list yet. Refresh to view.');
+        return;
+      }
+      return new Promise(function (resolve) { setTimeout(resolve, 150); })
+        .then(function () { return pollForNewSession(known, name, triesLeft - 1); });
+    });
+  }
+
   function createNewSession() {
-    var known = new Set(lastSessions.map(function (s) { return String(s.work_item_id); }));
-    var stamp = new Date().toISOString().slice(11, 19).replace(/:/g, '');
-    var name = 'session-' + stamp;
-    submitOp({ type: 'control', command: { op: 'session_new', name: name } })
-      .then(function () { return loadSessions(); })
-      .then(function (list) {
-        var created = list.find(function (s) { return s.name === name; })
-          || list.find(function (s) { return !known.has(String(s.work_item_id)); })
-          || list[list.length - 1];
-        if (created && created.work_item_id != null) {
-          window.location.href = '/?work_item_id=' + encodeURIComponent(String(created.work_item_id));
-        }
-      });
+    clearError();
+    loadSessions().then(function (curList) {
+      var known = new Set(curList.map(function (s) { return String(s.work_item_id); }));
+      var stamp = new Date().toISOString().slice(11, 19).replace(/:/g, '');
+      var name = 'session-' + stamp + '-' + String((++localReqSeq) % 100);
+      var target = activeSessionWid();
+      submitOp({ type: 'control', command: { op: 'session_new', name: name } }, target)
+        .then(function (res) {
+          if (!res.ok) {
+            var d = res.data && res.data.error ? res.data.error.detail : '';
+            showError(d || ('Failed to create session (HTTP ' + res.status + ')'));
+            return;
+          }
+          pollForNewSession(known, name, 10);
+        });
+    });
   }
 
   function collectObservedFiles() {
@@ -275,6 +580,8 @@
       saveTheme(root.getAttribute('data-theme') === 'dark' ? 'warm-light' : 'dark');
     } else if (t.hasAttribute('data-new-session')) {
       createNewSession();
+    } else if (t.hasAttribute('data-clear-error')) {
+      clearError();
     } else if (t.hasAttribute('data-lane')) {
       setLane(t.getAttribute('data-lane'));
     } else if (t.hasAttribute('data-itab')) {
@@ -327,7 +634,7 @@
         approved: true,
         approved_digest: t.getAttribute('data-digest') || '',
         scope: 'once'
-      }).then(function () { window.location.reload(); });
+      }).then(function (r) { if (r.ok) window.location.reload(); else showError('Approve failed'); });
     } else if (t.hasAttribute('data-approve-session')) {
       var scope = t.getAttribute('data-scope');
       if (!scope) return;
@@ -338,14 +645,14 @@
         approved: true,
         approved_digest: t.getAttribute('data-digest') || '',
         scope: scope
-      }).then(function () { window.location.reload(); });
+      }).then(function (r) { if (r.ok) window.location.reload(); else showError('Approve failed'); });
     } else if (t.hasAttribute('data-reject')) {
       submitOp({
         type: 'resolve_park',
         turn_id: Number(t.getAttribute('data-reject')),
         expected_seq: Number(t.getAttribute('data-seq')),
         approved: false
-      }).then(function () { window.location.reload(); });
+      }).then(function (r) { if (r.ok) window.location.reload(); else showError('Deny failed'); });
     } else if (t.hasAttribute('data-hunk-prev') || t.hasAttribute('data-hunk-next')) {
       var deck = t.closest('[data-hunk-deck]');
       if (!deck) return;
@@ -363,23 +670,41 @@
 
   if (paletteIn) paletteIn.addEventListener('input', renderPalette);
   if (stopBtn) stopBtn.addEventListener('click', function () {
-    submitOp({ type: 'abort_turn', turn_id: 0 });
+    submitOp({ type: 'abort_turn', turn_id: Number(activeTurnId || 0) });
   });
   if (composerForm && inputEl) {
+    inputEl.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        if (composerForm.requestSubmit) composerForm.requestSubmit();
+        else composerForm.dispatchEvent(new Event('submit', { cancelable: true }));
+      }
+    });
     composerForm.addEventListener('submit', function (e) {
       e.preventDefault();
       var txt = inputEl.value.trim();
       if (!txt) return;
+      clearError();
       if (activeAnchor) txt = activeAnchor + ' ' + txt;
       inputEl.value = '';
       activeAnchor = '';
       if (anchorBar) anchorBar.hidden = true;
+      appendUserMessage(txt);
+      setStatus('sending');
       var kind = activeLane === 'steer'
         ? { type: 'steer', text: txt }
         : activeLane === 'followup'
           ? { type: 'followup', text: txt }
           : { type: 'new_turn', text: txt };
-      submitOp(kind).then(function () { loadSessions(); });
+      submitOp(kind).then(function (res) {
+        if (!res.ok) {
+          var detail = res.data && res.data.error ? res.data.error.detail : '';
+          showError(detail || ('Send failed (HTTP ' + res.status + ')'));
+          setStatus('error');
+          return;
+        }
+        loadSessions();
+      });
     });
   }
 
@@ -409,26 +734,14 @@
   if (!isHome) {
     try {
       var es = new EventSource('/api/v1/events?work_item_id=' + encodeURIComponent(wid) + '&since_seq=' + cursorSeq);
+      es.onopen = function () {
+        if (connLed) connLed.className = 'led led-ok';
+      };
+      es.onerror = function () {
+        if (connLed) connLed.className = 'led led-warn';
+      };
       es.addEventListener('surface', function (ev) {
-        try {
-          var msg = JSON.parse(ev.data);
-          if (msg.seq) {
-            cursorSeq = msg.seq;
-            var seqEl = document.getElementById('wb-seq');
-            if (seqEl) seqEl.textContent = String(cursorSeq);
-          }
-          var p = msg.payload || {};
-          if (p.type === 'runtime_telemetry') {
-            var tEl = document.getElementById('wb-tokens');
-            var kEl = document.getElementById('wb-kv');
-            var topEl = document.getElementById('wb-top-telemetry');
-            if (tEl) tEl.textContent = String(p.total_tokens || 0);
-            if (kEl) kEl.textContent = String(p.kv_total_pct || 0) + '%';
-            if (topEl) topEl.textContent = (p.total_tokens || 0) + ' tok · KV ' + (p.kv_total_pct || 0) + '%';
-          } else if (p.type === 'turn_done' || p.type === 'turn_stopped') {
-            loadSessions();
-          }
-        } catch (_) {}
+        try { handleSurfaceEvent(JSON.parse(ev.data)); } catch (_) {}
       });
       es.addEventListener('wakeup', function () {
         var dot = document.getElementById('wb-diff-dot');
@@ -440,6 +753,7 @@
   }
 
   renderAllMarkdown();
+  scrollToBottom(true);
   loadSessions();
   collectObservedFiles();
 })();

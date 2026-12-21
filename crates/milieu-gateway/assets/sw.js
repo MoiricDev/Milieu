@@ -1,4 +1,4 @@
-const CACHE = 'milieu-workbench-v3';
+const CACHE = 'milieu-workbench-v4';
 const SHELL = ['/tokens.css', '/app.css', '/pocket.js', '/app.js', '/manifest.webmanifest', '/icon.svg'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
