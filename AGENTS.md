@@ -1,19 +1,19 @@
 # Milieu Agent Entry Point
 
-Milieu is the first-party human–agent workbench for `HexCore` (Ratatui TUI, direct `hexcore-protocol` UDS bridge, Desktop/Mobile loopback gateway PWA): a Rust `1.100.1` (Edition `2024`) workspace of `<= 5` crates. Scope and authority rule: [docs/architecture/02-milieu-scope.md](docs/architecture/02-milieu-scope.md). UI contract: [DESIGN.md](DESIGN.md). Milieu never calls models, never runs tool workloads, never verifies warrants, and never stores durable session truth. Keep this file compact (`<= 150` lines).
+Milieu is the first-party human–agent workbench for `HexCore` (Ratatui TUI, direct `hexcore-protocol` UDS bridge, Desktop/Tablet/Mobile loopback gateway PWA): a Rust `1.100.1` (Edition `2024`) workspace of `<= 5` crates. Scope and authority rule: [docs/architecture/02-milieu-scope.md](docs/architecture/02-milieu-scope.md). UI contract: [DESIGN.md](DESIGN.md). Milieu never calls models, never runs tool workloads, never verifies warrants, and never stores durable session truth. Keep this file compact (`<= 150` lines).
 
 ## Authoritative References
 
-- UI contract: [DESIGN.md](DESIGN.md) and [.agents/rules/ui-discipline.md](.agents/rules/ui-discipline.md)
-- Normative standard: [docs/architecture/00-sovereign-hexagonal-standard.md](docs/architecture/00-sovereign-hexagonal-standard.md)
-- CI and verification playbook: [docs/architecture/01-ci-and-verification-playbook.md](docs/architecture/01-ci-and-verification-playbook.md)
-- Capability registry: [docs/architecture/capabilities.toml](docs/architecture/capabilities.toml)
-- Trust-boundary policy: [verification/trust-boundary.toml](verification/trust-boundary.toml)
-- Specs: [milieu-bridge-v1.md](docs/specs/milieu-bridge-v1.md), [milieu-tui-v1.md](docs/specs/milieu-tui-v1.md), [milieu-gateway-v1.md](docs/specs/milieu-gateway-v1.md)
+- **UI contract.** [DESIGN.md](DESIGN.md) and [.agents/rules/ui-discipline.md](.agents/rules/ui-discipline.md)
+- **Normative standard.** [docs/architecture/00-sovereign-hexagonal-standard.md](docs/architecture/00-sovereign-hexagonal-standard.md)
+- **CI and verification playbook.** [docs/architecture/01-ci-and-verification-playbook.md](docs/architecture/01-ci-and-verification-playbook.md)
+- **Capability registry.** [docs/architecture/capabilities.toml](docs/architecture/capabilities.toml)
+- **Trust-boundary policy.** [verification/trust-boundary.toml](verification/trust-boundary.toml)
+- **Specs.** [milieu-bridge.md](docs/specs/milieu-bridge.md), [milieu-tui.md](docs/specs/milieu-tui.md), [milieu-gateway.md](docs/specs/milieu-gateway.md), [milieu-vcr.md](docs/specs/milieu-vcr.md)
 
 ## Non-Negotiable Invariants
 
-1. **Five-crate hexagonal graph.** `milieu-tui` -> `{milieu-core, milieu-bridge, milieu-gateway}`; `milieu-gateway` -> `{milieu-core, milieu-bridge}`; `milieu-bridge` -> `milieu-core`; `milieu-core` -> `hexcore-protocol` only. Zero dependencies on `xtask`.
+1. **Five-crate hexagonal graph.** `milieu-tui` -> `{milieu-core, milieu-bridge, milieu-gateway}`; `milieu-gateway` -> `milieu-core`; `milieu-bridge` -> `milieu-core`; `milieu-core` -> `hexcore-protocol` only. Zero lateral adapter edges (`milieu-gateway` does not depend on `milieu-bridge`) and zero dependencies on `xtask`.
 2. **Effect closure in `milieu-core`.** Compiles `#![no_std]` + `extern crate alloc`, `#![forbid(unsafe_code)]`, zero `build.rs`, deps allowlisted in `crates/milieu-core/PURITY.toml`.
 3. **Zero `unsafe` across workspace.** Root sets `unsafe_code = "deny"`; every library crate sets `#![forbid(unsafe_code)]`.
 4. **Release overflow safety.** Root `Cargo.toml` keeps `[profile.release] overflow-checks = true`.
