@@ -1,5 +1,5 @@
-const CACHE = 'milieu-workbench-v9';
-const SHELL = ['/tokens.css', '/app.css', '/pocket.js', '/ui_machine.js', '/app.js', '/manifest.webmanifest', '/icon.svg'];
+const CACHE = 'milieu-workbench-v10';
+const SHELL = ['/tokens.css', '/app.css', '/theme.js', '/ui_machine.js', '/app.js', '/manifest.webmanifest', '/icon.svg'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
@@ -13,6 +13,6 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
   if (u.pathname.startsWith('/api/') || u.pathname.startsWith('/pair')) return;
-  if (u.pathname === '/' || u.pathname === '/index.html' || u.pathname === '/pocket') return;
-  e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
+  if (u.pathname === '/' || u.pathname === '/index.html') return;
+  e.respondWith(fetch(e.request).catch(() => caches.match(e.request, { ignoreSearch: true })));
 });

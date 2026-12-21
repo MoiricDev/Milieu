@@ -153,7 +153,7 @@ impl GatewayAuth {
             guard.devices.remove(&oldest);
         }
         let clean_label = label.map(str::trim).filter(|s| !s.is_empty()).map_or_else(
-            || format!("Pocket Device #{nonce}"),
+            || format!("Milieu Device #{nonce}"),
             |s| s.chars().take(48).collect(),
         );
         let expires_epoch_s = now_s.saturating_add(self.device_ttl.as_secs().max(1));

@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 //! Loopback-only HTTP/1.1 + SSE gateway, single-use pairing control plane,
-//! and Pocket Deck PWA adapter speaking `hexcore-protocol` v1 over UDS.
+//! and Workbench PWA adapter speaking `hexcore-protocol` v1 over UDS.
 
 mod auth;
 mod auth_store;
@@ -15,13 +15,18 @@ mod policy;
 mod qr;
 mod routes;
 mod server;
+mod session_meta;
 mod session_routes;
 mod sse;
 mod telemetry;
 mod web;
+mod web_inspector;
+mod web_meta;
 mod web_pair;
+mod web_records;
 mod web_sections;
 mod web_settings;
+mod web_warrant;
 
 #[cfg(test)]
 mod tests;

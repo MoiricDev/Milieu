@@ -46,7 +46,6 @@ code {
 }
 .led-ok { background: var(--state-ok); }
 .led-warn { background: var(--state-warn); }
-.led-err { background: var(--state-err); }
 .led-muted { background: var(--fg-muted); }
 
 .kbd {
@@ -156,6 +155,10 @@ code {
 .badge-ok {
   color: var(--state-ok);
   background: color-mix(in srgb, var(--state-ok) 11%, transparent);
+}
+.badge-accent {
+  color: var(--accent-primary);
+  background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
 }
 .badge-warn {
   color: var(--state-warn);
@@ -274,6 +277,35 @@ code {
   font-weight: 600;
   color: var(--fg-primary);
   text-decoration: none;
+  flex-shrink: 0;
+}
+.wb-mobile-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--fg-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.wb-stage-hdr-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.wb-pane-hdr .seg-group {
+  padding: 1px;
+}
+.wb-pane-hdr .seg-btn {
+  min-height: 20px;
+  padding: 1px 8px;
+  font-size: 11px;
+}
+.stage-dot {
+  margin-left: 4px;
+  vertical-align: middle;
 }
 .wb-grid {
   flex: 1;
@@ -360,7 +392,28 @@ code {
   padding: 16px 12px;
   display: flex;
   flex-direction: column;
+  align-items: center;
+}
+.wb-home-inner {
+  width: 100%;
+  max-width: 680px;
+  display: flex;
+  flex-direction: column;
   gap: 16px;
+}
+.wb-home-composer {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-hairline);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.wb-home-composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 .wb-home-hdr {
   display: flex;
@@ -456,6 +509,70 @@ code {
   height: 100%;
   width: 0;
   background: var(--accent-primary);
+  transition: width 120ms ease;
+}
+.kv-bar-fill[data-pct="0"] { width: 0%; }
+.kv-bar-fill[data-pct="5"] { width: 5%; }
+.kv-bar-fill[data-pct="10"] { width: 10%; }
+.kv-bar-fill[data-pct="15"] { width: 15%; }
+.kv-bar-fill[data-pct="20"] { width: 20%; }
+.kv-bar-fill[data-pct="25"] { width: 25%; }
+.kv-bar-fill[data-pct="30"] { width: 30%; }
+.kv-bar-fill[data-pct="35"] { width: 35%; }
+.kv-bar-fill[data-pct="40"] { width: 40%; }
+.kv-bar-fill[data-pct="45"] { width: 45%; }
+.kv-bar-fill[data-pct="50"] { width: 50%; }
+.kv-bar-fill[data-pct="55"] { width: 55%; }
+.kv-bar-fill[data-pct="60"] { width: 60%; }
+.kv-bar-fill[data-pct="65"] { width: 65%; }
+.kv-bar-fill[data-pct="70"] { width: 70%; }
+.kv-bar-fill[data-pct="75"] { width: 75%; }
+.kv-bar-fill[data-pct="80"] { width: 80%; }
+.kv-bar-fill[data-pct="85"] { width: 85%; }
+.kv-bar-fill[data-pct="90"] { width: 90%; }
+.kv-bar-fill[data-pct="95"] { width: 95%; }
+.kv-bar-fill[data-pct="100"] { width: 100%; }
+.ev-row {
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ev-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ev-title {
+  color: var(--fg-primary);
+  font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ev-sum {
+  overflow-wrap: anywhere;
+}
+.run-row {
+  width: 100%;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  border-radius: 2px;
+  color: var(--fg-primary);
+  padding: 6px 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+.run-row:hover {
+  background: color-mix(in srgb, var(--fg-primary) 5%, var(--bg-canvas));
 }
 
 /* Stream, Messages, Collapsible Tools & DiffDeck */
@@ -481,6 +598,10 @@ code {
 .msg-user {
   padding-left: 8px;
   border-left: 2px solid var(--accent-primary);
+}
+.msg-steer {
+  padding-left: 8px;
+  border-left: 2px solid var(--state-warn);
 }
 .msg-body {
   font-size: 13px;
@@ -618,6 +739,15 @@ code {
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+  flex: 1 1 auto;
+}
+.tool-chev {
+  margin-left: auto;
+  flex-shrink: 0;
+  transition: transform 120ms ease;
+}
+details.tool-row[open] > .tool-summary .tool-chev {
+  transform: rotate(90deg);
 }
 .tool-detail {
   padding: 8px;
@@ -658,6 +788,14 @@ code {
 .hx-hunk-deck {
   border: 1px solid var(--border-hairline);
   background: var(--bg-canvas);
+}
+.hx-hunk-slide {
+  display: block;
+}
+.hx-hunk-title,
+.hx-hunk-file {
+  font-weight: 600;
+  color: var(--fg-primary);
 }
 .hx-hunk-top, .hx-hunk-hdr, .hx-hunk-nav {
   display: flex;
@@ -737,6 +875,10 @@ code {
   border-color: var(--accent-primary);
   background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
 }
+.lane-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
 .wb-composer-row {
   display: flex;
   align-items: stretch;
@@ -772,12 +914,8 @@ dialog.wb-sheet::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
 }
-.wb-sheet-handle {
-  width: 32px;
-  height: 2px;
-  background: var(--border-hairline);
-  margin: 8px auto 0;
-  flex-shrink: 0;
+[data-theme="warm-light"] dialog.wb-sheet::backdrop {
+  background: color-mix(in srgb, var(--fg-primary) 52%, transparent);
 }
 .wb-sheet-hdr {
   display: flex;
@@ -824,6 +962,10 @@ dialog.wb-sheet::backdrop {
 .palette-item:hover {
   background: color-mix(in srgb, var(--fg-primary) 5%, var(--bg-canvas));
 }
+.palette-item.is-selected {
+  border-color: var(--accent-primary);
+  background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
+}
 
 .wb-settings-form {
   display: flex;
@@ -856,6 +998,19 @@ dialog.wb-sheet::backdrop {
   max-width: 210px;
   width: 62%;
   min-height: 32px;
+}
+.wb-inspector .setting-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+.wb-inspector .setting-row-inline {
+  flex-direction: row;
+  align-items: center;
+}
+.wb-inspector .setting-select {
+  max-width: none;
+  width: 100%;
 }
 .seg-group {
   display: inline-flex;
@@ -904,14 +1059,17 @@ dialog.wb-sheet::backdrop {
   display: none;
 }
 .wb-mobile-only { display: none; }
+.wb-tablet-only { display: none; }
 
 /* Mobile Web (< 768px, reference 375x812) — NEVER vertical-stack panes */
 @media (max-width: 767px) {
   .wb-desktop-only { display: none; }
+  .wb-tablet-only { display: none; }
   .wb-mobile-only { display: flex; }
   #wb-top-telemetry { display: none; }
   .wb-topbar {
-    height: calc(36px + env(safe-area-inset-top, 0px));
+    min-height: calc(44px + env(safe-area-inset-top, 0px));
+    height: auto;
     padding-top: env(safe-area-inset-top, 0px);
     padding-left: max(8px, env(safe-area-inset-left, 0px));
     padding-right: max(8px, env(safe-area-inset-right, 0px));
@@ -920,7 +1078,31 @@ dialog.wb-sheet::backdrop {
     grid-template-columns: minmax(0, 1fr);
   }
   .wb-rail, .wb-inspector { display: none; }
-  .wb-input, #wb-send-btn, #wb-stop-btn { min-height: 44px; }
+  .wb-brand {
+    min-width: 44px;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    padding: 0 4px;
+  }
+  .btn { min-width: 44px; min-height: 44px; }
+  .btn-icon { min-width: 44px; min-height: 44px; }
+  .lane-btn { min-width: 44px; min-height: 44px; padding: 8px 10px; }
+  .sess-row, .tool-summary, .palette-item, .run-row { min-height: 44px; }
+  .wb-sheet-hdr .btn-ghost,
+  .wb-global-banner .btn-ghost,
+  #wb-steer-anchor .btn-ghost {
+    min-width: 44px;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .wb-home-hdr .btn,
+  #wb-home-send,
+  .wb-input,
+  #wb-send-btn,
+  #wb-stop-btn { min-width: 44px; min-height: 44px; }
   .warrant-actions .btn { min-height: 44px; flex: 1; }
   .setting-row {
     flex-direction: column;
@@ -937,7 +1119,8 @@ dialog.wb-sheet::backdrop {
     min-height: 44px;
   }
   .seg-btn {
-    min-height: 36px;
+    min-width: 44px;
+    min-height: 44px;
   }
   .setting-actions .btn {
     min-height: 44px;
@@ -969,6 +1152,10 @@ dialog.wb-sheet::backdrop {
     text-decoration: none;
     transition: color 120ms ease, border-color 120ms ease;
   }
+  .wb-bnav:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
   .wb-bnav.is-active {
     color: var(--fg-primary);
     border-top-color: var(--accent-primary);
@@ -995,8 +1182,12 @@ dialog.wb-sheet::backdrop {
   }
 }
 
-/* Tablet (768px-1023px): hide right inspector so stage stays generous */
+/* Tablet (768px-1023px): hide right inspector so stage stays generous, expose topbar Trace + Settings */
 @media (min-width: 768px) and (max-width: 1023px) {
+  .wb-tablet-only {
+    display: inline-flex;
+    align-items: center;
+  }
   .wb-grid {
     grid-template-columns: 200px minmax(0, 1fr);
   }

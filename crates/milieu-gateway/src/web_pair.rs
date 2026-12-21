@@ -1,19 +1,20 @@
-//! Styled pairing gate HTML (zero inline `style=`, prefetch-safe `?code=` prefill).
+//! Styled pairing gate HTML (zero inline `style=`, prefetch-safe `?code=` prefill, early theme sync).
 
 use crate::diff_deck::push_html_escaped;
 
 /// Renders the unauthenticated pairing gate with optional prefilled code and error message.
 #[must_use]
 pub(crate) fn render_pair_gate_html(prefill_code: Option<&str>, error_msg: Option<&str>) -> String {
-    let mut html = String::with_capacity(1800);
+    let mut html = String::with_capacity(1900);
     html.push_str(
         "<!doctype html><html lang=\"en\" data-theme=\"dark\"><head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">\
 <meta name=\"theme-color\" content=\"#0F1012\">\
-<link rel=\"manifest\" href=\"/manifest.webmanifest\">\
-<link rel=\"icon\" href=\"/icon.svg\" type=\"image/svg+xml\">\
-<link rel=\"stylesheet\" href=\"/tokens.css\">\
-<link rel=\"stylesheet\" href=\"/app.css\">\
+<script src=\"/theme.js?v=10\"></script>\
+<link rel=\"manifest\" href=\"/manifest.webmanifest?v=10\">\
+<link rel=\"icon\" href=\"/icon.svg?v=10\" type=\"image/svg+xml\">\
+<link rel=\"stylesheet\" href=\"/tokens.css?v=10\">\
+<link rel=\"stylesheet\" href=\"/app.css?v=10\">\
 <title>Milieu · Pair Device</title></head>\
 <body class=\"pair-body\"><main class=\"pair-gate\">\
 <div class=\"pair-brand\"><span class=\"led led-warn\"></span><span class=\"pair-title\">Milieu</span><span class=\"meta mono\">Pair device</span></div>\

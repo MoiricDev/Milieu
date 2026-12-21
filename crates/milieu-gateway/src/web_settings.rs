@@ -1,10 +1,19 @@
 //! Shared Settings & Controls HTML fragment (`DESIGN.md` 10-token contract, zero inline `style=`).
 
-use crate::diff_deck::wfmt;
+use crate::diff_deck::{push_html_escaped, wfmt};
+use crate::web_meta::SessionRenderMeta;
+
+const REASONING_OPTS: &[&str] = &["auto", "none", "low", "medium", "high", "xhigh", "max"];
+const POSTURE_OPTS: &[&str] = &["ask-edits", "read-only", "auto-workspace", "no-bars"];
 
 /// Renders the shared Settings controls used in both the Desktop Inspector `Settings` tab
-/// and the Mobile/Modal `#dlg-settings` sheet without duplicating element IDs.
-pub(crate) fn push_settings_controls_html(html: &mut String, id_prefix: &str, is_home: bool) {
+/// and the Mobile/Tablet `#dlg-settings` sheet without duplicating element IDs.
+pub(crate) fn push_settings_controls_html(
+    html: &mut String,
+    id_prefix: &str,
+    is_home: bool,
+    meta: &SessionRenderMeta,
+) {
     let scope_txt = if is_home { "Global" } else { "Active session" };
     wfmt(
         html,
@@ -13,20 +22,70 @@ pub(crate) fn push_settings_controls_html(html: &mut String, id_prefix: &str, is
 <div class=\"setting-sec\">\
 <div class=\"setting-hdr meta\">Model &amp; Reasoning · {scope_txt}</div>\
 <label class=\"setting-row\"><span class=\"meta\">Model</span>\
-<select class=\"input setting-select mono\" data-setting=\"model\" id=\"{id_prefix}-model\" aria-label=\"Model\">\
-<option value=\"\">Loading models…</option></select></label>\
+<select class=\"input setting-select mono\" data-setting=\"model\" id=\"{id_prefix}-model\" aria-label=\"Model\">"
+        ),
+    );
+    if meta.model_id.is_empty() {
+        html.push_str("<option value=\"\">Loading models…</option>");
+    } else {
+        let short = meta.model_id.rsplit('/').next().unwrap_or(&meta.model_id);
+        html.push_str("<option value=\"");
+        push_html_escaped(html, &meta.model_id);
+        html.push_str("\" selected>");
+        push_html_escaped(html, short);
+        html.push_str("</option>");
+    }
+    wfmt(
+        html,
+        format_args!(
+            "</select></label>\
 <label class=\"setting-row\"><span class=\"meta\">Reasoning</span>\
-<select class=\"input setting-select mono\" data-setting=\"reasoning\" id=\"{id_prefix}-reasoning\" aria-label=\"Reasoning effort\">\
-<option value=\"auto\">auto</option><option value=\"none\">none</option><option value=\"low\">low</option>\
-<option value=\"medium\">medium</option><option value=\"high\">high</option><option value=\"xhigh\">xhigh</option>\
-<option value=\"max\">max</option></select></label>\
+<select class=\"input setting-select mono\" data-setting=\"reasoning\" id=\"{id_prefix}-reasoning\" aria-label=\"Reasoning effort\">"
+        ),
+    );
+    for opt in REASONING_OPTS {
+        let sel = if *opt == meta.reasoning {
+            " selected"
+        } else {
+            ""
+        };
+        wfmt(
+            html,
+            format_args!("<option value=\"{opt}\"{sel}>{opt}</option>"),
+        );
+    }
+    wfmt(
+        html,
+        format_args!(
+            "</select></label>\
 </div>\
 <div class=\"setting-sec\">\
 <div class=\"setting-hdr meta\">Edit Posture</div>\
 <label class=\"setting-row\"><span class=\"meta\">Mode</span>\
-<select class=\"input setting-select mono\" data-setting=\"posture\" id=\"{id_prefix}-posture\" aria-label=\"Edit posture\">\
-<option value=\"ask-edits\">ask-edits</option><option value=\"read-only\">read-only</option>\
-<option value=\"auto-workspace\">auto-workspace</option><option value=\"no-bars\">no-bars</option></select></label>\
+<select class=\"input setting-select mono\" data-setting=\"posture\" id=\"{id_prefix}-posture\" aria-label=\"Edit posture\">"
+        ),
+    );
+    for opt in POSTURE_OPTS {
+        let sel = if *opt == meta.posture {
+            " selected"
+        } else {
+            ""
+        };
+        wfmt(
+            html,
+            format_args!("<option value=\"{opt}\"{sel}>{opt}</option>"),
+        );
+    }
+    let actions_hidden = if is_home { " hidden" } else { "" };
+    let actions_dis = if is_home || !meta.has_turns {
+        " disabled aria-disabled=\"true\" title=\"Available after the first turn\""
+    } else {
+        ""
+    };
+    wfmt(
+        html,
+        format_args!(
+            "</select></label>\
 <label class=\"setting-check\" data-nobars-wrap=\"1\" hidden>\
 <input type=\"checkbox\" data-confirm-nobars=\"1\"> <span class=\"meta warn-txt\">Confirm unrestricted no-bars mode</span></label>\
 <div class=\"setting-status meta mono\" data-setting-status=\"1\"></div>\
@@ -39,11 +98,11 @@ pub(crate) fn push_settings_controls_html(html: &mut String, id_prefix: &str, is
 <button type=\"button\" class=\"seg-btn\" data-theme-set=\"warm-light\" aria-pressed=\"false\">Paper</button>\
 </div></div>\
 </div>\
-<div class=\"setting-sec\">\
+<div class=\"setting-sec\" data-session-actions-sec=\"1\"{actions_hidden}>\
 <div class=\"setting-hdr meta\">Session Actions</div>\
 <div class=\"setting-actions\">\
-<button type=\"button\" class=\"btn\" data-compact-zone2=\"50\">Compact Context</button>\
-<button type=\"button\" class=\"btn\" data-undo-turn=\"1\">Undo Turn</button>\
+<button type=\"button\" class=\"btn\" data-compact-zone2=\"50\"{actions_dis}>Compact Context</button>\
+<button type=\"button\" class=\"btn\" data-undo-turn=\"1\"{actions_dis}>Undo Turn</button>\
 </div></div></div>"
         ),
     );

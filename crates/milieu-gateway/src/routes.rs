@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
+use hexcore_protocol::json::Json;
 use hexcore_protocol::{RequestOp, ResponseBody, WireErrorKind, push_json_escaped};
 
 use crate::auth::GatewayAuth;
@@ -12,6 +13,7 @@ use crate::daemon::DaemonHub;
 use crate::http::{HttpRequest, decode_form_value, query_param, write_response};
 use crate::pair_routes::{handle_pair, handle_pair_post};
 use crate::policy::AllowPolicy;
+use crate::session_meta::probe_home_session_titles;
 use crate::session_routes::{
     ensure_active_session, fetch_sessions, handle_list_models, handle_new_session, handle_submit,
     handle_switch_session,
@@ -19,6 +21,7 @@ use crate::session_routes::{
 use crate::sse::handle_sse_stream;
 use crate::telemetry::GatewayTelemetry;
 use crate::web::{lookup_static_asset, render_home_html};
+use crate::web_meta::extract_first_prompt_title;
 use crate::web_pair::render_pair_gate_html;
 
 #[allow(clippy::too_many_arguments)]
@@ -73,9 +76,7 @@ pub(crate) fn dispatch_request(
             telemetry.log_event("info", "pair_attempt", &[("method", "POST")]);
             ("pair", handle_pair_post(stream, req, policy, auth))
         }
-        ("GET", "/" | "/index.html" | "/pocket") => {
-            ("200", handle_workspace_html(stream, req, auth, daemon))
-        }
+        ("GET", "/" | "/index.html") => ("200", handle_workspace_html(stream, req, auth, daemon)),
         ("GET", "/api/v1/snapshot") => {
             if !require_session(stream, req, auth)? {
                 log_http(telemetry, req, "401", start);
@@ -223,11 +224,31 @@ fn handle_workspace_html(
                 Ok((raw, env)) if matches!(env.body, ResponseBody::Ok(_)) => Some(raw),
                 _ => None,
             };
+            if let Some(ref raw) = snap
+                && let Ok(doc) = Json::parse(raw)
+            {
+                daemon
+                    .meta()
+                    .mark_title_probed(wid, extract_first_prompt_title(&doc));
+            }
             (snap, Some(wid))
         }
-        None => (None, None),
+        None => {
+            if let Some((_, ref list)) = fetched {
+                probe_home_session_titles(daemon, list);
+            }
+            (None, None)
+        }
     };
-    let html = render_home_html(snap_raw.as_deref(), sessions_raw, active_wid);
+    let cached = active_wid.and_then(|wid| daemon.meta().get(wid));
+    let titles = daemon.meta().all_titles();
+    let html = render_home_html(
+        snap_raw.as_deref(),
+        sessions_raw,
+        active_wid,
+        cached.as_ref(),
+        &titles,
+    );
     write_response(
         stream,
         "200 OK",
@@ -283,7 +304,7 @@ pub(crate) fn proxy_primary_op(
     }
 }
 
-fn status_for_body(body: &ResponseBody) -> &'static str {
+pub(crate) fn status_for_body(body: &ResponseBody) -> &'static str {
     match body {
         ResponseBody::Ok(_) => "200 OK",
         ResponseBody::Err(err) => match &err.kind {
