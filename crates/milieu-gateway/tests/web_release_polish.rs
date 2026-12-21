@@ -383,11 +383,11 @@ fn ssr_parity_hydration_handoff_tools_thought_steer_compaction_and_evidence() {
 
 #[test]
 fn ux_surfaces_home_composer_empty_session_and_pair_theme() {
-    // Unauthenticated /pair includes early /theme.js?v=11 to avoid Paper FOUC.
+    // Unauthenticated /pair includes early /theme.js?v=12 to avoid Paper FOUC.
     let pair_html = render_workspace_html(false, None, None);
     assert!(
-        pair_html.contains("/theme.js?v=11") && !pair_html.contains("?v=10"),
-        "/pair gate must load /theme.js?v=11 for theme sync"
+        pair_html.contains("/theme.js?v=12") && !pair_html.contains("?v=11"),
+        "/pair gate must load /theme.js?v=12 for theme sync"
     );
     assert!(!pair_html.contains("style=\""));
 
@@ -652,24 +652,32 @@ fn live_chunked_markdown_rejected_controls_and_mobile_topbar_oracles() {
     // 1. Cache-bust consistency across sw.js, web.rs, web_sections.rs, web_pair.rs.
     let sw = include_str!("../assets/sw.js");
     assert!(
-        sw.contains("milieu-workbench-v11") && !sw.contains("milieu-workbench-v10"),
-        "sw.js must bump cache to milieu-workbench-v11"
+        sw.contains("milieu-workbench-v12") && !sw.contains("milieu-workbench-v11"),
+        "sw.js must bump cache to milieu-workbench-v12"
     );
     let home_html = render_workspace_html(true, None, None);
     assert!(
-        home_html.contains("/ui_machine.js?v=11")
-            && home_html.contains("/app.js?v=11")
-            && home_html.contains("/app.css?v=11")
-            && home_html.contains("/tokens.css?v=11")
-            && home_html.contains("/theme.js?v=11")
-            && !home_html.contains("?v=10"),
-        "workbench HTML must serve ?v=11 assets with zero stale ?v=10 references"
+        home_html.contains("/ui_machine.js?v=12")
+            && home_html.contains("/app.js?v=12")
+            && home_html.contains("/app.css?v=12")
+            && home_html.contains("/tokens.css?v=12")
+            && home_html.contains("/theme.js?v=12")
+            && !home_html.contains("?v=11"),
+        "workbench HTML must serve ?v=12 assets with zero stale ?v=11 references"
     );
     assert!(
-        home_html.contains("data-model-note=\"1\""),
-        "settings controls must expose data-model-note slot for single/degraded model catalog feedback"
+        home_html.contains("Profile &amp; Reasoning")
+            && home_html.contains("aria-label=\"Profile\"")
+            && !home_html.contains("Model &amp; Reasoning"),
+        "Settings must expose Profile & Reasoning and never direct Model heading"
     );
-    assert_no_duplicate_ids(&home_html, "home-v11");
+    assert!(
+        home_html.contains("data-model-note=\"1\"")
+            && home_html.contains("data-trace-field=\"profile\"")
+            && home_html.contains("data-trace-route-list=\"1\""),
+        "workbench HTML must expose profile note, active profile trace row, and Trace route attribution slot"
+    );
+    assert_no_duplicate_ids(&home_html, "home-v12");
 
     // 2. CSS contracts: live streaming Markdown & 375px mobile topbar truncation/no-clipping.
     let css = include_str!("../assets/app.css");
@@ -798,32 +806,41 @@ const retractedSplit = SM.splitStreamingMarkdownBlocks(retracted);
 assert.deepStrictEqual(retractedSplit.committedBlocks, ['## Heading', 'Keep para']);
 assert.strictEqual(retractedSplit.tail, '');
 
-// E. Model label formatting strips Fireworks prefixes while preserving badges & context window.
+// E. Profile label formatting maps system profiles cleanly, defaults to runner, and never leaks raw vendor paths.
 assert.strictEqual(
-  SM.formatModelLabel({ model_id: 'accounts/fireworks/models/deepseek-v4p1-flash-1214', display_name: 'accounts/fireworks/models/deepseek-v4p1-flash-1214', context_window: 131072 }),
-  'deepseek-v4p1-flash-1214 (128k)'
+  SM.createInitialState({ view: 'session', wid: '1' }).modelId,
+  'runner',
+  'initial state modelId must default to runner'
 );
 assert.strictEqual(
-  SM.formatModelLabel({ model_id: 'accounts/fireworks/routers/glm-5p3-flash', display_name: 'accounts/fireworks/routers/glm-5p3-flash' }),
-  'glm-5p3-flash'
+  SM.formatModelLabel({ model_id: 'runner', display_name: 'Runner · Fast Sticky Execution', context_window: 983040 }),
+  'Runner · Fast Sticky Execution'
 );
 assert.strictEqual(
-  SM.formatModelLabel({ model_id: 'accounts/fireworks/models/glm-5p3-flash-spot', display_name: 'GLM 5.3 Flash' }),
-  'GLM 5.3 Flash [spot]'
+  SM.formatModelLabel({ model_id: 'tandem', display_name: 'Tandem · Pooled Runner + Synthesis', context_window: 983040 }),
+  'Tandem · Pooled Runner + Synthesis'
 );
 assert.strictEqual(
-  SM.formatModelLabel({ model_id: 'accounts/fireworks/models/deepseek-flex', display_name: 'accounts/fireworks/models/deepseek-flex (flex)' }),
-  'deepseek-flex (flex)'
+  SM.formatModelLabel({ model_id: 'arbiter', display_name: 'Arbiter · Cross-Family Verification', context_window: 983040 }),
+  'Arbiter · Cross-Family Verification'
+);
+assert.strictEqual(
+  SM.formatModelLabel('runner'),
+  'Runner · Fast Sticky Execution'
+);
+assert(
+  !SM.formatModelLabel({ model_id: 'accounts/fireworks/models/deepseek-v4p1-flash-1214' }).includes('accounts/fireworks/'),
+  'formatModelLabel must never expose raw accounts/fireworks/ vendor prefixes'
 );
 
 // F. SETTING_APPLY_ERR reverts state fields when supplied.
-let st = SM.createInitialState({ view: 'session', wid: '1', modelId: 'accounts/fireworks/models/deepseek-v4p1-flash-1214', reasoning: 'auto' });
-st = SM.reduce(st, { type: 'SETTING_APPLY_OK', setting: 'model', value: 'bad-model', notice: 'Saved model: bad-model' });
-assert.strictEqual(st.modelId, 'bad-model');
-st = SM.reduce(st, { type: 'SETTING_APPLY_ERR', message: 'Model unavailable', modelId: 'accounts/fireworks/models/deepseek-v4p1-flash-1214' });
-assert.strictEqual(st.modelId, 'accounts/fireworks/models/deepseek-v4p1-flash-1214');
-assert.strictEqual(st.settingNotice, 'Model unavailable');
-assert.strictEqual(st.error, 'Model unavailable');
+let st = SM.createInitialState({ view: 'session', wid: '1', modelId: 'runner', reasoning: 'auto' });
+st = SM.reduce(st, { type: 'SETTING_APPLY_OK', setting: 'model', value: 'tandem', notice: 'Saved profile: Tandem' });
+assert.strictEqual(st.modelId, 'tandem');
+st = SM.reduce(st, { type: 'SETTING_APPLY_ERR', message: 'Profile unavailable', modelId: 'runner' });
+assert.strictEqual(st.modelId, 'runner');
+assert.strictEqual(st.settingNotice, 'Profile unavailable');
+assert.strictEqual(st.error, 'Profile unavailable');
 
 // G. Live DOM integration harness for app.js: streaming chunks, XSS safety, retract, seal, rejected control_applied.
 class MiniNode {
@@ -1014,8 +1031,12 @@ class FakeEventSource {
 
 const fetchedUrls = [];
 let modelsResponse = {
-  active_model_id: 'accounts/fireworks/models/deepseek-v4p1-flash-1214',
-  models: [{ model_id: 'accounts/fireworks/models/deepseek-v4p1-flash-1214', display_name: 'accounts/fireworks/models/deepseek-v4p1-flash-1214', context_window: 131072 }]
+  active_model_id: 'runner',
+  models: [
+    { model_id: 'runner', display_name: 'Runner · Fast Sticky Execution', context_window: 983040 },
+    { model_id: 'tandem', display_name: 'Tandem · Pooled Runner + Synthesis', context_window: 983040 },
+    { model_id: 'arbiter', display_name: 'Arbiter · Cross-Family Verification', context_window: 983040 }
+  ]
 };
 
 const pendingRafs = [];
@@ -1047,7 +1068,7 @@ const sandbox = {
       return Promise.resolve({ ok: true, json: () => Promise.resolve(modelsResponse) });
     }
     if (url === '/api/v1/sessions') {
-      return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [{ work_item_id: '1', name: 'default', active: true, model_id: 'accounts/fireworks/models/deepseek-v4p1-flash-1214', turn_status: 'idle' }] }) });
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [{ work_item_id: '1', name: 'default', active: true, model_id: 'runner', turn_status: 'idle' }] }) });
     }
     return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true }) });
   },
@@ -1125,11 +1146,26 @@ const afterFetches = fetchedUrls.slice(beforeFetchLen);
 assert(afterFetches.includes('/api/v1/models'), 'rejected control_applied must reload /api/v1/models');
 assert(afterFetches.includes('/api/v1/sessions'), 'rejected control_applied must reload /api/v1/sessions');
 
-// 6. Wait for initial + reload fetch promises, then verify single-model note and concise label.
+// 6. Wait for initial + reload fetch promises, verify profile options (Runner/Tandem/Arbiter) and Trace route receipt.
+const traceRouteList = new MiniNode('div');
+traceRouteList.setAttribute('data-trace-route-list', '1');
+docRoot.appendChild(traceRouteList);
+emitSurface(7, {
+  type: 'evidence_published',
+  turn_id: 10,
+  title: 'profile · tandem',
+  summary: 'plan=glm-5p3-flash(low, 210 tok) · runner=deepseek-v4p1-flash-1214 · kv_hit=96%',
+  admission: 'checked'
+});
+assert(
+  traceRouteList.textContent.includes('profile · tandem') && traceRouteList.textContent.includes('kv_hit=96%'),
+  'Trace route attribution container must render profile · tandem receipt: ' + traceRouteList.textContent
+);
 setImmediate(() => {
-  assert.strictEqual(modelNote.hidden, false, 'single-model catalog must show degraded/single-model note');
-  assert(modelNote.textContent.length > 0, 'model note must be non-empty');
-  assert.strictEqual(modelSel.children[0].textContent, 'deepseek-v4p1-flash-1214 (128k)');
+  assert.strictEqual(modelSel.children.length, 3, 'profile selector must list Runner, Tandem, Arbiter');
+  assert.strictEqual(modelSel.children[0].textContent, 'Runner · Fast Sticky Execution');
+  assert.strictEqual(modelSel.children[1].textContent, 'Tandem · Pooled Runner + Synthesis');
+  assert.strictEqual(modelSel.children[2].textContent, 'Arbiter · Cross-Family Verification');
 });
 "#;
 
