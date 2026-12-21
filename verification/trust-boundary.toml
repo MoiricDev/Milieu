@@ -11,6 +11,7 @@ enforced_since = "a1e81385750d703e343a132b2bb74a20f902c13c"
 
 [protected.specification]
 paths = [
+    "DESIGN.md",
     "docs/architecture/",
     "docs/specs/",
     "docs/philosophy.md",
@@ -40,4 +41,5 @@ paths = [
     "crates/milieu-bridge/src/",
     "crates/milieu-tui/src/",
     "crates/milieu-gateway/src/",
+    "crates/milieu-gateway/assets/",
 ]

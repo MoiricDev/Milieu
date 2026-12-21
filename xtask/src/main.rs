@@ -6,10 +6,13 @@ mod policy;
 mod ratchet;
 mod scan;
 mod trust;
+mod ui_discipline;
 mod util;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod ui_discipline_tests;
 
 use std::env;
 use std::path::Path;
@@ -39,26 +42,14 @@ fn main() -> ExitCode {
             let base = parse_base_arg(&args[1..]).unwrap_or_else(|| "HEAD".to_string());
             report_and_exit(&[trust::check_trust_boundary(&root, &base)])
         }
-        Some("rename") => {
-            let Some(new_name) = args.get(1) else {
-                eprintln!("usage: cargo xtask rename <new-name>");
-                return ExitCode::FAILURE;
-            };
-            match trust::run_rename(&root, new_name) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(e) => {
-                    eprintln!("error: {e}");
-                    ExitCode::FAILURE
-                }
-            }
-        }
+        Some("ui-discipline") => report_and_exit(&[ui_discipline::check_ui_discipline(&root)]),
         Some("verify") => {
             let base = parse_base_arg(&args[1..]).unwrap_or_else(|| "HEAD".to_string());
             run_verify(&root, &base)
         }
         _ => {
             eprintln!(
-                "usage: cargo xtask <check-layers|check-core-purity|capabilities check|ratchet|policy|check-trust-boundary [--base <ref>]|rename <name>|verify [--base <ref>]>"
+                "usage: cargo xtask <check-layers|check-core-purity|capabilities check|ratchet|policy|ui-discipline|check-trust-boundary [--base <ref>]|verify [--base <ref>]>"
             );
             ExitCode::FAILURE
         }
@@ -204,6 +195,7 @@ fn run_verify(root: &Path, base: &str) -> ExitCode {
     results.push(checks::check_core_purity(root));
     results.push(checks::check_capabilities(root));
     results.push(ratchet::check_ratchet(root));
+    results.push(ui_discipline::check_ui_discipline(root));
     results.extend(policy::check_policy(root));
     results.push(trust::check_trust_boundary(root, base));
 
