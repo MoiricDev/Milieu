@@ -3,9 +3,9 @@
 # and honest cli_command.
 
 [capabilities.bounded-counter-machine]
-owner = "skeleton-kernel::step_machine"
+owner = "milieu-kernel::step_machine"
 layer = "kernel"
 status = "active"
-api_surface = "skeleton_app::run_sequence"
-cli_command = "skeleton-cli"
-consumers = ["skeleton-ports", "skeleton-app", "skeleton-cli", "skeleton-adapter-fake"]
+api_surface = "milieu_app::run_sequence"
+cli_command = "milieu-cli"
+consumers = ["milieu-ports", "milieu-app", "milieu-cli", "milieu-adapter-fake"]
