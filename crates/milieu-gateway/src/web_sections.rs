@@ -4,6 +4,7 @@ use hexcore_protocol::json::Json;
 use milieu_core::classify_tool_scope;
 
 use crate::diff_deck::{push_html_escaped, render_diff_hunk_deck_html, wfmt};
+use crate::web::short_id;
 use crate::web_settings::push_settings_controls_html;
 
 pub(crate) fn push_head(html: &mut String, title: &str) {
@@ -11,10 +12,10 @@ pub(crate) fn push_head(html: &mut String, title: &str) {
         "<head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content\">\
 <meta name=\"theme-color\" content=\"#0F1012\">\
-<link rel=\"manifest\" href=\"/manifest.webmanifest?v=5\">\
-<link rel=\"icon\" href=\"/icon.svg?v=5\" type=\"image/svg+xml\">\
-<link rel=\"stylesheet\" href=\"/tokens.css?v=5\">\
-<link rel=\"stylesheet\" href=\"/app.css?v=5\"><title>",
+<link rel=\"manifest\" href=\"/manifest.webmanifest?v=6\">\
+<link rel=\"icon\" href=\"/icon.svg?v=6\" type=\"image/svg+xml\">\
+<link rel=\"stylesheet\" href=\"/tokens.css?v=6\">\
+<link rel=\"stylesheet\" href=\"/app.css?v=6\"><title>",
     );
     push_html_escaped(html, title);
     html.push_str("</title></head>");
@@ -29,7 +30,7 @@ pub(crate) fn push_topbar(html: &mut String, wid: u128, turn_status: &str, is_ho
     let wid_lbl = if is_home {
         String::new()
     } else {
-        format!("#{wid} · ")
+        format!("#{} · ", short_id(&wid.to_string()))
     };
     wfmt(
         html,
@@ -73,11 +74,12 @@ pub(crate) fn push_stage(
     } else {
         " hidden"
     };
+    let short_wid = short_id(&wid.to_string());
     wfmt(
         html,
         format_args!(
             "<main class=\"wb-stage\">\
-<div class=\"wb-pane-hdr wb-desktop-only\"><span class=\"wb-stage-title\">Stream <span class=\"meta mono num\">#{wid} · seq {cursor_seq}</span></span>{parked_badge}</div>\
+<div class=\"wb-pane-hdr wb-desktop-only\"><span class=\"wb-stage-title\">Stream <span class=\"meta mono num\">#{short_wid} · seq {cursor_seq}</span></span>{parked_badge}</div>\
 <div id=\"wb-stream\" class=\"wb-scroll wb-stream\">"
         ),
     );
@@ -119,7 +121,7 @@ pub(crate) fn push_inspector(
     let wid_txt = if is_home {
         String::from("—")
     } else {
-        format!("#{wid}")
+        format!("#{}", short_id(&wid.to_string()))
     };
     wfmt(
         html,
