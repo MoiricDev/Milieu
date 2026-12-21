@@ -1,12 +1,12 @@
-//! `smol` 2 async UDS client for `hexcore-protocol` v1 with cursor persistence and reconnect.
+//! `smol` 2 async UDS client for `hexcore-protocol` with cursor persistence and reconnect.
 
 use std::collections::VecDeque;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::path::PathBuf;
 
 use hexcore_protocol::{
-    ApprovalScope, Lane, RequestOp, ResponseResult, Submission, SubmissionKind,
-    confirm_prompt_digest_hex,
+    ApprovalScope, ControlCommand, Lane, ModelInfo, RequestOp, ResponseResult, SessionInfo,
+    Submission, SubmissionKind, confirm_prompt_digest_hex,
 };
 use milieu_core::{
     BoundedJsonlReader, DEFAULT_MAX_DECODED_BYTES, StreamProjection, classify_tool_scope,
@@ -16,7 +16,6 @@ use smol::Async;
 use crate::error::BridgeError;
 use crate::path::validate_sun_path;
 use crate::state_store::XdgStateStore;
-use crate::tau_server::{handle_tau_line_inner, serve_tau_stream_inner};
 use crate::transport::{connect_uds_async, open_state_store};
 
 /// Configuration for connecting [`HexCoreBridge`] to a HexCore daemon UDS socket.
@@ -27,7 +26,7 @@ pub struct BridgeConfig {
     pub client_kind: String,
 }
 
-/// Async UDS bridge translating between `hexcore-protocol` v1 and Tau JSON-lines.
+/// Async UDS client speaking `hexcore-protocol` directly with `HexCore`.
 pub struct HexCoreBridge {
     pub(crate) cfg: BridgeConfig,
     pub(crate) stream: Async<StdUnixStream>,
@@ -37,7 +36,6 @@ pub struct HexCoreBridge {
     pub(crate) stream_epoch: String,
     pub(crate) active_work_item_id: u128,
     pub(crate) next_req_id: u64,
-    pub(crate) next_session_seq: u64,
     pub(crate) projection: StreamProjection,
     pub(crate) state_store: Option<XdgStateStore>,
 }
@@ -58,7 +56,6 @@ impl HexCoreBridge {
             stream_epoch: String::new(),
             active_work_item_id: 0,
             next_req_id: 1,
-            next_session_seq: 1,
             projection: StreamProjection::new(),
             state_store,
         };
@@ -107,13 +104,57 @@ impl HexCoreBridge {
         Ok(())
     }
 
+    /// Lists all daemon work items (`ListSessions`).
+    pub async fn list_sessions(&mut self) -> Result<Vec<SessionInfo>, BridgeError> {
+        match self.send_op(RequestOp::ListSessions).await? {
+            ResponseResult::ListSessions { sessions } => Ok(sessions),
+            other => Err(BridgeError::Protocol(format!(
+                "unexpected list_sessions response: {other:?}"
+            ))),
+        }
+    }
+
+    /// Lists daemon models (`ListModels`).
+    pub async fn list_models(&mut self) -> Result<(Vec<ModelInfo>, String), BridgeError> {
+        match self.send_op(RequestOp::ListModels).await? {
+            ResponseResult::ListModels {
+                models,
+                active_model_id,
+            } => Ok((models, active_model_id)),
+            other => Err(BridgeError::Protocol(format!(
+                "unexpected list_models response: {other:?}"
+            ))),
+        }
+    }
+
+    /// Switches the active daemon session by `work_item_id` or name and resyncs `snapshot`.
+    pub async fn switch_session(&mut self, target: &str) -> Result<(), BridgeError> {
+        let sessions = self.list_sessions().await?;
+        let found = sessions
+            .iter()
+            .find(|s| s.work_item_id.to_string() == target || s.name == target)
+            .ok_or_else(|| BridgeError::Protocol(format!("unknown work item `{target}`")))?;
+        let name = found.name.clone();
+        let req_id = u128::from(self.alloc_req_id());
+        let _ = self
+            .submit_kind(
+                req_id,
+                SubmissionKind::Control {
+                    command: ControlCommand::SessionSwitch { name },
+                },
+            )
+            .await?;
+        self.active_work_item_id = found.work_item_id;
+        self.sync_snapshot().await
+    }
+
     /// Polls `poll_deltas` once, applying new events idempotently to `projection`.
     pub async fn poll_once(
         &mut self,
         max_batch: u32,
         wait_ms: Option<u64>,
     ) -> Result<Vec<hexcore_protocol::SequencedEvent>, BridgeError> {
-        self.poll_once_inner(max_batch, wait_ms, None).await
+        self.poll_once_inner(max_batch, wait_ms).await
     }
 
     /// Submits a typed HexCore `SubmissionKind` for `active_work_item_id`.
@@ -208,16 +249,6 @@ impl HexCoreBridge {
         let out = self.submit_kind(request_id, kind).await?;
         self.projection.clear_park();
         Ok(out)
-    }
-
-    /// Handles one inbound Tau JSON-lines frame and returns outbound Tau JSON-lines frames.
-    pub async fn handle_tau_line(&mut self, line: &str) -> Vec<String> {
-        handle_tau_line_inner(self, line).await
-    }
-
-    /// Serves Tau JSON-lines over a connected Unix stream until EOF (detach never cancels).
-    pub async fn serve_tau_stream(&mut self, stream: StdUnixStream) -> Result<(), BridgeError> {
-        serve_tau_stream_inner(self, stream).await
     }
 
     pub(crate) fn alloc_req_id(&mut self) -> u64 {

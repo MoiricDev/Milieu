@@ -1,10 +1,9 @@
-//! Socket path validation and `0600` Tau UDS listener binding.
+//! Socket path validation and `0700` directory hardening helpers.
 
 use std::fs::{self, DirBuilder, Permissions};
 use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
-use std::os::unix::net::UnixListener;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use nix::fcntl::{OFlag, open};
@@ -43,51 +42,6 @@ pub fn validate_sun_path(path: &Path) -> Result<(), BridgeError> {
         });
     }
     Ok(())
-}
-
-/// Binds a local `0600` Unix domain socket listener for Tau JSON-lines clients.
-pub fn bind_tau_listener(path: &Path) -> Result<UnixListener, BridgeError> {
-    validate_sun_path(path)?;
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        ensure_dir_0700(parent)?;
-    }
-
-    match fs::symlink_metadata(path) {
-        Ok(meta) => {
-            if meta.file_type().is_socket() {
-                fs::remove_file(path).map_err(|err| {
-                    BridgeError::Io(format!(
-                        "failed to unlink stale socket `{}`: {err}",
-                        path.display()
-                    ))
-                })?;
-            } else {
-                return Err(BridgeError::Io(format!(
-                    "refusing to overwrite non-socket path `{}`",
-                    path.display()
-                )));
-            }
-        }
-        Err(err) if err.kind() == ErrorKind::NotFound => {}
-        Err(err) => {
-            return Err(BridgeError::Io(format!(
-                "failed to stat `{}`: {err}",
-                path.display()
-            )));
-        }
-    }
-
-    let listener = UnixListener::bind(path)
-        .map_err(|err| BridgeError::Io(format!("failed to bind `{}`: {err}", path.display())))?;
-    fs::set_permissions(path, Permissions::from_mode(0o600)).map_err(|err| {
-        BridgeError::Io(format!(
-            "failed to chmod 0600 on `{}`: {err}",
-            path.display()
-        ))
-    })?;
-    Ok(listener)
 }
 
 pub(crate) fn ensure_dir_0700(dir: &Path) -> Result<(), BridgeError> {

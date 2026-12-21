@@ -4,9 +4,9 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Clear, Paragraph, Wrap};
 
-use crate::upstream::theme::Theme;
+use crate::theme::TuiTheme;
 
 /// Per-step workflow status projected into the Runs overlay.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,7 +26,7 @@ pub struct WorkflowRunView {
     pub steps: Vec<WorkflowStepView>,
 }
 
-/// Read-only daemon work-item entry rendered in `ActiveView::Runs`.
+/// Read-only daemon work-item entry rendered in `Sessions` and `ActiveView::Runs`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkItemView {
     pub work_item_id: String,
@@ -36,7 +36,7 @@ pub struct WorkItemView {
     pub turn_status: String,
 }
 
-/// Read-only state for the Runs/Work Items overlay.
+/// Read-only state for the Runs/Work Items view.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunsViewState {
     pub active_workflow: Option<WorkflowRunView>,
@@ -53,13 +53,11 @@ pub(crate) enum RunsKeyOutcome {
 }
 
 impl RunsViewState {
-    /// Returns the currently highlighted work-item row index.
     #[must_use]
     pub fn selected_work_item(&self) -> usize {
         self.selected_work_item
     }
 
-    /// Handles keys inside `ActiveView::Runs`. Returns `true` when the view should close.
     pub fn handle_key(&mut self, key: KeyEvent) -> bool {
         matches!(self.handle_key_outcome(key), RunsKeyOutcome::Close)
     }
@@ -95,115 +93,109 @@ impl RunsViewState {
     }
 }
 
-/// Renders the read-only Runs & Work Items overlay.
-pub fn render_runs_overlay(frame: &mut Frame<'_>, area: Rect, runs: &RunsViewState, theme: &Theme) {
-    let vert = Layout::default()
+/// Renders the flat hairline read-only Runs & Work Items overlay.
+pub fn render_runs_overlay(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    runs: &RunsViewState,
+    theme: &TuiTheme,
+) {
+    if area.height < 3 || area.width < 16 {
+        return;
+    }
+    frame.render_widget(Clear, area);
+    let bg = theme.bg_canvas;
+    frame.render_widget(Paragraph::new("").style(theme.canvas()), area);
+
+    let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Percentage(8),
-            Constraint::Percentage(84),
-            Constraint::Percentage(8),
+            Constraint::Length(1),
+            Constraint::Min(1),
+            Constraint::Length(1),
         ])
         .split(area);
-    let box_area = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([
-            Constraint::Percentage(5),
-            Constraint::Percentage(90),
-            Constraint::Percentage(5),
-        ])
-        .split(vert[1])[1];
 
-    frame.render_widget(Clear, box_area);
-    let block = Block::default()
-        .title(" Runs & Work Items (Read-Only) ")
-        .borders(Borders::ALL)
-        .border_style(theme.fg(theme.border_accent));
-    let inner = block.inner(box_area);
-    frame.render_widget(block, box_area);
+    let hdr = Line::from(vec![
+        Span::styled(" ▎ ", theme.fg(theme.accent_primary, theme.bg_panel)),
+        Span::styled("Runs & Work Items", theme.bold(theme.fg_primary, theme.bg_panel)),
+        Span::styled(" · read-only", theme.muted(theme.bg_panel)),
+    ]);
+    frame.render_widget(Paragraph::new(hdr).style(theme.panel()), chunks[0]);
 
     let mut lines = Vec::new();
     if let Some(wf) = &runs.active_workflow {
         lines.push(Line::from(vec![
-            Span::styled("Workflow: ", theme.bold_fg(theme.accent)),
-            Span::styled(wf.workflow.clone(), theme.fg(theme.text)),
+            Span::styled(" Workflow  ", theme.muted(bg)),
+            Span::styled(wf.workflow.clone(), theme.bold(theme.fg_primary, bg)),
             Span::styled(
-                format!(" ({}/{}) ", wf.completed_steps, wf.total_steps),
-                theme.bold_fg(theme.success),
+                format!(" ({}/{}) · turn {}", wf.completed_steps, wf.total_steps, wf.turn_id),
+                theme.fg(theme.state_ok, bg),
             ),
-            Span::styled(format!("turn {}", wf.turn_id), theme.fg(theme.muted)),
-        ]));
-        lines.push(Line::from(vec![
-            Span::styled("Step: ", theme.bold_fg(theme.muted)),
-            Span::styled(wf.label.clone(), theme.fg(theme.text)),
         ]));
         for step in &wf.steps {
-            let (badge, style) = match step.status.as_str() {
-                "done" => ("[done]", theme.bold_fg(theme.success)),
-                "active" => ("[active]", theme.bold_fg(theme.accent)),
-                _ => ("[queued]", theme.fg(theme.muted)),
+            let (glyph, color) = match step.status.as_str() {
+                "done" => ("✓", theme.state_ok),
+                "active" => ("◐", theme.accent_primary),
+                _ => ("·", theme.fg_muted),
             };
             lines.push(Line::from(vec![
-                Span::styled(format!("  {badge:<8} "), style),
-                Span::styled(step.name.clone(), theme.fg(theme.text)),
+                Span::styled(format!("   {glyph} "), theme.fg(color, bg)),
+                Span::styled(step.name.clone(), theme.fg(theme.fg_primary, bg)),
             ]));
         }
     } else {
         lines.push(Line::from(Span::styled(
-            "Workflow: none active",
-            theme.fg(theme.muted),
+            " Workflow  none active",
+            theme.muted(bg),
         )));
     }
 
     lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(
-        "Work Items (read-only; Enter switches):",
-        theme.bold_fg(theme.accent),
-    )));
+    lines.push(Line::from(Span::styled(" Sessions", theme.muted(bg))));
     if runs.work_items.is_empty() {
         lines.push(Line::from(Span::styled(
-            "  (no work items reported)",
-            theme.fg(theme.muted),
+            "   (no work items reported)",
+            theme.muted(bg),
         )));
     } else {
         for (idx, item) in runs.work_items.iter().enumerate() {
             let selected = idx == runs.selected_work_item;
-            let cursor = if selected { ">" } else { " " };
-            let active_mark = if item.active { "*" } else { " " };
-            let row_style = if selected {
-                theme.style(theme.text, theme.selected_bg)
-            } else {
-                theme.fg(theme.text)
+            let row_bg = if selected { theme.bg_elevated } else { bg };
+            let rail = if selected || item.active { "▎" } else { " " };
+            let status_color = match item.turn_status.as_str() {
+                "parked" => theme.state_warn,
+                "live" | "active" => theme.state_ok,
+                _ => theme.fg_muted,
             };
             lines.push(Line::from(vec![
+                Span::styled(format!(" {rail} "), theme.fg(theme.accent_primary, row_bg)),
+                Span::styled(item.name.clone(), theme.fg(theme.fg_primary, row_bg)),
                 Span::styled(
-                    format!("{cursor}{active_mark} "),
-                    theme.bold_fg(theme.accent),
-                ),
-                Span::styled(item.name.clone(), row_style),
-                Span::styled(
-                    format!(
-                        " [id={} model={} status={}]",
-                        item.work_item_id, item.model_id, item.turn_status
-                    ),
-                    theme.fg(theme.muted),
+                    format!(" · {} · {}", item.work_item_id, item.turn_status),
+                    theme.fg(status_color, row_bg),
                 ),
             ]));
         }
     }
 
-    lines.push(Line::from(""));
-    if let Some(notice) = &runs.read_only_notice {
-        lines.push(Line::from(Span::styled(
-            notice.clone(),
-            theme.bold_fg(theme.warning),
-        )));
-    } else {
-        lines.push(Line::from(Span::styled(
-            "Read-only view (↑/↓/j/k select, Enter switch, Esc/q/F2 close)",
-            theme.fg(theme.dim),
-        )));
-    }
+    frame.render_widget(
+        Paragraph::new(lines)
+            .style(theme.canvas())
+            .wrap(Wrap { trim: false }),
+        chunks[1],
+    );
 
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
+    let footer = if let Some(notice) = &runs.read_only_notice {
+        Line::from(Span::styled(
+            format!(" {notice}"),
+            theme.bold(theme.state_warn, theme.bg_panel),
+        ))
+    } else {
+        Line::from(Span::styled(
+            " j/k select · ⏎ switch · esc/q/f2 close · read-only",
+            theme.muted(theme.bg_panel),
+        ))
+    };
+    frame.render_widget(Paragraph::new(footer).style(theme.panel()), chunks[2]);
 }

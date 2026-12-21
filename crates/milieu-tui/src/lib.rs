@@ -1,33 +1,35 @@
 #![forbid(unsafe_code)]
 
-//! Milieu terminal UI crate: MIT `tau-agent-tui` fork in [`upstream`], clean-room
-//! `milieu-core`/`milieu-bridge` compatibility surface in [`compat`], and frozen M3
-//! [`MilieuApp`] surface.
+//! First-party Milieu Ratatui workbench over direct `hexcore-protocol` channels.
 
 mod approval;
 mod approval_render;
 mod bridge_driver;
-pub mod compat;
+mod markdown;
 mod runs;
-mod tau_ingest;
+pub mod theme;
+mod ui_fixture;
 mod ui_input;
 mod ui_projection;
 mod ui_render;
+mod ui_snapshot;
 mod ui_state;
-pub mod upstream;
+mod workbench_panes;
 
 #[cfg(test)]
 mod milieu_tests;
 
-// Expose upstream module aliases at crate root so forked `crate::` paths resolve unchanged.
-pub(crate) use upstream::{app, events, markdown, message, render, settings, theme};
-
 pub use approval::{ApprovalDecision, ApprovalOverlayState, ApprovalPrompt};
 pub use bridge_driver::{
-    InProcessBridgeHandle, resolve_config_dir, resolve_daemon_socket_path, spawn_in_process_bridge,
+    BridgeCommand, BridgeEvent, InProcessBridgeHandle, resolve_config_dir,
+    resolve_daemon_socket_path, spawn_in_process_bridge,
 };
 pub use runs::{RunsViewState, WorkItemView, WorkflowRunView, WorkflowStepView};
-pub use ui_state::{ActiveView, ArchivedBlock, MilieuApp, MilieuUiState, SoftInterruptNotice};
+pub use theme::{ThemeMode, TuiTheme};
+pub use ui_state::{
+    ActiveView, ArchivedBlock, ComposerLane, FocusPane, InspectorTab, MilieuApp, MilieuUiState,
+    SoftInterruptNotice,
+};
 
 #[doc(hidden)]
 pub fn fetch_work_items_from_daemon(
