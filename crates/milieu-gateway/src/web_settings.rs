@@ -32,27 +32,19 @@ pub(crate) fn push_settings_controls_html(html: &mut String, id_prefix: &str, is
 <div class=\"setting-status meta mono\" data-setting-status=\"1\"></div>\
 </div>\
 <div class=\"setting-sec\">\
-<div class=\"setting-hdr meta\">Display &amp; Lane</div>\
-<div class=\"setting-row\"><span class=\"meta\">Theme</span><button type=\"button\" class=\"btn\" data-theme-toggle=\"1\">Obsidian</button></div>\
-<div class=\"setting-row\"><span class=\"meta\">Lane</span><div class=\"wb-lanes\">\
-<button type=\"button\" class=\"lane-btn is-active mono\" data-lane=\"immediate\">immediate</button>\
-<button type=\"button\" class=\"lane-btn mono\" data-lane=\"steer\">steer</button>\
-<button type=\"button\" class=\"lane-btn mono\" data-lane=\"followup\">follow-up</button></div></div>\
+<div class=\"setting-hdr meta\">Appearance</div>\
+<div class=\"setting-row setting-row-inline\"><span class=\"meta\">Theme</span>\
+<div class=\"seg-group\" role=\"group\" aria-label=\"Theme\">\
+<button type=\"button\" class=\"seg-btn\" data-theme-set=\"dark\" aria-pressed=\"true\">Obsidian</button>\
+<button type=\"button\" class=\"seg-btn\" data-theme-set=\"warm-light\" aria-pressed=\"false\">Paper</button>\
+</div></div>\
 </div>\
 <div class=\"setting-sec\">\
 <div class=\"setting-hdr meta\">Session Actions</div>\
 <div class=\"setting-actions\">\
-<button type=\"button\" class=\"btn btn-accent\" data-new-session=\"1\">+ New Session</button>\
 <button type=\"button\" class=\"btn\" data-compact-zone2=\"50\">Compact Context</button>\
 <button type=\"button\" class=\"btn\" data-undo-turn=\"1\">Undo Turn</button>\
-<button type=\"button\" class=\"btn\" data-open-dialog=\"dlg-palette\">Command Palette ^K</button>\
-</div></div>\
-<div class=\"setting-sec\">\
-<div class=\"setting-hdr meta\">Runtime &amp; Security</div>\
-<div class=\"kv-row\"><span class=\"meta\">Tokens contract</span><span class=\"mono ok-txt\">10 / 10</span></div>\
-<div class=\"kv-row\"><span class=\"meta\">CSP style-src</span><span class=\"mono ok-txt\">self</span></div>\
-<div class=\"kv-row\"><span class=\"meta\">Cookie policy</span><span class=\"mono\">SameSite=Lax</span></div>\
-</div></div>"
+</div></div></div>"
         ),
     );
 }

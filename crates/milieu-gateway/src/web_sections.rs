@@ -12,10 +12,10 @@ pub(crate) fn push_head(html: &mut String, title: &str) {
         "<head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content\">\
 <meta name=\"theme-color\" content=\"#0F1012\">\
-<link rel=\"manifest\" href=\"/manifest.webmanifest?v=6\">\
-<link rel=\"icon\" href=\"/icon.svg?v=6\" type=\"image/svg+xml\">\
-<link rel=\"stylesheet\" href=\"/tokens.css?v=6\">\
-<link rel=\"stylesheet\" href=\"/app.css?v=6\"><title>",
+<link rel=\"manifest\" href=\"/manifest.webmanifest?v=7\">\
+<link rel=\"icon\" href=\"/icon.svg?v=7\" type=\"image/svg+xml\">\
+<link rel=\"stylesheet\" href=\"/tokens.css?v=7\">\
+<link rel=\"stylesheet\" href=\"/app.css?v=7\"><title>",
     );
     push_html_escaped(html, title);
     html.push_str("</title></head>");
@@ -50,7 +50,7 @@ pub(crate) fn push_topbar(html: &mut String, wid: u128, turn_status: &str, is_ho
 <button type=\"button\" class=\"btn-icon wb-mobile-only\" data-open-dialog=\"dlg-sessions\" aria-label=\"Open sessions\">\
 <svg width=\"15\" height=\"15\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"square\" aria-hidden=\"true\"><path d=\"M2 4h12M2 8h12M2 12h8\"/></svg>\
 </button>\
-<button type=\"button\" class=\"btn-ghost meta mono\" data-open-dialog=\"dlg-settings\" aria-label=\"Open settings\">Settings</button>\
+<button type=\"button\" class=\"btn-ghost meta mono wb-desktop-only\" data-open-dialog=\"dlg-settings\" aria-label=\"Open settings\">Settings</button>\
 <button type=\"button\" class=\"btn-ghost meta mono wb-desktop-only\" data-theme-toggle=\"1\" aria-label=\"Toggle theme\">Obsidian</button>\
 <button type=\"button\" class=\"kbd wb-desktop-only\" data-open-dialog=\"dlg-palette\" aria-label=\"Open command palette\">^K</button>\
 </div></header>",
@@ -178,16 +178,16 @@ pub(crate) fn push_mobile_nav_and_dialogs(html: &mut String, turn_status: &str, 
 <button type=\"button\" class=\"wb-bnav\" data-open-dialog=\"dlg-inspector\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"square\" aria-hidden=\"true\"><path d=\"M2 10h3l2-5 2 8 2-3h3\"/></svg><span>Trace</span></button>\
 <button type=\"button\" class=\"wb-bnav\" data-open-dialog=\"dlg-settings\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"square\" aria-hidden=\"true\"><circle cx=\"8\" cy=\"8\" r=\"2.5\"/><path d=\"M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2\"/></svg><span>Settings</span></button>\
 </nav>\
-<dialog id=\"dlg-sessions\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Sessions\"><div class=\"wb-sheet-hdr\"><span class=\"wb-sheet-title\">Sessions</span><div class=\"wb-sheet-actions\"><button type=\"button\" class=\"btn-ghost meta mono\" data-new-session=\"1\">+ New</button><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-sessions\" aria-label=\"Close\">✕</button></div></div><div id=\"wb-mobile-sessions\" class=\"wb-sheet-body\"><span class=\"meta\">No sessions yet.</span></div></dialog>\
-<dialog id=\"dlg-inspector\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Trace\"><div class=\"wb-sheet-hdr\"><span class=\"wb-sheet-title\">Trace &amp; Evidence</span><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-inspector\" aria-label=\"Close\">✕</button></div><div id=\"wb-mobile-trace\" class=\"wb-sheet-body\"></div></dialog>\
-<dialog id=\"dlg-runs\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Runs\"><div class=\"wb-sheet-hdr\"><span class=\"wb-sheet-title\">Runs</span><div class=\"wb-sheet-actions\"><button type=\"button\" class=\"btn-ghost meta mono\" data-new-session=\"1\">+ New</button><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-runs\" aria-label=\"Close\">✕</button></div></div><div id=\"wb-mobile-runs\" class=\"wb-sheet-body\"><span class=\"meta\">No runs yet.</span></div></dialog>\
-<dialog id=\"dlg-settings\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Settings\"><div class=\"wb-sheet-hdr\"><span class=\"wb-sheet-title\">Settings</span><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-settings\" aria-label=\"Close\">✕</button></div><div id=\"wb-settings-body\" class=\"wb-sheet-body\">"
+<dialog id=\"dlg-sessions\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Sessions\"><div class=\"wb-sheet-handle wb-mobile-only\" aria-hidden=\"true\"></div><div class=\"wb-sheet-hdr\"><span class=\"wb-sheet-title\">Sessions</span><div class=\"wb-sheet-actions\"><button type=\"button\" class=\"btn-ghost meta mono\" data-new-session=\"1\">+ New</button><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-sessions\" aria-label=\"Close\">✕</button></div></div><div id=\"wb-mobile-sessions\" class=\"wb-sheet-body\"><span class=\"meta\">No sessions yet.</span></div></dialog>\
+<dialog id=\"dlg-inspector\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Trace\"><div class=\"wb-sheet-handle wb-mobile-only\" aria-hidden=\"true\"></div><div class=\"wb-sheet-hdr\"><span class=\"wb-sheet-title\">Trace &amp; Evidence</span><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-inspector\" aria-label=\"Close\">✕</button></div><div id=\"wb-mobile-trace\" class=\"wb-sheet-body\"></div></dialog>\
+<dialog id=\"dlg-runs\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Runs\"><div class=\"wb-sheet-handle wb-mobile-only\" aria-hidden=\"true\"></div><div class=\"wb-sheet-hdr\"><span class=\"wb-sheet-title\">Runs</span><div class=\"wb-sheet-actions\"><button type=\"button\" class=\"btn-ghost meta mono\" data-new-session=\"1\">+ New</button><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-runs\" aria-label=\"Close\">✕</button></div></div><div id=\"wb-mobile-runs\" class=\"wb-sheet-body\"><span class=\"meta\">No runs yet.</span></div></dialog>\
+<dialog id=\"dlg-settings\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Settings\"><div class=\"wb-sheet-handle wb-mobile-only\" aria-hidden=\"true\"></div><div class=\"wb-sheet-hdr\"><span class=\"wb-sheet-title\">Settings</span><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-settings\" aria-label=\"Close\">✕</button></div><div id=\"wb-settings-body\" class=\"wb-sheet-body\">"
         ),
     );
     push_settings_controls_html(html, "wb-mset", is_home);
     html.push_str(
         "</div></dialog>\
-<dialog id=\"dlg-palette\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Command palette\"><div class=\"wb-sheet-hdr\"><input id=\"wb-palette-in\" type=\"text\" class=\"input wb-palette-in\" placeholder=\"Filter /cmd or @file…\"><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-palette\" aria-label=\"Close\">✕</button></div><div id=\"wb-palette-list\" class=\"wb-sheet-body\"></div></dialog>",
+<dialog id=\"dlg-palette\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Command palette\"><div class=\"wb-sheet-handle wb-mobile-only\" aria-hidden=\"true\"></div><div class=\"wb-sheet-hdr\"><input id=\"wb-palette-in\" type=\"text\" class=\"input wb-palette-in\" placeholder=\"Filter /cmd or @file…\"><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-palette\" aria-label=\"Close\">✕</button></div><div id=\"wb-palette-list\" class=\"wb-sheet-body\"></div></dialog>",
     );
 }
 
