@@ -18,7 +18,7 @@ use milieu_gateway::{GatewayConfig, mint_pair_via_control, spawn_gateway};
 fn slowloris_timeout_header_body_bounds_and_connection_cap_enforced() {
     let root = TempDirGuard::short("lim");
     let d_sock = root.path().join("d.sock");
-    let _daemon = MockHexCoreDaemon::start(d_sock.clone(), false);
+    let daemon = MockHexCoreDaemon::start(d_sock.clone(), false);
     let ctrl_sock = root.path().join("rt/gateway.sock");
     let state_dir = root.path().join("state");
 
@@ -110,4 +110,5 @@ fn slowloris_timeout_header_body_bounds_and_connection_cap_enforced() {
         "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
     );
     assert_eq!(healthy.status, 200);
+    assert!(!daemon.state.lock().unwrap().abort_seen);
 }

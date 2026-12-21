@@ -85,7 +85,7 @@ fn non_loopback_bind_and_path_hygiene_fail_closed() {
 fn host_origin_allowlists_csp_headers_and_zero_passkey_surface() {
     let root = TempDirGuard::short("hdr");
     let d_sock = root.path().join("d.sock");
-    let _daemon = MockHexCoreDaemon::start(d_sock.clone(), false);
+    let daemon = MockHexCoreDaemon::start(d_sock.clone(), false);
     let ctrl_sock = root.path().join("rt/gateway.sock");
     let state_dir = root.path().join("state");
 
@@ -210,13 +210,14 @@ fn host_origin_allowlists_csp_headers_and_zero_passkey_surface() {
         ),
     );
     assert_eq!(ok_origin.status, 200);
+    assert_eq!(daemon.state.lock().unwrap().steers.len(), 1);
 }
 
 #[test]
 fn single_use_ticket_expiry_restart_replay_and_device_revocation() {
     let root = TempDirGuard::short("pair");
     let d_sock = root.path().join("d.sock");
-    let _daemon = MockHexCoreDaemon::start(d_sock.clone(), false);
+    let daemon = MockHexCoreDaemon::start(d_sock.clone(), false);
     let ctrl_sock = root.path().join("rt/gateway.sock");
     let state_dir = root.path().join("state");
 
