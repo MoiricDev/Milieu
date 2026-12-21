@@ -5,10 +5,12 @@
 //! [`MilieuApp`] surface.
 
 mod approval;
+mod approval_render;
 mod bridge_driver;
 pub mod compat;
 mod runs;
 mod tau_ingest;
+mod ui_input;
 mod ui_projection;
 mod ui_render;
 mod ui_state;
@@ -24,7 +26,7 @@ pub use approval::{ApprovalDecision, ApprovalOverlayState, ApprovalPrompt};
 pub use bridge_driver::{
     InProcessBridgeHandle, resolve_config_dir, resolve_daemon_socket_path, spawn_in_process_bridge,
 };
-pub use runs::{RunsViewState, WorkItemView, WorkflowRunView};
+pub use runs::{RunsViewState, WorkItemView, WorkflowRunView, WorkflowStepView};
 pub use ui_state::{ActiveView, ArchivedBlock, MilieuApp, MilieuUiState, SoftInterruptNotice};
 
 #[doc(hidden)]

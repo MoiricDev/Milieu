@@ -1,15 +1,8 @@
-//! `AppMode::Approval` overlay state, local SHA-256 verification, and rendering.
+//! `AppMode::Approval` overlay state, local SHA-256 verification, and scroll handling.
 
 use crossterm::event::{KeyCode, KeyEvent};
 use hexcore_protocol::{ApprovalScope, confirm_prompt_digest_hex};
 use milieu_core::{ParkedApprovalState, classify_tool_scope};
-use ratatui::Frame;
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Modifier, Style};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
-
-use crate::upstream::theme::Theme;
 
 /// Prompt metadata displayed inside the confirmation approval overlay.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +49,7 @@ pub struct ApprovalOverlayState {
     pub digest_verified: bool,
     pub valid_session_scope: Option<ApprovalScope>,
     pub mismatch_warning: Option<String>,
+    pub(crate) diff_scroll: usize,
 }
 
 /// Operator confirmation decision emitted by the approval overlay.
@@ -98,14 +92,42 @@ impl ApprovalOverlayState {
             digest_verified,
             valid_session_scope,
             mismatch_warning,
+            diff_scroll: 0,
         }
     }
 
-    /// Processes a keypress in `ActiveView::Approval`, returning `(close_overlay, Option<ApprovalDecision>)`.
+    /// Returns the current line scroll offset for tall `unified_diff` payloads.
     #[must_use]
-    pub fn handle_key(&self, key: KeyEvent) -> (bool, Option<ApprovalDecision>) {
+    pub fn diff_scroll(&self) -> usize {
+        self.diff_scroll
+    }
+
+    /// Processes a keypress in `ActiveView::Approval`, returning `(close_overlay, Option<ApprovalDecision>)`.
+    pub fn handle_key(&mut self, key: KeyEvent) -> (bool, Option<ApprovalDecision>) {
         let parsed = decode_digest_hex(&self.prompt.digest_hex);
         match key.code {
+            KeyCode::Down | KeyCode::Char('j' | 'J') => {
+                let max_scroll = self.max_diff_scroll();
+                self.diff_scroll = self.diff_scroll.saturating_add(1).min(max_scroll);
+                (false, None)
+            }
+            KeyCode::Up | KeyCode::Char('k' | 'K') => {
+                self.diff_scroll = self.diff_scroll.saturating_sub(1);
+                (false, None)
+            }
+            KeyCode::PageDown => {
+                let max_scroll = self.max_diff_scroll();
+                self.diff_scroll = self.diff_scroll.saturating_add(10).min(max_scroll);
+                (false, None)
+            }
+            KeyCode::PageUp => {
+                self.diff_scroll = self.diff_scroll.saturating_sub(10);
+                (false, None)
+            }
+            KeyCode::Home => {
+                self.diff_scroll = 0;
+                (false, None)
+            }
             KeyCode::Char('y' | 'Y') => {
                 if !self.digest_verified {
                     return (false, None);
@@ -161,6 +183,13 @@ impl ApprovalOverlayState {
             _ => (false, None),
         }
     }
+
+    fn max_diff_scroll(&self) -> usize {
+        self.prompt
+            .unified_diff
+            .as_deref()
+            .map_or(0, |d| d.lines().count().saturating_sub(1))
+    }
 }
 
 /// Decodes a 64-character lowercase hex SHA-256 digest string.
@@ -185,134 +214,4 @@ fn hex_nibble(b: u8) -> Option<u8> {
         b'a'..=b'f' => Some(b - b'a' + 10),
         _ => None,
     }
-}
-
-/// Renders the confirmation approval overlay centered over the active terminal frame.
-pub fn render_approval_overlay(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    overlay: &ApprovalOverlayState,
-    theme: &Theme,
-) {
-    let box_area = centered_rect(area, 92, 86);
-    frame.render_widget(Clear, box_area);
-
-    let border_style = if overlay.digest_verified {
-        theme.fg(theme.warning)
-    } else {
-        theme.fg(theme.error)
-    };
-    let block = Block::default()
-        .title(" Approval Required ")
-        .borders(Borders::ALL)
-        .border_style(border_style);
-    let inner = block.inner(box_area);
-    frame.render_widget(block, box_area);
-
-    let mut lines = Vec::new();
-    let p = &overlay.prompt;
-    lines.push(Line::from(vec![
-        Span::styled("Tool: ", theme.bold_fg(theme.accent)),
-        Span::styled(p.tool_name.clone(), theme.fg(theme.text)),
-        Span::styled("  Rule: ", theme.bold_fg(theme.accent)),
-        Span::styled(p.rule_id.clone(), theme.fg(theme.text)),
-        Span::styled(format!("  Seq: {}", p.seq), theme.fg(theme.muted)),
-    ]));
-    if let Some(exp) = p.expires_ms {
-        lines.push(Line::from(vec![
-            Span::styled("Expires (ms): ", theme.bold_fg(theme.muted)),
-            Span::styled(exp.to_string(), theme.fg(theme.warning)),
-        ]));
-    }
-    if let Some(path) = &p.target_path {
-        lines.push(Line::from(vec![
-            Span::styled("Target: ", theme.bold_fg(theme.accent)),
-            Span::styled(path.clone(), theme.fg(theme.text)),
-        ]));
-    }
-    if let Some(cmd) = &p.command_preview {
-        lines.push(Line::from(vec![
-            Span::styled("Command: ", theme.bold_fg(theme.accent)),
-            Span::styled(cmd.clone(), theme.fg(theme.markdown_code_fg)),
-        ]));
-    }
-    lines.push(Line::from(vec![
-        Span::styled("Prompt: ", theme.bold_fg(theme.text)),
-        Span::styled(p.confirm_prompt.clone(), theme.fg(theme.text)),
-    ]));
-    if let Some(warn) = &overlay.mismatch_warning {
-        lines.push(Line::from(Span::styled(
-            warn.clone(),
-            Style::default()
-                .fg(theme.error.to_ratatui())
-                .add_modifier(Modifier::BOLD),
-        )));
-    } else {
-        lines.push(Line::from(vec![
-            Span::styled("Digest: ", theme.bold_fg(theme.success)),
-            Span::styled(
-                format!("SHA-256 verified ({})", p.digest_hex),
-                theme.fg(theme.success),
-            ),
-        ]));
-    }
-    if let Some(diff) = &p.unified_diff {
-        lines.push(Line::from(Span::styled(
-            "--- Diff ---",
-            theme.fg(theme.muted),
-        )));
-        for diff_line in diff.lines() {
-            let style = if diff_line.starts_with('+') && !diff_line.starts_with("+++") {
-                theme.fg(theme.success)
-            } else if diff_line.starts_with('-') && !diff_line.starts_with("---") {
-                theme.fg(theme.error)
-            } else if diff_line.starts_with("@@") {
-                theme.fg(theme.accent)
-            } else {
-                theme.fg(theme.text)
-            };
-            lines.push(Line::from(Span::styled(diff_line.to_string(), style)));
-        }
-    }
-
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Min(3), Constraint::Length(2)])
-        .split(inner);
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), chunks[0]);
-
-    let mut action_spans = Vec::new();
-    if overlay.digest_verified {
-        action_spans.push(Span::styled(
-            "[y] Approve once  ",
-            theme.bold_fg(theme.success),
-        ));
-        if let Some(scope) = overlay.valid_session_scope {
-            action_spans.push(Span::styled(
-                format!("[a] Approve ({})  ", scope.as_str()),
-                theme.bold_fg(theme.accent),
-            ));
-        }
-    }
-    action_spans.push(Span::styled("[n]/Esc Deny", theme.bold_fg(theme.error)));
-    frame.render_widget(Paragraph::new(Line::from(action_spans)), chunks[1]);
-}
-
-fn centered_rect(area: Rect, width_pct: u16, height_pct: u16) -> Rect {
-    let vert = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Percentage((100 - height_pct) / 2),
-            Constraint::Percentage(height_pct),
-            Constraint::Percentage((100 - height_pct) / 2),
-        ])
-        .split(area);
-    Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([
-            Constraint::Percentage((100 - width_pct) / 2),
-            Constraint::Percentage(width_pct),
-            Constraint::Percentage((100 - width_pct) / 2),
-        ])
-        .split(vert[1])[1]
 }

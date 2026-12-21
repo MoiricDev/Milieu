@@ -3,7 +3,6 @@
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 
-use crossterm::event::{Event as TerminalEvent, KeyCode, KeyModifiers};
 use milieu_core::{BoundedJsonlReader, DEFAULT_MAX_DECODED_BYTES, ParkedApprovalState};
 use ratatui::Frame;
 
@@ -66,10 +65,12 @@ pub(crate) enum TimelineEntry {
         provisional: bool,
     },
     ToolCall {
+        call_id: String,
         tool_name: String,
         args_preview: String,
         running: bool,
         output_preview: String,
+        truncated: Option<(String, u64)>,
     },
     Status {
         text: String,
@@ -95,6 +96,8 @@ pub struct MilieuApp {
     pub(crate) bridge_reader: BoundedJsonlReader,
     pub(crate) bridge_handle: Option<InProcessBridgeHandle>,
     pub(crate) next_archive_id: u64,
+    pub(crate) archived_focus: Option<usize>,
+    pub(crate) last_approval_scroll: Option<(u64, u64, usize)>,
     pub(crate) scroll_from_bottom: usize,
     pub(crate) daemon_socket_path: Option<PathBuf>,
 }
@@ -130,6 +133,8 @@ impl MilieuApp {
             bridge_reader: BoundedJsonlReader::new(DEFAULT_MAX_DECODED_BYTES, false),
             bridge_handle: None,
             next_archive_id: 1,
+            archived_focus: None,
+            last_approval_scroll: None,
             scroll_from_bottom: 0,
             daemon_socket_path: None,
         }
@@ -171,7 +176,14 @@ impl MilieuApp {
     }
 
     pub fn set_work_items(&mut self, items: Vec<WorkItemView>) {
+        let active_idx = items.iter().position(|w| w.active);
         self.runs_view.work_items = items;
+        if let Some(idx) = active_idx {
+            self.runs_view.selected_work_item = idx;
+        } else {
+            let max_idx = self.runs_view.work_items.len().saturating_sub(1);
+            self.runs_view.selected_work_item = self.runs_view.selected_work_item.min(max_idx);
+        }
     }
 
     pub fn push_archived_compaction(
@@ -187,11 +199,13 @@ impl MilieuApp {
             details: details.into(),
             expanded: false,
         });
+        self.archived_focus = Some(self.ui_state.archived_blocks.len() - 1);
     }
 
     pub fn toggle_archived_fold(&mut self, index: usize) -> bool {
         if let Some(block) = self.ui_state.archived_blocks.get_mut(index) {
             block.expanded = !block.expanded;
+            self.archived_focus = Some(index);
             true
         } else {
             false
@@ -199,12 +213,28 @@ impl MilieuApp {
     }
 
     pub fn open_runs_view(&mut self) {
+        if let Some(idx) = self.runs_view.work_items.iter().position(|w| w.active) {
+            self.runs_view.selected_work_item = idx;
+        }
         self.ui_state.active_view = ActiveView::Runs;
     }
 
     pub fn close_runs_view(&mut self) {
         if self.ui_state.active_view == ActiveView::Runs {
             self.ui_state.active_view = ActiveView::Chat;
+        }
+    }
+
+    /// Queues a `switch_session` request for `work_item_id` over the Tau bridge.
+    pub fn select_work_item(&mut self, work_item_id: &str) {
+        let frame = serde_json::json!({
+            "type": "switch_session",
+            "work_item_id": work_item_id,
+        })
+        .to_string();
+        self.outbound_tau_lines.push(frame);
+        for item in &mut self.runs_view.work_items {
+            item.active = item.work_item_id == work_item_id;
         }
     }
 
@@ -219,97 +249,15 @@ impl MilieuApp {
     /// Applies a projected [`ParkedApprovalState`] directly into `ActiveView::Approval`.
     pub fn apply_parked_approval(&mut self, parked: &ParkedApprovalState) {
         let prompt = ApprovalPrompt::from_parked(parked);
-        self.approval_overlay = Some(ApprovalOverlayState::from_prompt(prompt));
+        let preserved_scroll = self.preserved_approval_scroll(prompt.turn_id, prompt.seq);
+        let mut overlay = ApprovalOverlayState::from_prompt(prompt);
+        overlay.diff_scroll = preserved_scroll;
+        self.approval_overlay = Some(overlay);
         self.ui_state.active_view = ActiveView::Approval;
-    }
-
-    /// Processes a crossterm terminal event (key or bracketed paste) for the active view.
-    pub fn handle_terminal_event(&mut self, ev: TerminalEvent) {
-        match ev {
-            TerminalEvent::Paste(text) => {
-                if self.ui_state.active_view == ActiveView::Chat {
-                    self.composer.push_str(&text);
-                }
-            }
-            TerminalEvent::Key(key) => match self.ui_state.active_view {
-                ActiveView::Approval => {
-                    if let Some(overlay) = &self.approval_overlay {
-                        let (close, decision) = overlay.handle_key(key);
-                        if let Some(d) = decision {
-                            self.pending_approval_decision = Some(d);
-                        }
-                        if close {
-                            self.approval_overlay = None;
-                            self.ui_state.active_view = ActiveView::Chat;
-                        }
-                    }
-                }
-                ActiveView::Runs => {
-                    if self.runs_view.handle_key(key) {
-                        self.ui_state.active_view = ActiveView::Chat;
-                    }
-                }
-                ActiveView::Chat => self.handle_chat_key(key),
-            },
-            _ => {}
-        }
     }
 
     /// Draws the active view and any open overlay onto `frame`.
     pub fn draw(&self, frame: &mut Frame<'_>) {
         crate::ui_render::draw_app(self, frame);
-    }
-
-    fn handle_chat_key(&mut self, key: crossterm::event::KeyEvent) {
-        match (key.code, key.modifiers) {
-            (KeyCode::F(2), _) => self.open_runs_view(),
-            (KeyCode::F(3), _) => {
-                self.toggle_archived_fold(0);
-            }
-            (KeyCode::PageUp, _) => {
-                self.scroll_from_bottom = self.scroll_from_bottom.saturating_add(5);
-            }
-            (KeyCode::PageDown, _) => {
-                self.scroll_from_bottom = self.scroll_from_bottom.saturating_sub(5);
-            }
-            (KeyCode::Char('z'), KeyModifiers::NONE)
-                if self.composer.is_empty() && !self.ui_state.archived_blocks.is_empty() =>
-            {
-                self.toggle_archived_fold(0);
-            }
-            (KeyCode::Enter, KeyModifiers::NONE) => self.submit_composer(),
-            (KeyCode::Backspace, _) => {
-                self.composer.pop();
-            }
-            (KeyCode::Char(ch), KeyModifiers::NONE | KeyModifiers::SHIFT) => {
-                self.composer.push(ch);
-            }
-            _ => {}
-        }
-    }
-
-    fn submit_composer(&mut self) {
-        let trimmed = self.composer.trim().to_owned();
-        if trimmed.is_empty() {
-            return;
-        }
-        self.composer.clear();
-        let req_type = if self.ui_state.is_provisional {
-            "steer"
-        } else {
-            "chat"
-        };
-        let steer = req_type == "steer";
-        self.timeline.push(TimelineEntry::User {
-            text: trimmed.clone(),
-            steer,
-        });
-        let frame = serde_json::json!({
-            "type": req_type,
-            "session_id": "active",
-            "text": trimmed,
-        })
-        .to_string();
-        self.outbound_tau_lines.push(frame);
     }
 }

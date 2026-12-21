@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use crate::runs::{WorkItemView, WorkflowRunView};
+use crate::runs::{WorkItemView, WorkflowRunView, WorkflowStepView};
 use crate::ui_state::{ActiveView, MilieuApp, SoftInterruptNotice, TimelineEntry};
 
 const MAX_SOFT_INTERRUPTS: usize = 32;
@@ -38,6 +38,7 @@ impl MilieuApp {
                 self.append_text_delta(turn_id, delta, prov);
             }
             "turn_done" => {
+                let turn_id = req_u64(obj, "turn_id")?;
                 self.seal_provisional();
                 if let Some(cost) = obj.get("cost_label").and_then(Value::as_str)
                     && !cost.is_empty()
@@ -45,11 +46,13 @@ impl MilieuApp {
                     self.ui_state.cost_label = String::from(cost);
                 }
                 self.ui_state.active_turn_id = None;
+                self.clear_approval_if_turn(turn_id);
             }
             "turn_stopped" => {
                 let turn_id = req_u64(obj, "turn_id")?;
                 let reason = req_str(obj, "reason")?;
                 self.ui_state.status_notice = Some(format!("Turn {turn_id} stopped ({reason})"));
+                self.clear_approval_if_turn(turn_id);
             }
             "messages" => {
                 let arr = obj
@@ -67,12 +70,28 @@ impl MilieuApp {
                 }
             }
             "workflow_progress" => {
+                let steps =
+                    obj.get("steps")
+                        .and_then(Value::as_array)
+                        .map_or_else(Vec::new, |arr| {
+                            arr.iter()
+                                .filter_map(|v| v.as_object())
+                                .map(|s| WorkflowStepView {
+                                    name: opt_str_or_empty(s, "name"),
+                                    status: match opt_str(s, "status") {
+                                        Some(st) => st,
+                                        None => String::from("queued"),
+                                    },
+                                })
+                                .collect()
+                        });
                 self.runs_view.active_workflow = Some(WorkflowRunView {
                     turn_id: req_u64(obj, "turn_id")?,
                     workflow: req_str(obj, "workflow")?.to_owned(),
                     label: req_str(obj, "label")?.to_owned(),
                     completed_steps: req_u64(obj, "completed_steps")? as u32,
                     total_steps: req_u64(obj, "total_steps")? as u32,
+                    steps,
                 });
             }
             "soft_interrupt" => {
@@ -134,16 +153,32 @@ impl MilieuApp {
                 },
             })
             .collect();
-        self.runs_view.work_items = items;
+        self.set_work_items(items);
     }
 
-    /// Clears stale/expired approval overlays cleanly and displays a non-fatal notice.
+    /// Clears stale/expired approval overlays cleanly, queues `get_messages` resync, and displays a notice.
     pub fn handle_resolve_park_error(&mut self, error_code: &str, detail: &str) {
         self.approval_overlay = None;
+        self.last_approval_scroll = None;
         if self.ui_state.active_view == ActiveView::Approval {
             self.ui_state.active_view = ActiveView::Chat;
         }
         self.ui_state.status_notice = Some(format!("Stale approval ({error_code}): {detail}"));
+        self.outbound_tau_lines.push(String::from(
+            r#"{"type":"get_messages","session_id":"active"}"#,
+        ));
+    }
+
+    fn clear_approval_if_turn(&mut self, turn_id: u64) {
+        if let Some(overlay) = &self.approval_overlay
+            && overlay.prompt.turn_id == turn_id
+        {
+            self.approval_overlay = None;
+            self.last_approval_scroll = None;
+            if self.ui_state.active_view == ActiveView::Approval {
+                self.ui_state.active_view = ActiveView::Chat;
+            }
+        }
     }
 }
 
