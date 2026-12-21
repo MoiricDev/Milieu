@@ -39,31 +39,33 @@ struct RecordedTranscript {
     lines: Vec<String>,
 }
 
-fn approval_frame_json(
+struct ApprovalFrameArgs<'a> {
     seq: u64,
-    tool_name: &str,
-    rule_id: &str,
-    canonical_args_json: Option<&str>,
-    confirm_prompt: &str,
-    digest: &str,
-    target_path: Option<&str>,
-    unified_diff: Option<&str>,
-    command_preview: Option<&str>,
-) -> String {
+    tool_name: &'a str,
+    rule_id: &'a str,
+    canonical_args_json: Option<&'a str>,
+    confirm_prompt: &'a str,
+    digest: &'a str,
+    target_path: Option<&'a str>,
+    unified_diff: Option<&'a str>,
+    command_preview: Option<&'a str>,
+}
+
+fn approval_frame_json(spec: ApprovalFrameArgs<'_>) -> String {
     json!({
         "type": "approval_required",
-        "seq": seq,
+        "seq": spec.seq,
         "turn_id": 1,
         "reason": "Action requires operator confirmation",
         "expires_ms": 1_700_000_005_000_u64,
-        "tool_name": tool_name,
-        "rule_id": rule_id,
-        "confirm_prompt": confirm_prompt,
-        "canonical_args_json": canonical_args_json,
-        "target_path": target_path,
-        "unified_diff": unified_diff,
-        "command_preview": command_preview,
-        "digest": digest,
+        "tool_name": spec.tool_name,
+        "rule_id": spec.rule_id,
+        "confirm_prompt": spec.confirm_prompt,
+        "canonical_args_json": spec.canonical_args_json,
+        "target_path": spec.target_path,
+        "unified_diff": spec.unified_diff,
+        "command_preview": spec.command_preview,
+        "digest": spec.digest,
     })
     .to_string()
 }
@@ -194,17 +196,17 @@ fn approval_overlay_renders_diff_verifies_digest_gates_session_scope_and_handles
     let prompt = "Apply edit to src/lib.rs?";
     let digest = confirm_prompt_digest_hex("rule-fs-write", "patch_apply", args, prompt);
 
-    let frame = approval_frame_json(
-        7,
-        "patch_apply",
-        "rule-fs-write",
-        Some(args),
-        prompt,
-        &digest,
-        Some("src/lib.rs"),
-        Some("--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new"),
-        Some("git apply --check"),
-    );
+    let frame = approval_frame_json(ApprovalFrameArgs {
+        seq: 7,
+        tool_name: "patch_apply",
+        rule_id: "rule-fs-write",
+        canonical_args_json: Some(args),
+        confirm_prompt: prompt,
+        digest: &digest,
+        target_path: Some("src/lib.rs"),
+        unified_diff: Some("--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new"),
+        command_preview: Some("git apply --check"),
+    });
     app.apply_tau_line(&frame).unwrap();
     assert_eq!(app.active_view(), ActiveView::Approval);
 
@@ -251,17 +253,17 @@ fn approval_overlay_renders_diff_verifies_digest_gates_session_scope_and_handles
     let net_args = r#"{"url":"https://example.org"}"#;
     let net_prompt = "Fetch external URL?";
     let net_digest = confirm_prompt_digest_hex("rule-net", "web_verify_fact", net_args, net_prompt);
-    app.apply_tau_line(&approval_frame_json(
-        8,
-        "web_verify_fact",
-        "rule-net",
-        Some(net_args),
-        net_prompt,
-        &net_digest,
-        None,
-        None,
-        None,
-    ))
+    app.apply_tau_line(&approval_frame_json(ApprovalFrameArgs {
+        seq: 8,
+        tool_name: "web_verify_fact",
+        rule_id: "rule-net",
+        canonical_args_json: Some(net_args),
+        confirm_prompt: net_prompt,
+        digest: &net_digest,
+        target_path: None,
+        unified_diff: None,
+        command_preview: None,
+    }))
     .unwrap();
     app.handle_terminal_event(key(KeyCode::Char('a')));
     let d_net = app
@@ -273,17 +275,17 @@ fn approval_overlay_renders_diff_verifies_digest_gates_session_scope_and_handles
     let unk_args = r#"{"target":"all"}"#;
     let unk_prompt = "Run custom tool?";
     let unk_digest = confirm_prompt_digest_hex("rule-unk", "custom_tool", unk_args, unk_prompt);
-    app.apply_tau_line(&approval_frame_json(
-        9,
-        "custom_tool",
-        "rule-unk",
-        Some(unk_args),
-        unk_prompt,
-        &unk_digest,
-        None,
-        None,
-        None,
-    ))
+    app.apply_tau_line(&approval_frame_json(ApprovalFrameArgs {
+        seq: 9,
+        tool_name: "custom_tool",
+        rule_id: "rule-unk",
+        canonical_args_json: Some(unk_args),
+        confirm_prompt: unk_prompt,
+        digest: &unk_digest,
+        target_path: None,
+        unified_diff: None,
+        command_preview: None,
+    }))
     .unwrap();
     assert_eq!(
         app.approval_overlay().unwrap().valid_session_scope,
@@ -303,17 +305,17 @@ fn approval_overlay_renders_diff_verifies_digest_gates_session_scope_and_handles
 
     // Fail-closed on tampered digest: [y] and [a] blocked; [n] allowed.
     let bad_digest = "0".repeat(64);
-    app.apply_tau_line(&approval_frame_json(
-        10,
-        "patch_apply",
-        "rule-fs-write",
-        Some(args),
-        prompt,
-        &bad_digest,
-        Some("src/lib.rs"),
-        None,
-        None,
-    ))
+    app.apply_tau_line(&approval_frame_json(ApprovalFrameArgs {
+        seq: 10,
+        tool_name: "patch_apply",
+        rule_id: "rule-fs-write",
+        canonical_args_json: Some(args),
+        confirm_prompt: prompt,
+        digest: &bad_digest,
+        target_path: Some("src/lib.rs"),
+        unified_diff: None,
+        command_preview: None,
+    }))
     .unwrap();
     assert!(!app.approval_overlay().unwrap().digest_verified);
     let bad_rendered = buffer_text(&render_buffer(&app, 100, 30));
