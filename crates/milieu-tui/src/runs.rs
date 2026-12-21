@@ -128,17 +128,21 @@ pub fn render_runs_overlay(
 
     let mut lines = Vec::new();
     if let Some(wf) = &runs.active_workflow {
-        lines.push(Line::from(vec![
+        let mut wf_spans = vec![
             Span::styled(" Workflow  ", theme.muted(bg)),
             Span::styled(wf.workflow.clone(), theme.bold(theme.fg_primary, bg)),
-            Span::styled(
-                format!(
-                    " ({}/{}) · turn {}",
-                    wf.completed_steps, wf.total_steps, wf.turn_id
-                ),
-                theme.fg(theme.state_ok, bg),
+        ];
+        if !wf.label.is_empty() {
+            wf_spans.push(Span::styled(format!(" · {}", wf.label), theme.muted(bg)));
+        }
+        wf_spans.push(Span::styled(
+            format!(
+                " ({}/{}) · turn {}",
+                wf.completed_steps, wf.total_steps, wf.turn_id
             ),
-        ]));
+            theme.fg(theme.state_ok, bg),
+        ));
+        lines.push(Line::from(wf_spans));
         for step in &wf.steps {
             let (glyph, color) = match step.status.as_str() {
                 "done" => ("✓", theme.state_ok),

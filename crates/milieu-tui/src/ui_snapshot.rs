@@ -1,13 +1,48 @@
 //! Snapshot projection mapping from `StreamProjection` into [`MilieuApp`].
 
-use hexcore_protocol::VisibleRecordKind;
-use milieu_core::StreamProjection;
+use hexcore_protocol::{EvidenceExit, VisibleRecordKind};
+use milieu_core::{ParkedApprovalState, StreamProjection};
 
-use crate::ui_state::{ActiveView, MilieuApp, TimelineEntry};
+use crate::approval::{ApprovalOverlayState, ApprovalPrompt};
+use crate::bridge_driver::BridgeCommand;
+use crate::runs::WorkItemView;
+use crate::ui_state::{
+    ActiveView, ArchivedBlock, EvidenceItemView, MAX_EVIDENCE_ITEMS, MilieuApp, TimelineEntry,
+};
 
 impl MilieuApp {
+    pub(crate) fn push_evidence_item(
+        &mut self,
+        turn_id: u64,
+        title: &str,
+        summary: &str,
+        artifact_ref: Option<&str>,
+        admission: &str,
+        exit: Option<EvidenceExit>,
+    ) {
+        let exit_label = exit.map(|e| match e {
+            EvidenceExit::Code(code) => format!("exit {code}"),
+            EvidenceExit::Signal(sig) => format!("sig {sig}"),
+        });
+        if self.evidence_items.len() >= MAX_EVIDENCE_ITEMS {
+            self.evidence_items.remove(0);
+        }
+        self.evidence_items.push(EvidenceItemView {
+            turn_id,
+            title: title.to_owned(),
+            summary: summary.to_owned(),
+            artifact_ref: artifact_ref.map(str::to_owned),
+            admission: admission.to_owned(),
+            exit_label,
+        });
+    }
+
     /// Applies a full [`StreamProjection`] snapshot into `MilieuApp` state.
     pub fn apply_snapshot_projection(&mut self, proj: StreamProjection) {
+        if proj.active_work_item_id() != self.projection.active_work_item_id() {
+            self.evidence_items.clear();
+            self.scroll_from_bottom = 0;
+        }
         self.timeline.clear();
         self.ui_state.active_turn_id = proj.active_turn_id();
         self.ui_state.cost_label = proj.format_cost_label();
@@ -116,5 +151,100 @@ impl MilieuApp {
             self.apply_parked_approval(parked);
         }
         self.projection = proj;
+    }
+
+    pub(crate) fn preserved_approval_scroll(&self, turn_id: u64, seq: u64) -> usize {
+        if let Some(existing) = &self.approval_overlay
+            && existing.prompt.turn_id == turn_id
+            && existing.prompt.seq == seq
+        {
+            return existing.diff_scroll;
+        }
+        if let Some((prev_tid, prev_seq, scroll)) = self.last_approval_scroll
+            && prev_tid == turn_id
+            && prev_seq == seq
+        {
+            return scroll;
+        }
+        0
+    }
+
+    /// Expands or collapses the most recent tool call that carries a non-empty `output_preview`.
+    pub fn toggle_latest_tool_output(&mut self) -> bool {
+        for entry in self.timeline.iter_mut().rev() {
+            if let TimelineEntry::ToolCall {
+                output_preview,
+                expanded,
+                ..
+            } = entry
+                && !output_preview.is_empty()
+            {
+                *expanded = !*expanded;
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn set_work_items(&mut self, items: Vec<WorkItemView>) {
+        let active_idx = items.iter().position(|w| w.active);
+        self.runs_view.work_items = items;
+        if let Some(idx) = active_idx {
+            self.runs_view.selected_work_item = idx;
+        } else {
+            let max_idx = self.runs_view.work_items.len().saturating_sub(1);
+            self.runs_view.selected_work_item = self.runs_view.selected_work_item.min(max_idx);
+        }
+    }
+
+    pub fn push_archived_compaction(
+        &mut self,
+        summary: impl Into<String>,
+        details: impl Into<String>,
+    ) {
+        let id = self.next_archive_id;
+        self.next_archive_id = self.next_archive_id.saturating_add(1);
+        self.ui_state.archived_blocks.push(ArchivedBlock {
+            id,
+            summary: summary.into(),
+            details: details.into(),
+            expanded: false,
+        });
+        self.archived_focus = Some(self.ui_state.archived_blocks.len() - 1);
+    }
+
+    pub fn toggle_archived_fold(&mut self, index: usize) -> bool {
+        if let Some(block) = self.ui_state.archived_blocks.get_mut(index) {
+            block.expanded = !block.expanded;
+            self.archived_focus = Some(index);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn open_runs_view(&mut self) {
+        if let Some(idx) = self.runs_view.work_items.iter().position(|w| w.active) {
+            self.runs_view.selected_work_item = idx;
+        }
+        self.ui_state.active_view = ActiveView::Runs;
+    }
+
+    pub fn select_work_item(&mut self, work_item_id: &str) {
+        self.pending_commands.push(BridgeCommand::SwitchSession {
+            target: String::from(work_item_id),
+        });
+        for item in &mut self.runs_view.work_items {
+            item.active = item.work_item_id == work_item_id;
+        }
+    }
+
+    pub fn apply_parked_approval(&mut self, parked: &ParkedApprovalState) {
+        let prompt = ApprovalPrompt::from_parked(parked);
+        let preserved_scroll = self.preserved_approval_scroll(prompt.turn_id, prompt.seq);
+        let mut overlay = ApprovalOverlayState::from_prompt(prompt);
+        overlay.diff_scroll = preserved_scroll;
+        self.approval_overlay = Some(overlay);
+        self.ui_state.active_view = ActiveView::Approval;
     }
 }

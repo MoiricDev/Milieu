@@ -1,19 +1,16 @@
-//! First-party Helix/Ghostty/Linear-craft hairline panes for `ui_render.rs`.
+//! First-party Helix/Ghostty/Linear-craft Sessions, Inspector, and Palette panes.
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Clear, Paragraph, Wrap};
+use ratatui::widgets::{Clear, Paragraph};
 
-use crate::markdown::render_markdown;
-use crate::theme::TuiTheme;
 use crate::ui_state::{FocusPane, InspectorTab, MilieuApp, TimelineEntry};
 
 pub(crate) fn render_sessions_rail(frame: &mut Frame<'_>, app: &MilieuApp, area: Rect) {
     let t = &app.theme;
     let bg = t.bg_panel;
-    let focused = app.focus_pane == FocusPane::Sessions;
+    let focused = app.focus_pane == FocusPane::Sessions || app.show_sessions_drawer;
     let mut lines = Vec::with_capacity(usize::from(area.height));
     lines.push(Line::from(vec![
         Span::styled(
@@ -29,9 +26,16 @@ pub(crate) fn render_sessions_rail(frame: &mut Frame<'_>, app: &MilieuApp, area:
             },
         ),
     ]));
-    for item in &app.runs_view.work_items {
-        let row_bg = if item.active { t.bg_elevated } else { bg };
-        let rail = if item.active { "▎" } else { " " };
+    for (idx, item) in app.runs_view.work_items.iter().enumerate() {
+        let selected = focused && idx == app.runs_view.selected_work_item;
+        let highlighted = selected || item.active;
+        let row_bg = if highlighted { t.bg_elevated } else { bg };
+        let rail = if selected || item.active { "▎" } else { " " };
+        let rail_color = if selected {
+            t.accent_primary
+        } else {
+            t.fg_muted
+        };
         let (glyph, gcol) = match item.turn_status.as_str() {
             "parked" => ("◐", t.state_warn),
             "live" | "active" => ("●", t.state_ok),
@@ -40,10 +44,10 @@ pub(crate) fn render_sessions_rail(frame: &mut Frame<'_>, app: &MilieuApp, area:
         let max_name = usize::from(area.width).saturating_sub(5);
         let name = clip(&item.name, max_name);
         lines.push(Line::from(vec![
-            Span::styled(rail, t.fg(t.accent_primary, row_bg)),
+            Span::styled(rail, t.fg(rail_color, row_bg)),
             Span::styled(
                 format!(" {name} "),
-                if item.active {
+                if highlighted {
                     t.fg(t.fg_primary, row_bg)
                 } else {
                     t.muted(row_bg)
@@ -58,7 +62,15 @@ pub(crate) fn render_sessions_rail(frame: &mut Frame<'_>, app: &MilieuApp, area:
 pub(crate) fn render_inspector_pane(frame: &mut Frame<'_>, app: &MilieuApp, area: Rect) {
     let t = &app.theme;
     let bg = t.bg_panel;
-    let mut tabs = vec![Span::styled(" ", t.panel())];
+    let focused = app.focus_pane == FocusPane::Inspector || app.show_inspector_drawer;
+    let mut tabs = vec![Span::styled(
+        if focused { "▎" } else { " " },
+        if focused {
+            t.fg(t.accent_primary, bg)
+        } else {
+            t.panel()
+        },
+    )];
     for (tab, label) in [
         (InspectorTab::Trace, "Trace"),
         (InspectorTab::Evidence, "Evid"),
@@ -75,6 +87,7 @@ pub(crate) fn render_inspector_pane(frame: &mut Frame<'_>, app: &MilieuApp, area
         ));
     }
     let mut lines = vec![Line::from(tabs)];
+    let max_text = usize::from(area.width).saturating_sub(4);
     match app.inspector_tab {
         InspectorTab::Trace => {
             let tools: Vec<_> = app
@@ -117,20 +130,68 @@ pub(crate) fn render_inspector_pane(frame: &mut Frame<'_>, app: &MilieuApp, area
             ]));
         }
         InspectorTab::Evidence => {
-            lines.push(Line::from(vec![
-                Span::styled(" ✓ ", t.fg(t.state_ok, bg)),
-                Span::styled("10/10 tokens", t.fg(t.fg_primary, bg)),
-            ]));
-            lines.push(Line::from(vec![
-                Span::styled("   mode  ", t.muted(bg)),
-                Span::styled(t.mode.label(), t.fg(t.fg_primary, bg)),
-            ]));
-            lines.push(Line::from(vec![
-                Span::styled("   lat   ", t.muted(bg)),
-                Span::styled(app.ui_state.latency_label.clone(), t.fg(t.fg_primary, bg)),
-            ]));
+            if app.evidence_items.is_empty() {
+                lines.push(Line::from(Span::styled(
+                    "  no evidence published",
+                    t.muted(bg),
+                )));
+                lines.push(Line::from(vec![
+                    Span::styled("  lat  ", t.muted(bg)),
+                    Span::styled(app.ui_state.latency_label.clone(), t.fg(t.fg_primary, bg)),
+                ]));
+            } else {
+                for ev in app.evidence_items.iter().rev().take(6) {
+                    let (glyph, gcol) = match ev.admission.as_str() {
+                        "checked" => ("✓", t.state_ok),
+                        "assumed" | "trusted_from_cache" => ("◐", t.state_warn),
+                        _ => ("·", t.fg_muted),
+                    };
+                    lines.push(Line::from(vec![
+                        Span::styled(format!(" {glyph} "), t.fg(gcol, bg)),
+                        Span::styled(clip(&ev.title, max_text), t.fg(t.fg_primary, bg)),
+                    ]));
+                    let meta = match &ev.exit_label {
+                        Some(ex) => format!("   {} · {ex}", ev.admission),
+                        None => format!("   {}", ev.admission),
+                    };
+                    lines.push(Line::from(Span::styled(
+                        clip(&meta, max_text + 3),
+                        t.muted(bg),
+                    )));
+                    let detail = if !ev.summary.is_empty() {
+                        ev.summary.as_str()
+                    } else if let Some(art) = &ev.artifact_ref {
+                        art.as_str()
+                    } else {
+                        ""
+                    };
+                    if !detail.is_empty() {
+                        lines.push(Line::from(Span::styled(
+                            format!("   {}", clip(detail, max_text)),
+                            t.muted(bg),
+                        )));
+                    }
+                }
+            }
         }
         InspectorTab::Runs => {
+            if let Some(wf) = &app.runs_view.active_workflow {
+                let wf_txt = if wf.label.is_empty() {
+                    format!(
+                        " {} ({}/{})",
+                        wf.workflow, wf.completed_steps, wf.total_steps
+                    )
+                } else {
+                    format!(
+                        " {} · {} ({}/{})",
+                        wf.workflow, wf.label, wf.completed_steps, wf.total_steps
+                    )
+                };
+                lines.push(Line::from(Span::styled(
+                    clip(&wf_txt, max_text + 3),
+                    t.fg(t.state_ok, bg),
+                )));
+            }
             for item in &app.runs_view.work_items {
                 lines.push(Line::from(vec![
                     Span::styled(" · ", t.muted(bg)),
@@ -143,147 +204,9 @@ pub(crate) fn render_inspector_pane(frame: &mut Frame<'_>, app: &MilieuApp, area
     frame.render_widget(Paragraph::new(lines).style(t.panel()), area);
 }
 
-pub(crate) fn render_stream_pane(frame: &mut Frame<'_>, app: &MilieuApp, area: Rect) {
-    let t = &app.theme;
-    let width = area.width.saturating_sub(2).max(1);
-    let mut lines: Vec<Line<'static>> = Vec::new();
-    let total_arch = app.ui_state.archived_blocks.len();
-    for (idx, block) in app.ui_state.archived_blocks.iter().enumerate() {
-        let marker = if block.expanded { "▾" } else { "▸" };
-        let focus = total_arch > 1 && app.archived_focus == Some(idx);
-        lines.push(Line::from(vec![
-            Span::styled(
-                format!(" {marker} Archived #{}: ", block.id),
-                if focus {
-                    t.bold(t.accent_primary, t.bg_canvas)
-                } else {
-                    t.muted(t.bg_canvas)
-                },
-            ),
-            Span::styled(block.summary.clone(), t.muted(t.bg_canvas)),
-        ]));
-        if block.expanded {
-            for dl in block.details.lines() {
-                lines.push(Line::from(Span::styled(
-                    format!("   {dl}"),
-                    t.fg(t.fg_primary, t.bg_canvas),
-                )));
-            }
-        }
-    }
-    for entry in &app.timeline {
-        render_entry(entry, width, t, &mut lines);
-    }
-    let total = lines.len();
-    let visible = usize::from(area.height);
-    let offset = total
-        .saturating_sub(visible)
-        .saturating_sub(app.scroll_from_bottom);
-    let slice: Vec<Line<'static>> = lines.into_iter().skip(offset).take(visible).collect();
-    frame.render_widget(
-        Paragraph::new(slice)
-            .style(t.canvas())
-            .wrap(Wrap { trim: false }),
-        area,
-    );
-}
-
-fn render_entry(entry: &TimelineEntry, width: u16, t: &TuiTheme, out: &mut Vec<Line<'static>>) {
-    let bg = t.bg_canvas;
-    match entry {
-        TimelineEntry::User { text, steer } => {
-            let prefix = if *steer { " ↪ " } else { " ▎ " };
-            for l in text.lines() {
-                out.push(Line::from(vec![
-                    Span::styled(prefix, t.fg(t.accent_primary, bg)),
-                    Span::styled(l.to_owned(), t.fg(t.fg_primary, bg)),
-                ]));
-            }
-        }
-        TimelineEntry::Reasoning {
-            text, provisional, ..
-        } => {
-            let mut style = t.italic(t.fg_muted, bg);
-            if *provisional {
-                style = style.add_modifier(Modifier::DIM);
-            }
-            for l in text.lines() {
-                out.push(Line::from(Span::styled(format!("   {l}"), style)));
-            }
-        }
-        TimelineEntry::Assistant {
-            text, provisional, ..
-        } => {
-            let mut rendered = render_markdown(text.trim_start_matches('\n'), width, t);
-            if rendered.is_empty() {
-                rendered.push(Line::from(""));
-            }
-            if *provisional {
-                for line in &mut rendered {
-                    for span in &mut line.spans {
-                        span.style = span.style.add_modifier(Modifier::DIM);
-                    }
-                }
-            }
-            out.extend(rendered);
-        }
-        TimelineEntry::ToolCall {
-            tool_name,
-            args_preview,
-            running,
-            duration_ms,
-            truncated,
-            ..
-        } => {
-            let (glyph, gcol) = if *running {
-                ("◐", t.state_warn)
-            } else {
-                ("✓", t.state_ok)
-            };
-            let dur = duration_ms.map_or_else(String::new, |ms| format!("  {ms} ms"));
-            let target = clip(
-                args_preview,
-                usize::from(width).saturating_sub(tool_name.len() + 14),
-            );
-            out.push(Line::from(vec![
-                Span::styled(format!(" {glyph} "), t.fg(gcol, bg)),
-                Span::styled(tool_name.clone(), t.fg(t.fg_primary, bg)),
-                Span::styled(format!(" {target}{dur}"), t.muted(bg)),
-            ]));
-            if let Some((spilled_ref, omitted_bytes)) = truncated {
-                out.push(Line::from(Span::styled(
-                    format!("   truncated: {omitted_bytes}B omitted ({spilled_ref})"),
-                    t.fg(t.state_warn, bg),
-                )));
-            }
-        }
-        TimelineEntry::Status { text } => {
-            out.push(Line::from(Span::styled(format!("   {text}"), t.muted(bg))));
-        }
-        TimelineEntry::SoftInterrupt {
-            source,
-            client_id,
-            note,
-        } => {
-            let mut spans = vec![
-                Span::styled(" ◐ ", t.bold(t.state_warn, bg)),
-                Span::styled(
-                    format!("soft_interrupt {source} "),
-                    t.fg(t.accent_primary, bg),
-                ),
-            ];
-            if let Some(cid) = client_id {
-                spans.push(Span::styled(format!("{cid} "), t.bold(t.fg_primary, bg)));
-            }
-            spans.push(Span::styled(note.clone(), t.fg(t.fg_primary, bg)));
-            out.push(Line::from(spans));
-        }
-    }
-}
-
 pub(crate) fn render_palette_overlay(frame: &mut Frame<'_>, app: &MilieuApp, area: Rect) {
     let t = &app.theme;
-    let h = 6u16.min(area.height);
+    let h = 7u16.min(area.height);
     let rect = Rect::new(area.x, area.y, area.width, h);
     frame.render_widget(Clear, rect);
     let lines = vec![
@@ -304,6 +227,10 @@ pub(crate) fn render_palette_overlay(frame: &mut Frame<'_>, app: &MilieuApp, are
             t.muted(t.bg_elevated),
         )),
         Line::from(Span::styled(
+            "   abort   abort active turn (^X)",
+            t.muted(t.bg_elevated),
+        )),
+        Line::from(Span::styled(
             "   esc     close palette",
             t.muted(t.bg_elevated),
         )),
@@ -311,7 +238,7 @@ pub(crate) fn render_palette_overlay(frame: &mut Frame<'_>, app: &MilieuApp, are
     frame.render_widget(Paragraph::new(lines).style(t.elevated()), rect);
 }
 
-fn clip(s: &str, max_chars: usize) -> String {
+pub(crate) fn clip(s: &str, max_chars: usize) -> String {
     if max_chars == 0 {
         return String::new();
     }

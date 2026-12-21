@@ -3,7 +3,9 @@
 use std::path::PathBuf;
 
 use hexcore_protocol::{ApprovalScope, confirm_prompt_digest_hex};
-use milieu_bridge::{BridgeConfig, BridgeError, HexCoreBridge, default_daemon_socket_path};
+use milieu_bridge::{
+    BridgeConfig, BridgeError, HexCoreBridge, default_daemon_socket_path, next_request_id,
+};
 use milieu_core::classify_tool_scope;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,10 +95,10 @@ pub(crate) fn run_approve(args: &[String]) -> Result<(), String> {
         if let Some(requested_wid) = work_item
             && requested_wid != bridge.active_work_item_id()
         {
-            return Err(format!(
-                "requested work_item {requested_wid} does not match active work_item {}",
-                bridge.active_work_item_id()
-            ));
+            bridge
+                .switch_session(&requested_wid.to_string())
+                .await
+                .map_err(|e| format!("failed to switch to work_item {requested_wid}: {e}"))?;
         }
 
         let parked = bridge
@@ -133,9 +135,7 @@ pub(crate) fn run_approve(args: &[String]) -> Result<(), String> {
             },
         };
 
-        let request_id = u128::from(expected_seq)
-            .saturating_mul(1_000_000)
-            .saturating_add(u128::from(turn_id));
+        let request_id = u128::from(next_request_id());
         let (accepted_seq, lane) = bridge
             .resolve_park(request_id, turn_id, expected_seq, approved, scope, note)
             .await

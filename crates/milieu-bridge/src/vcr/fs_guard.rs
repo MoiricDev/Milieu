@@ -2,12 +2,13 @@
 
 use std::fs::{self, DirBuilder, File, Permissions};
 use std::io::{ErrorKind, Write};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
 use nix::errno::Errno;
 use nix::fcntl::{Flock, FlockArg, OFlag, open};
 use nix::sys::stat::Mode;
+use nix::unistd::Uid;
 
 use super::error::VcrError;
 
@@ -68,6 +69,9 @@ pub(crate) fn verify_dir_no_symlink(dir: &Path) -> Result<(), VcrError> {
         }
     })?;
     if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+        return Err(VcrError::UnsafePath(dir.to_path_buf()));
+    }
+    if meta.uid() != Uid::effective().as_raw() {
         return Err(VcrError::UnsafePath(dir.to_path_buf()));
     }
     let fd = open(

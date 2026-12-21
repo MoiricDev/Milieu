@@ -3,6 +3,9 @@
 use std::collections::VecDeque;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::path::PathBuf;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use hexcore_protocol::{
     ApprovalScope, ControlCommand, Lane, ModelInfo, RequestOp, ResponseResult, SessionInfo,
@@ -16,7 +19,29 @@ use smol::Async;
 use crate::error::BridgeError;
 use crate::path::validate_sun_path;
 use crate::state_store::XdgStateStore;
-use crate::transport::{connect_uds_async, open_state_store};
+use crate::transport::connect_uds_async;
+use crate::vcr::session::{VcrSession, vcr_key_from_env};
+use crate::vcr::{CassetteKey, VcrConfig};
+
+const MIN_EPOCH_REQUEST_ID: u64 = 1_000_000_000_000;
+
+/// Epoch-micros seeded monotonic `request_id` (`>= 1e12`) so restarts never collide with WAL IDs.
+#[must_use]
+pub fn next_request_id() -> u64 {
+    static NEXT_REQ_ID: OnceLock<AtomicU64> = OnceLock::new();
+    NEXT_REQ_ID
+        .get_or_init(|| {
+            let seed = match SystemTime::now().duration_since(UNIX_EPOCH) {
+                Ok(d) => match u64::try_from(d.as_micros()) {
+                    Ok(v) => v,
+                    Err(_) => MIN_EPOCH_REQUEST_ID,
+                },
+                Err(_) => MIN_EPOCH_REQUEST_ID,
+            };
+            AtomicU64::new(seed.max(MIN_EPOCH_REQUEST_ID))
+        })
+        .fetch_add(1, Ordering::Relaxed)
+}
 
 /// Configuration for connecting [`HexCoreBridge`] to a HexCore daemon UDS socket.
 #[derive(Debug, Clone)]
@@ -29,23 +54,66 @@ pub struct BridgeConfig {
 /// Async UDS client speaking `hexcore-protocol` directly with `HexCore`.
 pub struct HexCoreBridge {
     pub(crate) cfg: BridgeConfig,
-    pub(crate) stream: Async<StdUnixStream>,
+    pub(crate) stream: Option<Async<StdUnixStream>>,
     pub(crate) reader: BoundedJsonlReader,
     pub(crate) pending_lines: VecDeque<String>,
     pub(crate) client_id: String,
     pub(crate) stream_epoch: String,
     pub(crate) active_work_item_id: u128,
-    pub(crate) next_req_id: u64,
     pub(crate) projection: StreamProjection,
     pub(crate) state_store: Option<XdgStateStore>,
+    pub(crate) vcr: Option<VcrSession>,
+}
+
+impl Drop for HexCoreBridge {
+    fn drop(&mut self) {
+        if let Err(_err) = self.flush_vcr() {}
+    }
 }
 
 impl HexCoreBridge {
-    /// Connects to the HexCore daemon socket, performs `hello`, and synchronizes `snapshot`.
+    /// Connects to the HexCore daemon socket (or `MILIEU_VCR` fixture), performs `hello`, and syncs.
     pub async fn connect(cfg: BridgeConfig) -> Result<Self, BridgeError> {
-        validate_sun_path(&cfg.socket_path)?;
-        let state_store = open_state_store(&cfg.state_dir)?;
-        let stream = connect_uds_async(&cfg.socket_path).await?;
+        if let Some(vcr_cfg) =
+            VcrConfig::from_env().map_err(|e| BridgeError::Protocol(e.to_string()))?
+        {
+            let key = vcr_key_from_env()?;
+            return Self::connect_with_vcr(cfg, vcr_cfg, key).await;
+        }
+        Self::connect_inner(cfg, None).await
+    }
+
+    /// Connects with an explicit [`VcrConfig`] and [`CassetteKey`] (offline replay or record-if-missing).
+    pub async fn connect_with_vcr(
+        cfg: BridgeConfig,
+        vcr: VcrConfig,
+        key: CassetteKey,
+    ) -> Result<Self, BridgeError> {
+        let session = VcrSession::open(vcr, key)?;
+        Self::connect_inner(cfg, Some(session)).await
+    }
+
+    async fn connect_inner(
+        cfg: BridgeConfig,
+        vcr: Option<VcrSession>,
+    ) -> Result<Self, BridgeError> {
+        let replaying = vcr.as_ref().is_some_and(VcrSession::is_replaying);
+        let (stream, state_store) = if replaying {
+            (None, None)
+        } else {
+            validate_sun_path(&cfg.socket_path)?;
+            let store = match &cfg.state_dir {
+                Some(dir) => XdgStateStore::open_dir(dir.clone()).map(Some)?,
+                None if std::env::var_os("XDG_STATE_HOME").is_some()
+                    || std::env::var_os("HOME").is_some() =>
+                {
+                    XdgStateStore::open_default().map(Some)?
+                }
+                None => None,
+            };
+            let sock = connect_uds_async(&cfg.socket_path).await?;
+            (Some(sock), store)
+        };
 
         let mut bridge = Self {
             cfg,
@@ -55,13 +123,21 @@ impl HexCoreBridge {
             client_id: String::new(),
             stream_epoch: String::new(),
             active_work_item_id: 0,
-            next_req_id: 1,
             projection: StreamProjection::new(),
             state_store,
+            vcr,
         };
 
         bridge.handshake_and_sync().await?;
         Ok(bridge)
+    }
+
+    /// Flushes a recorded VCR cassette atomically to disk (no-op when off or replaying).
+    pub fn flush_vcr(&mut self) -> Result<(), BridgeError> {
+        match &mut self.vcr {
+            Some(session) => session.flush(),
+            None => Ok(()),
+        }
     }
 
     #[must_use]
@@ -91,8 +167,15 @@ impl HexCoreBridge {
                 work_item_id: self.active_work_item_id,
             })
             .await?;
+        self.apply_snapshot_and_persist(&resp)
+    }
+
+    pub(crate) fn apply_snapshot_and_persist(
+        &mut self,
+        resp: &ResponseResult,
+    ) -> Result<(), BridgeError> {
         self.projection
-            .apply_snapshot_response(&resp)
+            .apply_snapshot_response(resp)
             .map_err(|err| BridgeError::Protocol(err.to_string()))?;
         if let Some(epoch) = self.projection.stream_epoch() {
             self.stream_epoch = epoch.to_owned();
@@ -100,8 +183,7 @@ impl HexCoreBridge {
         if let Some(wid) = self.projection.active_work_item_id() {
             self.active_work_item_id = wid;
         }
-        self.persist_cursor()?;
-        Ok(())
+        self.persist_cursor()
     }
 
     /// Lists all daemon work items (`ListSessions`).
@@ -136,7 +218,7 @@ impl HexCoreBridge {
             .ok_or_else(|| BridgeError::Protocol(format!("unknown work item `{target}`")))?;
         let name = found.name.clone();
         let req_id = u128::from(self.alloc_req_id());
-        let _ = self
+        let (_accepted_seq, _lane) = self
             .submit_kind(
                 req_id,
                 SubmissionKind::Control {
@@ -252,8 +334,6 @@ impl HexCoreBridge {
     }
 
     pub(crate) fn alloc_req_id(&mut self) -> u64 {
-        let id = self.next_req_id;
-        self.next_req_id = self.next_req_id.saturating_add(1);
-        id
+        next_request_id()
     }
 }

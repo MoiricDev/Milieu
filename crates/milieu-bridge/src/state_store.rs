@@ -1,4 +1,4 @@
-//! Atomic `$XDG_STATE_HOME/milieu/` persistence for non-authoritative cursor & draft state.
+//! Atomic `$XDG_STATE_HOME/milieu/` persistence for non-authoritative cursor state.
 
 use std::fs::{self, File, Permissions};
 use std::io::{ErrorKind, Read, Write};
@@ -26,13 +26,7 @@ pub struct CursorState {
     pub after_seq: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct DraftFile {
-    work_item_id: u128,
-    text: String,
-}
-
-/// Atomic `$XDG_STATE_HOME/milieu/` persistence for non-authoritative cursor & draft state.
+/// Atomic `$XDG_STATE_HOME/milieu/` persistence for non-authoritative cursor state.
 #[derive(Debug, Clone)]
 pub struct XdgStateStore {
     dir: PathBuf,
@@ -83,30 +77,6 @@ impl XdgStateStore {
             ))
         })?;
         Ok(Some(cursor))
-    }
-
-    /// Atomically persists an unsent composer draft for `work_item_id`.
-    pub fn save_draft(&self, work_item_id: u128, text: &str) -> Result<(), BridgeError> {
-        let draft = DraftFile {
-            work_item_id,
-            text: text.to_owned(),
-        };
-        let payload = serde_json::to_vec_pretty(&draft)
-            .map_err(|err| BridgeError::Io(format!("failed to serialize draft state: {err}")))?;
-        let target = self.dir.join(format!("draft_{work_item_id}.json"));
-        atomic_write_0600(&self.dir, &target, &payload)
-    }
-
-    /// Loads a persisted unsent composer draft for `work_item_id`.
-    pub fn load_draft(&self, work_item_id: u128) -> Result<Option<String>, BridgeError> {
-        let path = self.dir.join(format!("draft_{work_item_id}.json"));
-        let Some(bytes) = read_bounded_regular(&path, MAX_STATE_FILE_BYTES)? else {
-            return Ok(None);
-        };
-        let draft = serde_json::from_slice::<DraftFile>(&bytes).map_err(|err| {
-            BridgeError::Io(format!("invalid draft JSON in `{}`: {err}", path.display()))
-        })?;
-        Ok(Some(draft.text))
     }
 }
 

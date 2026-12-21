@@ -3,11 +3,12 @@
 use std::fs::{self, DirBuilder, Permissions};
 use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use nix::fcntl::{OFlag, open};
 use nix::sys::stat::Mode;
+use nix::unistd::Uid;
 
 use crate::error::{BridgeError, MAX_SUN_PATH_BYTES};
 
@@ -69,6 +70,15 @@ pub(crate) fn ensure_dir_0700(dir: &Path) -> Result<(), BridgeError> {
                 dir.display()
             )));
         }
+    }
+    let meta = fs::symlink_metadata(dir)
+        .map_err(|err| BridgeError::Io(format!("failed to stat `{}`: {err}", dir.display())))?;
+    let euid = Uid::effective().as_raw();
+    if meta.uid() != euid {
+        return Err(BridgeError::Io(format!(
+            "directory `{}` is not owned by effective uid {euid}",
+            dir.display()
+        )));
     }
     fs::set_permissions(dir, Permissions::from_mode(0o700)).map_err(|err| {
         BridgeError::Io(format!("failed to chmod 0700 `{}`: {err}", dir.display()))

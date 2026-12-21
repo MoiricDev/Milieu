@@ -1,14 +1,18 @@
 //! Core `MilieuApp` UI state machine and direct typed `HexCoreBridge` handles.
 
-use std::path::PathBuf;
+use std::cell::Cell;
+use std::time::{Duration, Instant};
 
-use milieu_core::{ParkedApprovalState, StreamProjection};
+use milieu_core::StreamProjection;
 use ratatui::Frame;
 
-use crate::approval::{ApprovalDecision, ApprovalOverlayState, ApprovalPrompt};
+use crate::approval::{ApprovalDecision, ApprovalOverlayState};
 use crate::bridge_driver::{BridgeCommand, InProcessBridgeHandle};
-use crate::runs::{RunsViewState, WorkItemView};
+use crate::runs::RunsViewState;
 use crate::theme::{ThemeMode, TuiTheme};
+
+pub(crate) const STATUS_NOTICE_TTL: Duration = Duration::from_secs(3);
+pub(crate) const MAX_EVIDENCE_ITEMS: usize = 32;
 
 /// Active top-level UI view or overlay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,12 +67,15 @@ pub struct ArchivedBlock {
     pub expanded: bool,
 }
 
-/// Out-of-band soft-interrupt notice injected by another client or gateway.
+/// Published evidence receipt displayed in the Inspector `Evid` pane.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SoftInterruptNotice {
-    pub source: String,
-    pub client_id: Option<String>,
-    pub note: String,
+pub struct EvidenceItemView {
+    pub turn_id: u64,
+    pub title: String,
+    pub summary: String,
+    pub artifact_ref: Option<String>,
+    pub admission: String,
+    pub exit_label: Option<String>,
 }
 
 /// High-level observable UI state for `MilieuApp`.
@@ -80,7 +87,6 @@ pub struct MilieuUiState {
     pub cost_label: String,
     pub status_notice: Option<String>,
     pub archived_blocks: Vec<ArchivedBlock>,
-    pub soft_interrupts: Vec<SoftInterruptNotice>,
     pub tokens_label: String,
     pub kv_label: String,
     pub latency_label: String,
@@ -126,6 +132,7 @@ pub(crate) enum TimelineEntry {
 pub struct MilieuApp {
     pub(crate) theme: TuiTheme,
     pub(crate) ui_state: MilieuUiState,
+    pub(crate) status_notice_at: Option<Instant>,
     pub(crate) focus_pane: FocusPane,
     pub(crate) inspector_tab: InspectorTab,
     pub(crate) lane: ComposerLane,
@@ -135,8 +142,10 @@ pub struct MilieuApp {
     pub(crate) palette_query: String,
     pub(crate) approval_overlay: Option<ApprovalOverlayState>,
     pub(crate) runs_view: RunsViewState,
+    pub(crate) evidence_items: Vec<EvidenceItemView>,
     pub(crate) timeline: Vec<TimelineEntry>,
     pub(crate) composer: String,
+    pub(crate) composer_cursor: usize,
     pub(crate) pending_approval_decision: Option<ApprovalDecision>,
     pub(crate) pending_commands: Vec<BridgeCommand>,
     pub(crate) projection: StreamProjection,
@@ -145,7 +154,7 @@ pub struct MilieuApp {
     pub(crate) archived_focus: Option<usize>,
     pub(crate) last_approval_scroll: Option<(u64, u64, usize)>,
     pub(crate) scroll_from_bottom: usize,
-    pub(crate) daemon_socket_path: Option<PathBuf>,
+    pub(crate) last_stream_dims: Cell<(u16, u16)>,
 }
 
 impl Default for MilieuApp {
@@ -167,11 +176,11 @@ impl MilieuApp {
                 cost_label: String::from("—"),
                 status_notice: None,
                 archived_blocks: Vec::new(),
-                soft_interrupts: Vec::new(),
                 tokens_label: String::from("—"),
                 kv_label: String::from("—"),
                 latency_label: String::from("—"),
             },
+            status_notice_at: None,
             focus_pane: FocusPane::Stream,
             inspector_tab: InspectorTab::Trace,
             lane: ComposerLane::Immediate,
@@ -181,8 +190,10 @@ impl MilieuApp {
             palette_query: String::new(),
             approval_overlay: None,
             runs_view: RunsViewState::default(),
+            evidence_items: Vec::new(),
             timeline: Vec::new(),
             composer: String::new(),
+            composer_cursor: 0,
             pending_approval_decision: None,
             pending_commands: Vec::new(),
             projection: StreamProjection::new(),
@@ -191,7 +202,7 @@ impl MilieuApp {
             archived_focus: None,
             last_approval_scroll: None,
             scroll_from_bottom: 0,
-            daemon_socket_path: None,
+            last_stream_dims: Cell::new((80, 20)),
         }
     }
 
@@ -203,112 +214,78 @@ impl MilieuApp {
     pub fn theme_mode(&self) -> ThemeMode {
         self.theme.mode
     }
-
     #[must_use]
     pub fn active_view(&self) -> ActiveView {
         self.ui_state.active_view
     }
-
+    #[must_use]
+    pub fn focus_pane(&self) -> FocusPane {
+        self.focus_pane
+    }
+    #[must_use]
+    pub fn inspector_tab(&self) -> InspectorTab {
+        self.inspector_tab
+    }
     #[must_use]
     pub fn ui_state(&self) -> &MilieuUiState {
         &self.ui_state
     }
-
     #[must_use]
     pub fn approval_overlay(&self) -> Option<&ApprovalOverlayState> {
         self.approval_overlay.as_ref()
     }
-
     #[must_use]
     pub fn runs_view(&self) -> &RunsViewState {
         &self.runs_view
     }
-
+    #[must_use]
+    pub fn evidence_items(&self) -> &[EvidenceItemView] {
+        &self.evidence_items
+    }
     #[must_use]
     pub fn status_notice(&self) -> Option<&str> {
         self.ui_state.status_notice.as_deref()
     }
-
     #[must_use]
     pub fn cost_label(&self) -> &str {
         &self.ui_state.cost_label
     }
-
     #[must_use]
     pub fn composer_text(&self) -> &str {
         &self.composer
     }
-
-    pub fn set_work_items(&mut self, items: Vec<WorkItemView>) {
-        let active_idx = items.iter().position(|w| w.active);
-        self.runs_view.work_items = items;
-        if let Some(idx) = active_idx {
-            self.runs_view.selected_work_item = idx;
-        } else {
-            let max_idx = self.runs_view.work_items.len().saturating_sub(1);
-            self.runs_view.selected_work_item = self.runs_view.selected_work_item.min(max_idx);
-        }
+    #[must_use]
+    pub fn composer_cursor(&self) -> usize {
+        self.composer_cursor
+    }
+    #[must_use]
+    pub fn scroll_from_bottom(&self) -> usize {
+        self.scroll_from_bottom
     }
 
-    pub fn push_archived_compaction(
-        &mut self,
-        summary: impl Into<String>,
-        details: impl Into<String>,
-    ) {
-        let id = self.next_archive_id;
-        self.next_archive_id = self.next_archive_id.saturating_add(1);
-        self.ui_state.archived_blocks.push(ArchivedBlock {
-            id,
-            summary: summary.into(),
-            details: details.into(),
-            expanded: false,
-        });
-        self.archived_focus = Some(self.ui_state.archived_blocks.len() - 1);
+    pub(crate) fn set_status_notice(&mut self, msg: impl Into<String>) {
+        self.ui_state.status_notice = Some(msg.into());
+        self.status_notice_at = Some(Instant::now());
     }
 
-    pub fn toggle_archived_fold(&mut self, index: usize) -> bool {
-        if let Some(block) = self.ui_state.archived_blocks.get_mut(index) {
-            block.expanded = !block.expanded;
-            self.archived_focus = Some(index);
-            true
-        } else {
-            false
-        }
+    pub(crate) fn clear_status_notice(&mut self) {
+        self.ui_state.status_notice = None;
+        self.status_notice_at = None;
     }
 
-    pub fn open_runs_view(&mut self) {
-        if let Some(idx) = self.runs_view.work_items.iter().position(|w| w.active) {
-            self.runs_view.selected_work_item = idx;
+    /// Clears a transient `status_notice` once its TTL (~3s) elapses; returns `true` if cleared.
+    pub fn expire_status_notice(&mut self, now: Instant) -> bool {
+        if let Some(set_at) = self.status_notice_at
+            && now.saturating_duration_since(set_at) >= STATUS_NOTICE_TTL
+        {
+            self.clear_status_notice();
+            return true;
         }
-        self.ui_state.active_view = ActiveView::Runs;
-    }
-
-    pub fn close_runs_view(&mut self) {
-        if self.ui_state.active_view == ActiveView::Runs {
-            self.ui_state.active_view = ActiveView::Chat;
-        }
-    }
-
-    pub fn select_work_item(&mut self, work_item_id: &str) {
-        self.pending_commands.push(BridgeCommand::SwitchSession {
-            target: String::from(work_item_id),
-        });
-        for item in &mut self.runs_view.work_items {
-            item.active = item.work_item_id == work_item_id;
-        }
+        false
     }
 
     pub fn take_pending_approval_decision(&mut self) -> Option<ApprovalDecision> {
         self.pending_approval_decision.take()
-    }
-
-    pub fn apply_parked_approval(&mut self, parked: &ParkedApprovalState) {
-        let prompt = ApprovalPrompt::from_parked(parked);
-        let preserved_scroll = self.preserved_approval_scroll(prompt.turn_id, prompt.seq);
-        let mut overlay = ApprovalOverlayState::from_prompt(prompt);
-        overlay.diff_scroll = preserved_scroll;
-        self.approval_overlay = Some(overlay);
-        self.ui_state.active_view = ActiveView::Approval;
     }
 
     pub fn draw(&self, frame: &mut Frame<'_>) {

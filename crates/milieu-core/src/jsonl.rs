@@ -6,8 +6,6 @@ use core::fmt;
 
 /// Default maximum decoded line size for daemon responses and log tailing (8 MiB).
 pub const DEFAULT_MAX_DECODED_BYTES: usize = 8 * 1024 * 1024;
-/// Default maximum request line size for inbound Tau/UDS frames (1 MiB).
-pub const DEFAULT_MAX_REQUEST_BYTES: usize = 1_048_576;
 
 /// Errors returned by [`BoundedJsonlReader`].
 #[derive(Debug, Clone, PartialEq, Eq)]

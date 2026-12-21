@@ -124,7 +124,7 @@ fn snapshot_and_control_switch_update_projection_cleanly() {
 #[test]
 fn cost_formatting_soft_interrupt_and_workflow_events() {
     let mut proj = StreamProjection::new();
-    proj.on_hello("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", 1, 0);
+    proj.on_hello("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", 1);
     assert_eq!(proj.format_cost_label(), "—");
 
     proj.apply_event(&SequencedEvent {

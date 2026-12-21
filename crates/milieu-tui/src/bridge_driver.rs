@@ -3,11 +3,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use hexcore_protocol::{
     ApprovalScope, SequencedEvent, SessionInfo, SubmissionKind, TurnLifecycleStatus,
 };
-use milieu_bridge::{BridgeConfig, BridgeError, HexCoreBridge, validate_sun_path};
+use milieu_bridge::{BridgeConfig, BridgeError, HexCoreBridge, next_request_id, validate_sun_path};
 use milieu_core::StreamProjection;
 
 use crate::approval::ApprovalDecision;
@@ -39,7 +40,6 @@ pub enum BridgeEvent {
 pub struct InProcessBridgeHandle {
     pub(crate) cmd_tx: Sender<BridgeCommand>,
     pub(crate) evt_rx: Receiver<BridgeEvent>,
-    pub(crate) daemon_socket_path: PathBuf,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -102,7 +102,6 @@ fn emit(tx: &Sender<BridgeEvent>, ev: BridgeEvent) -> bool {
 
 /// Connects `HexCoreBridge` and spawns a typed `mpsc` worker thread (detach never cancels turns).
 pub fn spawn_in_process_bridge(cfg: BridgeConfig) -> Result<InProcessBridgeHandle, BridgeError> {
-    let daemon_socket_path = cfg.socket_path.clone();
     let mut bridge = smol::block_on(HexCoreBridge::connect(cfg))?;
     let (cmd_tx, cmd_rx) = mpsc::channel();
     let (evt_tx, evt_rx) = mpsc::channel();
@@ -114,7 +113,6 @@ pub fn spawn_in_process_bridge(cfg: BridgeConfig) -> Result<InProcessBridgeHandl
         .name(String::from("milieu-bridge-worker"))
         .spawn(move || {
             smol::block_on(async move {
-                let mut next_req = 100u128;
                 loop {
                     let mut stop = false;
                     loop {
@@ -124,7 +122,7 @@ pub fn spawn_in_process_bridge(cfg: BridgeConfig) -> Result<InProcessBridgeHandl
                                 break;
                             }
                             Ok(cmd) => {
-                                handle_command(&mut bridge, &evt_tx, &mut next_req, cmd).await;
+                                handle_command(&mut bridge, &evt_tx, cmd).await;
                             }
                             Err(TryRecvError::Empty) => break,
                         }
@@ -132,21 +130,8 @@ pub fn spawn_in_process_bridge(cfg: BridgeConfig) -> Result<InProcessBridgeHandl
                     if stop {
                         break;
                     }
-                    match bridge.poll_once(64, Some(40)).await {
-                        Ok(events) if !events.is_empty() => {
-                            if !emit(&evt_tx, BridgeEvent::Events(events)) {
-                                break;
-                            }
-                        }
-                        Ok(_) => {}
-                        Err(err) => {
-                            if !emit(
-                                &evt_tx,
-                                BridgeEvent::Notice(format!("Bridge poll error: {err}")),
-                            ) {
-                                break;
-                            }
-                        }
+                    if !poll_bridge_step(&mut bridge, &evt_tx).await {
+                        break;
                     }
                 }
             });
@@ -155,19 +140,81 @@ pub fn spawn_in_process_bridge(cfg: BridgeConfig) -> Result<InProcessBridgeHandl
     Ok(InProcessBridgeHandle {
         cmd_tx,
         evt_rx,
-        daemon_socket_path,
         worker: Some(worker),
     })
 }
 
-async fn handle_command(
+async fn poll_bridge_step(bridge: &mut HexCoreBridge, tx: &Sender<BridgeEvent>) -> bool {
+    let prev_wid = bridge.active_work_item_id();
+    let prev_epoch = bridge.stream_epoch().to_owned();
+    let prev_snap = bridge.projection().snapshot_seq();
+    match bridge.poll_once(64, Some(40)).await {
+        Ok(events) => {
+            let wid_changed = bridge.active_work_item_id() != prev_wid;
+            let resynced = wid_changed
+                || bridge.stream_epoch() != prev_epoch
+                || bridge.projection().snapshot_seq() != prev_snap;
+            if resynced
+                && !emit(
+                    tx,
+                    BridgeEvent::SnapshotSynced(Box::new(bridge.projection().clone())),
+                )
+            {
+                return false;
+            }
+            if wid_changed {
+                refresh_sessions(bridge, tx).await;
+                let msg = format!("Synced active work item {}", bridge.active_work_item_id());
+                if !emit(tx, BridgeEvent::Notice(msg)) {
+                    return false;
+                }
+            }
+            events.is_empty() || emit(tx, BridgeEvent::Events(events))
+        }
+        Err(BridgeError::InactiveWorkItem {
+            active_work_item_id,
+        }) => {
+            sync_to_active_work_item(bridge, tx, active_work_item_id).await;
+            smol::Timer::after(Duration::from_millis(200)).await;
+            true
+        }
+        Err(err) => {
+            let ok = emit(tx, BridgeEvent::Notice(format!("Bridge poll error: {err}")));
+            smol::Timer::after(Duration::from_millis(250)).await;
+            ok
+        }
+    }
+}
+
+async fn sync_to_active_work_item(
     bridge: &mut HexCoreBridge,
     tx: &Sender<BridgeEvent>,
-    next_req: &mut u128,
-    cmd: BridgeCommand,
+    active_work_item_id: u128,
 ) {
-    let req_id = *next_req;
-    *next_req = next_req.saturating_add(1);
+    if bridge
+        .switch_session(&active_work_item_id.to_string())
+        .await
+        .is_ok()
+    {
+        emit(
+            tx,
+            BridgeEvent::SnapshotSynced(Box::new(bridge.projection().clone())),
+        );
+        refresh_sessions(bridge, tx).await;
+    }
+}
+
+async fn refresh_sessions(bridge: &mut HexCoreBridge, tx: &Sender<BridgeEvent>) {
+    if let Ok(items) = bridge.list_sessions().await {
+        emit(
+            tx,
+            BridgeEvent::Sessions(items.into_iter().map(session_info_to_view).collect()),
+        );
+    }
+}
+
+async fn handle_command(bridge: &mut HexCoreBridge, tx: &Sender<BridgeEvent>, cmd: BridgeCommand) {
+    let req_id = u128::from(next_request_id());
     match cmd {
         BridgeCommand::SubmitTurn { text, steer } => {
             let kind = if steer {
@@ -178,8 +225,18 @@ async fn handle_command(
                     workflow: None,
                 }
             };
-            if let Err(err) = bridge.submit_kind(req_id, kind).await {
-                emit(tx, BridgeEvent::Notice(format!("Submit failed: {err}")));
+            match bridge.submit_kind(req_id, kind).await {
+                Ok(_) => {}
+                Err(BridgeError::InactiveWorkItem {
+                    active_work_item_id,
+                }) => {
+                    sync_to_active_work_item(bridge, tx, active_work_item_id).await;
+                    let msg = format!("Active session changed to {active_work_item_id}; re-synced");
+                    emit(tx, BridgeEvent::Notice(msg));
+                }
+                Err(err) => {
+                    emit(tx, BridgeEvent::Notice(format!("Submit failed: {err}")));
+                }
             }
         }
         BridgeCommand::AbortTurn { turn_id } => {
@@ -210,6 +267,7 @@ async fn handle_command(
                     tx,
                     BridgeEvent::SnapshotSynced(Box::new(bridge.projection().clone())),
                 );
+                refresh_sessions(bridge, tx).await;
             }
             Err(err) => {
                 emit(tx, BridgeEvent::Notice(format!("Switch failed: {err}")));
@@ -228,7 +286,7 @@ async fn handle_command(
         },
         BridgeCommand::ResolvePark { decision } => {
             let scope = decision.scope.unwrap_or(ApprovalScope::Once);
-            if let Err(err) = bridge
+            let res = bridge
                 .resolve_park(
                     req_id,
                     decision.turn_id,
@@ -237,8 +295,8 @@ async fn handle_command(
                     scope,
                     decision.note,
                 )
-                .await
-            {
+                .await;
+            if let Err(err) = res {
                 let (code, detail) = classify_resolve_error(&err);
                 emit(tx, BridgeEvent::ResolveError { code, detail });
             }
@@ -262,55 +320,6 @@ pub(crate) fn session_info_to_view(info: SessionInfo) -> WorkItemView {
         active: info.active,
         turn_status: String::from(status),
     }
-}
-
-pub(crate) fn fetch_work_items_from_daemon(
-    socket_path: &Path,
-) -> Result<Vec<WorkItemView>, String> {
-    let cfg = BridgeConfig {
-        socket_path: socket_path.to_path_buf(),
-        state_dir: None,
-        client_kind: String::from("milieu-tui-runs"),
-    };
-    smol::block_on(async move {
-        let mut bridge = HexCoreBridge::connect(cfg)
-            .await
-            .map_err(|e| e.to_string())?;
-        let sessions = bridge.list_sessions().await.map_err(|e| e.to_string())?;
-        Ok(sessions.into_iter().map(session_info_to_view).collect())
-    })
-}
-
-pub(crate) fn submit_approval_to_daemon(
-    socket_path: &Path,
-    decision: &ApprovalDecision,
-) -> Result<(), (String, String)> {
-    let cfg = BridgeConfig {
-        socket_path: socket_path.to_path_buf(),
-        state_dir: None,
-        client_kind: String::from("milieu-tui-approval"),
-    };
-    smol::block_on(async move {
-        let mut bridge = HexCoreBridge::connect(cfg)
-            .await
-            .map_err(|e| (String::from("connect_failed"), e.to_string()))?;
-        let scope = decision.scope.unwrap_or(ApprovalScope::Once);
-        let req_id = u128::from(decision.expected_seq)
-            .saturating_mul(1_000_000)
-            .saturating_add(u128::from(decision.turn_id));
-        bridge
-            .resolve_park(
-                req_id,
-                decision.turn_id,
-                decision.expected_seq,
-                decision.approved,
-                scope,
-                decision.note.clone(),
-            )
-            .await
-            .map(|_| ())
-            .map_err(|e| classify_resolve_error(&e))
-    })
 }
 
 fn classify_resolve_error(err: &BridgeError) -> (String, String) {
