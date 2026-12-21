@@ -138,7 +138,12 @@ pub(crate) fn render_home_html(
             "\" data-work-item-id=\"{wid}\" data-active-turn-id=\"{active_tid}\" data-has-turns=\"{has_turns}\" data-model-id=\""
         ),
     );
-    push_html_escaped(&mut html, &meta.model_id);
+    let hydrated_model_id = if meta.model_id.trim().is_empty() || meta.model_id.contains('/') {
+        crate::web_settings::normalize_profile_slug(&meta.model_id)
+    } else {
+        meta.model_id.as_str()
+    };
+    push_html_escaped(&mut html, hydrated_model_id);
     html.push_str("\" data-reasoning=\"");
     push_html_escaped(&mut html, &meta.reasoning);
     html.push_str("\" data-posture=\"");
