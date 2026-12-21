@@ -49,3 +49,27 @@ status = "active"
 api_surface = "milieu_tui::MilieuUiState"
 cli_command = "milieu tui"
 consumers = ["milieu-tui"]
+
+[capabilities.loopback-gateway]
+owner = "milieu-gateway::GatewayHandle"
+layer = "adapter"
+status = "active"
+api_surface = "milieu_gateway::GatewayHandle"
+cli_command = "milieu gateway"
+consumers = ["milieu-tui"]
+
+[capabilities.pocket-deck-pwa]
+owner = "milieu-gateway::render_workspace_html"
+layer = "adapter"
+status = "active"
+api_surface = "milieu_gateway::render_workspace_html"
+cli_command = "milieu gateway"
+consumers = ["milieu-gateway"]
+
+[capabilities.gateway-pairing]
+owner = "milieu-gateway::mint_pair_via_control"
+layer = "adapter"
+status = "active"
+api_surface = "milieu_gateway::mint_pair_via_control"
+cli_command = "milieu pair"
+consumers = ["milieu-tui"]
