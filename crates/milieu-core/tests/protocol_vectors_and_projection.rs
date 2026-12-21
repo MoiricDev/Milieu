@@ -43,15 +43,42 @@ fn json_arr(val: &Json) -> Option<&[Json]> {
     }
 }
 
+fn host_target_triple() -> String {
+    if let Ok(out) = Command::new("rustc").arg("-vV").output()
+        && out.status.success()
+        && let Ok(text) = String::from_utf8(out.stdout)
+        && let Some(host) = text
+            .lines()
+            .find_map(|line| line.strip_prefix("host:"))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        return host.to_owned();
+    }
+    match (std::env::consts::ARCH, std::env::consts::OS) {
+        (arch, "linux") => format!("{arch}-unknown-linux-gnu"),
+        (arch, "macos") => format!("{arch}-apple-darwin"),
+        _ => String::from("x86_64-unknown-linux-gnu"),
+    }
+}
+
 fn locate_hexcore_vectors_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("HEXCORE_VECTORS_DIR").filter(|v| !v.is_empty()) {
         return PathBuf::from(dir);
     }
+    let host = host_target_triple();
     let out = Command::new("cargo")
-        .args(["metadata", "--format-version=1", "--offline"])
+        .args([
+            "metadata",
+            "--format-version=1",
+            "--offline",
+            "--locked",
+            "--filter-platform",
+            &host,
+        ])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
-        .expect("run cargo metadata --offline");
+        .expect("run cargo metadata --offline --locked --filter-platform");
     assert!(
         out.status.success(),
         "cargo metadata failed: {}",
