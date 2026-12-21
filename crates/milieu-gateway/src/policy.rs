@@ -65,9 +65,24 @@ impl AllowPolicy {
     }
 
     pub(crate) fn origin_allowed(&self, origin: &str) -> bool {
-        let normalized = origin.trim().trim_end_matches('/').to_ascii_lowercase();
+        let normalized = normalize_origin(origin);
         self.allowed_origins.contains(&normalized)
     }
+}
+
+fn normalize_origin(raw: &str) -> String {
+    let lower = raw.trim().trim_end_matches('/').to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("https://")
+        && let Some(host) = rest.strip_suffix(":443")
+    {
+        return format!("https://{host}");
+    }
+    if let Some(rest) = lower.strip_prefix("http://")
+        && let Some(host) = rest.strip_suffix(":80")
+    {
+        return format!("http://{host}");
+    }
+    lower
 }
 
 pub(crate) fn parse_authority(raw: &str) -> Option<(String, Option<u16>)> {
