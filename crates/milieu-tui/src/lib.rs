@@ -6,7 +6,7 @@ mod approval;
 mod approval_render;
 mod bridge_driver;
 mod composer;
-mod markdown;
+pub mod markdown;
 mod runs;
 mod stream_pane;
 pub mod theme;
@@ -16,6 +16,7 @@ mod ui_projection;
 mod ui_render;
 mod ui_snapshot;
 mod ui_state;
+pub mod visual_render;
 mod workbench_panes;
 
 #[cfg(test)]

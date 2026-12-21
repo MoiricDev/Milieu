@@ -1,6 +1,6 @@
 //! Compact first-party Markdown & GFM table renderer styled strictly through [`TuiTheme`].
 
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -127,6 +127,8 @@ pub fn render_markdown(input: &str, width: u16, theme: &TuiTheme) -> Vec<Line<'s
     let mut current: Vec<Span<'static>> = Vec::new();
     let mut style_stack: Vec<Style> = vec![theme.canvas()];
     let mut in_code_block = false;
+    let mut in_visual_fence = false;
+    let mut visual_buf = String::new();
     let mut list_prefix: Option<&'static str> = None;
     let mut table: Option<TableState> = None;
 
@@ -203,10 +205,22 @@ pub fn render_markdown(input: &str, width: u16, theme: &TuiTheme) -> Vec<Line<'s
                     let top = style_stack.last().copied().unwrap_or(theme.canvas());
                     style_stack.push(top.add_modifier(Modifier::ITALIC));
                 }
-                Tag::CodeBlock(_) => {
+                Tag::CodeBlock(kind) => {
                     flush(&mut current, &mut lines);
-                    in_code_block = true;
-                    style_stack.push(theme.fg(theme.fg_primary, theme.bg_panel));
+                    let is_visual = match kind {
+                        CodeBlockKind::Fenced(lang) => lang
+                            .split_whitespace()
+                            .next()
+                            .is_some_and(|w| w.eq_ignore_ascii_case("visual")),
+                        CodeBlockKind::Indented => false,
+                    };
+                    if is_visual {
+                        in_visual_fence = true;
+                        visual_buf.clear();
+                    } else {
+                        in_code_block = true;
+                        style_stack.push(theme.fg(theme.fg_primary, theme.bg_panel));
+                    }
                 }
                 Tag::Item => {
                     flush(&mut current, &mut lines);
@@ -230,9 +244,30 @@ pub fn render_markdown(input: &str, width: u16, theme: &TuiTheme) -> Vec<Line<'s
                     style_stack.pop();
                 }
                 TagEnd::CodeBlock => {
-                    in_code_block = false;
-                    style_stack.pop();
-                    flush(&mut current, &mut lines);
+                    if in_visual_fence {
+                        in_visual_fence = false;
+                        if let Ok(doc) = graph_ir::decode_document(&visual_buf)
+                            && graph_ir::validate_document(&doc).is_ok()
+                        {
+                            lines.extend(crate::visual_render::render_visual_lines(
+                                &doc, width, theme,
+                            ));
+                        } else {
+                            let fallback_style = theme.fg(theme.fg_muted, theme.bg_panel);
+                            for raw_line in visual_buf.lines() {
+                                wrap_spans(
+                                    vec![Span::styled(format!("  {raw_line}"), fallback_style)],
+                                    max_w,
+                                    &mut lines,
+                                );
+                            }
+                        }
+                        visual_buf.clear();
+                    } else {
+                        in_code_block = false;
+                        style_stack.pop();
+                        flush(&mut current, &mut lines);
+                    }
                 }
                 TagEnd::Paragraph | TagEnd::Item | TagEnd::BlockQuote(_) => {
                     list_prefix = None;
@@ -245,6 +280,10 @@ pub fn render_markdown(input: &str, width: u16, theme: &TuiTheme) -> Vec<Line<'s
                 current.push(Span::styled(code.into_string(), s));
             }
             Event::Text(text) => {
+                if in_visual_fence {
+                    visual_buf.push_str(&text);
+                    continue;
+                }
                 let style = style_stack.last().copied().unwrap_or(theme.canvas());
                 if in_code_block {
                     for raw_line in text.lines() {

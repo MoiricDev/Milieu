@@ -417,11 +417,19 @@
         i += 1;
         while (i < lines.length && !SM.isFenceClose(lines[i], fence)) { codeLines.push(lines[i]); i += 1; }
         i += 1;
-        var pre = document.createElement('pre');
-        var codeEl = document.createElement('code');
-        codeEl.textContent = codeLines.join('\n');
-        pre.appendChild(codeEl);
-        frag.appendChild(pre);
+        if (fence.lang === 'visual') {
+          var vSlot = document.createElement('div');
+          vSlot.className = 'visual-slot visual-pending mono meta';
+          vSlot.textContent = '◐ Rendering visual…';
+          hydrateVisualSlot(vSlot, codeLines.join('\n'));
+          frag.appendChild(vSlot);
+        } else {
+          var pre = document.createElement('pre');
+          var codeEl = document.createElement('code');
+          codeEl.textContent = codeLines.join('\n');
+          pre.appendChild(codeEl);
+          frag.appendChild(pre);
+        }
       } else if ((hm = /^(#{1,4})\s+(.+)$/.exec(trimmed))) {
         var isTop = hm[1].length <= 2;
         var h = document.createElement(isTop ? 'h2' : 'h3');
@@ -441,7 +449,8 @@
         tbl.className = 'md-table';
         var thead = document.createElement('thead');
         var hrRow = document.createElement('tr');
-        splitTableRow(lines[i]).forEach(function (cell) {
+        var headers = splitTableRow(lines[i]);
+        headers.forEach(function (cell) {
           var th = document.createElement('th');
           appendInlineMd(th, cell);
           hrRow.appendChild(th);
@@ -452,8 +461,9 @@
         var tbody = document.createElement('tbody');
         while (i < lines.length && lines[i].trim() && lines[i].indexOf('|') !== -1) {
           var tr = document.createElement('tr');
-          splitTableRow(lines[i]).forEach(function (cell) {
+          splitTableRow(lines[i]).forEach(function (cell, cIdx) {
             var td = document.createElement('td');
+            td.setAttribute('data-label', headers[cIdx] || '');
             appendInlineMd(td, cell);
             tr.appendChild(td);
           });
@@ -511,10 +521,78 @@
     return frag;
   }
 
+  function sanitizeVisualFragment(htmlStr) {
+    var parser = new DOMParser();
+    var doc = parser.parseFromString(htmlStr, 'text/html');
+    doc.body.querySelectorAll('script,iframe,object,embed').forEach(function (el) { el.remove(); });
+    doc.body.querySelectorAll('*').forEach(function (el) {
+      var attrs = Array.prototype.slice.call(el.attributes);
+      attrs.forEach(function (attr) {
+        var name = attr.name.toLowerCase();
+        if (name.indexOf('on') === 0 || name === 'style') {
+          el.removeAttribute(attr.name);
+        }
+      });
+    });
+    var frag = document.createDocumentFragment();
+    while (doc.body.firstChild) frag.appendChild(doc.body.firstChild);
+    return frag;
+  }
+
+  function buildVisualFallback(label, rawJson) {
+    var det = document.createElement('details');
+    det.className = 'tool-row';
+    det.setAttribute('data-role', 'visual-fallback');
+    var sum = document.createElement('summary');
+    sum.className = 'tool-summary';
+    var g = document.createElement('span');
+    g.className = 'warn-txt';
+    g.textContent = '◐';
+    var nm = document.createElement('span');
+    nm.className = 'mono tool-name';
+    nm.textContent = label;
+    var ch = document.createElement('span');
+    ch.className = 'meta mono tool-chev';
+    ch.setAttribute('aria-hidden', 'true');
+    ch.textContent = '▸';
+    sum.appendChild(g); sum.appendChild(nm); sum.appendChild(ch);
+    var body = document.createElement('div');
+    body.className = 'tool-detail mono meta';
+    body.textContent = String(rawJson || '').trim();
+    det.appendChild(sum); det.appendChild(body);
+    return det;
+  }
+
+  function hydrateVisualSlot(slot, rawJson) {
+    postJson('/api/v1/visual/render', JSON.parse(rawJson)).then(function (res) {
+      if (!slot.parentNode) return;
+      if (res.ok && res.data && res.data.html) {
+        slot.parentNode.replaceChild(sanitizeVisualFragment(res.data.html), slot);
+      } else {
+        slot.parentNode.replaceChild(buildVisualFallback('Visual payload (invalid)', rawJson), slot);
+      }
+    }).catch(function () {
+      if (slot.parentNode) {
+        slot.parentNode.replaceChild(buildVisualFallback('Visual payload (raw JSON)', rawJson), slot);
+      }
+    });
+  }
+
   function renderAllMarkdown() {
+    document.querySelectorAll('.msg-asst .msg-md-seg').forEach(function (seg) {
+      if (seg.getAttribute('data-md-done') === '1') return;
+      var raw = seg.textContent || '';
+      seg.textContent = '';
+      seg.appendChild(formatMarkdown(raw));
+      seg.setAttribute('data-md-done', '1');
+    });
     document.querySelectorAll('.msg-asst .msg-body').forEach(function (el) {
       if (el.getAttribute('data-md-done') === '1') return;
       if (el.closest && el.closest('[data-streaming="true"]')) return;
+      if (el.querySelector('.msg-md-seg, .visual-card, [data-role="visual-fallback"]')) {
+        el.setAttribute('data-md-done', '1');
+        return;
+      }
       var raw = el.textContent || '';
       el.textContent = '';
       el.appendChild(formatMarkdown(raw));
@@ -582,7 +660,14 @@
     committedBlockCount = parts.committedBlocks.length;
     box.tail.textContent = '';
     if (parts.tail) {
-      box.tail.appendChild(formatMarkdown(SM.virtualCloseFence(parts.tail)));
+      if (SM.isVisualFenceOpen && SM.isVisualFenceOpen(parts.tail)) {
+        var pending = document.createElement('div');
+        pending.className = 'visual-pending mono meta';
+        pending.textContent = '◐ Composing visual…';
+        box.tail.appendChild(pending);
+      } else {
+        box.tail.appendChild(formatMarkdown(SM.virtualCloseFence(parts.tail)));
+      }
     }
     lastLiveRenderMs = Date.now();
     if (near) scrollToBottom(true);
@@ -975,17 +1060,34 @@
       var exLbl = '';
       if (p.exit && p.exit.code != null) exLbl = 'exit ' + p.exit.code;
       else if (p.exit && p.exit.signal != null) exLbl = 'sig ' + p.exit.signal;
+      var evTitle = String(p.title || 'Evidence');
       sessionEvidence.push({
-        title: p.title || 'Evidence',
+        title: evTitle,
         summary: p.summary || '',
         admission: p.admission || 'checked',
         exitLabel: exLbl
       });
+      if (evTitle.indexOf('visual · ') === 0 && streamEl) {
+        removeEmptyBanner();
+        var liveSlot = document.createElement('div');
+        liveSlot.className = 'visual-slot visual-pending mono meta';
+        liveSlot.textContent = '◐ Rendering visual…';
+        streamEl.appendChild(liveSlot);
+        try {
+          hydrateVisualSlot(liveSlot, p.summary || '');
+        } catch (_) {
+          if (liveSlot.parentNode) liveSlot.parentNode.replaceChild(buildVisualFallback(evTitle, p.summary || ''), liveSlot);
+        }
+        scrollToBottom(false);
+      }
       renderSessionEvidence();
+      scheduleTracePipeline();
     } else if (kind === 'runtime_telemetry') {
       syncTelemetryDom();
     } else if (kind === 'turn_done' || kind === 'turn_stopped') {
       sealStreamingArticle();
+      foldReadBursts();
+      scheduleTracePipeline();
       loadSessions();
     } else if (kind === 'control_applied') {
       if (p.ok === false) {
@@ -1381,8 +1483,9 @@
   });
 
   document.addEventListener('click', function (e) {
-    var t = e.target.closest('button, [data-steer-anchor]');
+    var t = e.target.closest('button, [data-steer-anchor], [data-vg-detail]');
     if (!t) return;
+    if (handleVisualClick(t)) return;
     if (t.hasAttribute('data-theme-toggle')) {
       dispatch({ type: 'SET_THEME', theme: state.theme === 'dark' ? 'warm-light' : 'dark' });
     } else if (t.hasAttribute('data-theme-set')) {
@@ -1604,6 +1707,11 @@
   }
 
   window.addEventListener('keydown', function (e) {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target && e.target.hasAttribute && e.target.hasAttribute('data-vg-detail')) {
+      e.preventDefault();
+      handleVisualClick(e.target);
+      return;
+    }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       var dlg = document.getElementById('dlg-palette');
@@ -1663,9 +1771,199 @@
     } catch (_) {}
   }
 
+  var tracePipeSig = '';
+  var READ_INSPECT_NAMES = {
+    list_dir: 1, find_files: 1, read_file: 1, read_batch: 1,
+    grep_search: 1, ast_outline: 1, diff_status: 1, realms_query: 1, arena_slice: 1
+  };
+
+  function scheduleTracePipeline() {
+    var slots = document.querySelectorAll('[data-trace-pipeline]');
+    if (!slots.length || state.view === 'home') return;
+    var prof = SM.normalizeProfileSlug ? SM.normalizeProfileSlug(state.modelId) : (state.modelId || 'runner');
+    var running = sessionRuns.filter(function (r) { return r.running; }).length;
+    var errCount = sessionRuns.filter(function (r) { return r.isErr; }).length;
+    var toolSt = errCount > 0 ? 'warn' : (running > 0 ? 'active' : (sessionRuns.length ? 'ok' : 'planned'));
+    var streamSt = state.turnStatus === 'active' ? 'active' : (state.turnStatus === 'parked' ? 'warn' : (state.hasTurns ? 'ok' : 'planned'));
+    var verifySt = sessionEvidence.length ? 'ok' : 'planned';
+    var steps = [
+      { id: 'r', label: 'Route', subtitle: prof, status: 'ok' },
+      { id: 't', label: 'Tools', subtitle: sessionRuns.length + ' calls', status: toolSt },
+      { id: 's', label: 'Stream', subtitle: state.turnStatus, status: streamSt },
+      { id: 'v', label: 'Verify', subtitle: sessionEvidence.length + ' ev', status: verifySt }
+    ];
+    var payload = { title: 'Turn · ' + prof, spec: { kind: 'pipeline', direction: 'lr', steps: steps } };
+    var sig = JSON.stringify(payload);
+    if (sig === tracePipeSig) return;
+    tracePipeSig = sig;
+    postJson('/api/v1/visual/render', payload).then(function (res) {
+      if (!res.ok || !res.data || !res.data.html) return;
+      slots.forEach(function (slot) {
+        slot.textContent = '';
+        slot.appendChild(sanitizeVisualFragment(res.data.html));
+      });
+    });
+  }
+
+  function isCollapsibleReadRow(el) {
+    if (!el || el.tagName !== 'DETAILS' || !el.classList.contains('tool-row')) return false;
+    if (el.classList.contains('tool-burst') || !el.hasAttribute('data-call-id')) return false;
+    var g = el.querySelector('[data-role="glyph"]');
+    var n = el.querySelector('[data-role="name"]');
+    if (!g || !n || g.textContent !== '✓') return false;
+    return Boolean(READ_INSPECT_NAMES[n.textContent || '']);
+  }
+
+  function foldReadBursts() {
+    if (!streamEl) return;
+    var children = Array.prototype.slice.call(streamEl.children);
+    var run = [];
+    function flush() {
+      if (run.length < 3) { run = []; return; }
+      var first = run[0];
+      var det = document.createElement('details');
+      det.className = 'tool-row tool-burst';
+      det.setAttribute('data-role', 'tool-burst');
+      var sum = document.createElement('summary');
+      sum.className = 'tool-summary';
+      var g = document.createElement('span');
+      g.className = 'ok-txt';
+      g.textContent = '✓';
+      var nm = document.createElement('span');
+      nm.className = 'mono tool-name';
+      nm.textContent = 'Explored ' + run.length + ' workspace items';
+      var pr = document.createElement('span');
+      pr.className = 'meta mono tool-preview';
+      pr.textContent = 'click to expand';
+      var ch = document.createElement('span');
+      ch.className = 'meta mono tool-chev';
+      ch.setAttribute('aria-hidden', 'true');
+      ch.textContent = '▸';
+      sum.appendChild(g); sum.appendChild(nm); sum.appendChild(pr); sum.appendChild(ch);
+      var body = document.createElement('div');
+      body.className = 'tool-burst-body';
+      streamEl.insertBefore(det, first);
+      run.forEach(function (el) { body.appendChild(el); });
+      det.appendChild(sum);
+      det.appendChild(body);
+      run = [];
+    }
+    children.forEach(function (el) {
+      if (isCollapsibleReadRow(el)) run.push(el);
+      else flush();
+    });
+    flush();
+  }
+
+  function exportVisualSvg(card) {
+    var svg = card ? (card.querySelector('.vg-lr') || card.querySelector('svg')) : null;
+    if (!svg) return;
+    var clone = svg.cloneNode(true);
+    var cs = getComputedStyle(root);
+    function tok(name) { return cs.getPropertyValue(name).trim(); }
+    var cssText = [
+      'svg{background:' + tok('--bg-canvas') + ';}',
+      '.vg-box{fill:' + tok('--bg-panel') + ';stroke:' + tok('--border-hairline') + ';stroke-width:1.2;}',
+      '.vg-group-box{fill:' + tok('--bg-panel') + ';stroke:' + tok('--border-hairline') + ';stroke-dasharray:4 3;}',
+      '.vg-group-label,.vg-svg-sub,.vg-edge-lbl{fill:' + tok('--fg-muted') + ';font-family:monospace;font-size:11px;}',
+      '.vg-svg-title{fill:' + tok('--fg-primary') + ';font-family:sans-serif;font-size:12px;font-weight:600;}',
+      '.vg-edge{fill:none;stroke:' + tok('--fg-muted') + ';stroke-width:1.25;}',
+      '.vg-edge-ok,.vg-svg-node.vg-st-ok .vg-box{stroke:' + tok('--state-ok') + ';}',
+      '.vg-edge-active,.vg-svg-node.vg-st-active .vg-box{stroke:' + tok('--accent-primary') + ';}',
+      '.vg-edge-warn,.vg-svg-node.vg-st-warn .vg-box{stroke:' + tok('--state-warn') + ';}',
+      '.vg-edge-err,.vg-svg-node.vg-st-err .vg-box{stroke:' + tok('--state-err') + ';}',
+      '.vg-edge.is-dashed{stroke-dasharray:5 3;}',
+      '.vg-arrow-head{fill:' + tok('--fg-muted') + ';}',
+      '.vg-head-ok,.vg-dot-ok{fill:' + tok('--state-ok') + ';}',
+      '.vg-head-active,.vg-dot-active{fill:' + tok('--accent-primary') + ';}',
+      '.vg-head-warn,.vg-dot-warn{fill:' + tok('--state-warn') + ';}',
+      '.vg-head-err,.vg-dot-err{fill:' + tok('--state-err') + ';}',
+      '.vg-edge-lbl-bg{fill:' + tok('--bg-canvas') + ';stroke:' + tok('--border-hairline') + ';}'
+    ].join('');
+    var defs = clone.querySelector('defs');
+    if (!defs) {
+      defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+      clone.insertBefore(defs, clone.firstChild);
+    }
+    var styleNode = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+    styleNode.textContent = cssText;
+    defs.insertBefore(styleNode, defs.firstChild);
+    var xml = new XMLSerializer().serializeToString(clone);
+    var blob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    var titleEl = card.querySelector('.vg-title');
+    var slug = (titleEl ? titleEl.textContent : 'visual').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'visual';
+    a.download = slug + '.svg';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  function handleVisualClick(t) {
+    var vgNode = t.closest ? t.closest('[data-vg-detail]') : null;
+    if (vgNode) {
+      var host = vgNode.closest('.visual-card') || vgNode.closest('#wb-visual-modal-body');
+      var bar = host ? host.querySelector('[data-vg-detail-bar]') : null;
+      if (bar) {
+        var wasSel = vgNode.classList.contains('is-selected');
+        host.querySelectorAll('[data-vg-detail].is-selected').forEach(function (el) {
+          el.classList.remove('is-selected');
+          el.setAttribute('aria-pressed', 'false');
+        });
+        if (wasSel) {
+          bar.hidden = true;
+          bar.textContent = '';
+        } else {
+          vgNode.classList.add('is-selected');
+          vgNode.setAttribute('aria-pressed', 'true');
+          var lbl = vgNode.getAttribute('data-vg-label') || '';
+          var st = vgNode.getAttribute('data-vg-status') || 'neutral';
+          var det = vgNode.getAttribute('data-vg-detail') || '';
+          bar.textContent = '[' + st + '] ' + lbl + (det && det !== lbl ? (' — ' + det) : '');
+          bar.hidden = false;
+        }
+      }
+      return true;
+    }
+    if (t.hasAttribute('data-vg-expand')) {
+      var card = t.closest('.visual-card');
+      var dlg = document.getElementById('dlg-visual');
+      var body = document.getElementById('wb-visual-modal-body');
+      var title = document.getElementById('wb-visual-modal-title');
+      if (!card || !dlg || !body) return true;
+      var srcBody = card.querySelector('.vg-body');
+      var srcTitle = card.querySelector('.vg-title');
+      if (title) title.textContent = srcTitle ? srcTitle.textContent : 'Visual';
+      body.textContent = '';
+      if (srcBody) body.appendChild(srcBody.cloneNode(true));
+      var dbar = document.createElement('div');
+      dbar.className = 'vg-detail-bar meta mono';
+      dbar.setAttribute('data-vg-detail-bar', '1');
+      dbar.hidden = true;
+      body.appendChild(dbar);
+      var expBtn = dlg.querySelector('[data-vg-export-svg="modal"]');
+      if (expBtn) expBtn.hidden = !body.querySelector('svg');
+      openSingleDialog('dlg-visual');
+      return true;
+    }
+    if (t.hasAttribute('data-vg-export-svg')) {
+      var scope = t.getAttribute('data-vg-export-svg') === 'modal'
+        ? document.getElementById('wb-visual-modal-body')
+        : t.closest('.visual-card');
+      exportVisualSvg(scope);
+      return true;
+    }
+    return false;
+  }
+
   hydrateRunsAndEvidenceFromDom();
   syncChrome();
   renderAllMarkdown();
+  foldReadBursts();
+  scheduleTracePipeline();
   scrollToBottom(true);
   loadSessions();
   loadModels();

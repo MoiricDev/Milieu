@@ -137,16 +137,17 @@ pub(crate) fn dispatch_request(
             telemetry.log_event("info", "submit_op", &[("path", "/api/v1/submit")]);
             ("submit", handle_submit(stream, req, daemon))
         }
-        (
-            _,
-            "/api/v1/snapshot"
-            | "/api/v1/sessions"
-            | "/api/v1/sessions/new"
-            | "/api/v1/sessions/switch"
-            | "/api/v1/models"
-            | "/api/v1/events"
-            | "/api/v1/submit",
-        ) => (
+        ("POST", "/api/v1/visual/render") => {
+            if !require_session(stream, req, auth)? {
+                log_http(telemetry, req, "401", start);
+                return Ok(());
+            }
+            (
+                "api",
+                crate::visual_routes::handle_visual_render(stream, req),
+            )
+        }
+        (_, p) if crate::visual_routes::is_known_api_path(p) => (
             "405",
             write_json_err(
                 stream,

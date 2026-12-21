@@ -4,11 +4,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use hexcore_protocol::json::Json;
 
-use crate::diff_deck::{push_html_escaped, wfmt};
+use crate::diff_deck::push_html_escaped;
 use crate::session_meta::EvidenceItem;
 use crate::web_inspector::parse_evidence_json;
 use crate::web_meta::{
     compact_tool_preview, format_tool_detail, json_as_i64, split_handoff_preamble,
+};
+use crate::web_visual::{
+    PendingToolRow, flush_tool_burst, is_collapsible_read_tool, push_assistant_body_with_visuals,
+    push_single_tool_row, try_push_visual_evidence_html,
 };
 use crate::web_warrant::push_parked_card;
 
@@ -18,15 +22,18 @@ pub(crate) fn push_snapshot_records(html: &mut String, snap: Option<&Json>) -> b
     };
     let mut any = false;
     let mut last_asst_text: Option<&str> = None;
+    let mut read_burst: Vec<PendingToolRow> = Vec::new();
     if let Some(records) = doc.field("visible_records").and_then(Json::as_array) {
         let (proposed, settled_ids) = index_tool_records(records);
         for rec in records {
             match rec.field("kind").and_then(Json::as_str) {
                 Some("user_message") => {
+                    flush_tool_burst(html, &mut read_burst);
                     any = true;
                     push_user_record(html, rec);
                 }
                 Some("assistant_message") => {
+                    flush_tool_burst(html, &mut read_burst);
                     any = true;
                     last_asst_text = push_assistant_record(html, rec);
                 }
@@ -34,6 +41,7 @@ pub(crate) fn push_snapshot_records(html: &mut String, snap: Option<&Json>) -> b
                     if let Some(tid) = rec.field("tool_call_id").and_then(Json::as_u64)
                         && !settled_ids.contains(&tid)
                     {
+                        flush_tool_burst(html, &mut read_burst);
                         any = true;
                         let name = rec
                             .field("tool_name")
@@ -43,8 +51,15 @@ pub(crate) fn push_snapshot_records(html: &mut String, snap: Option<&Json>) -> b
                             .field("concrete_args_json")
                             .and_then(Json::as_str)
                             .unwrap_or("");
-                        let cid = format!("tc-{tid}");
-                        push_tool_row_html(html, &cid, name, args, args, true, false);
+                        let row = PendingToolRow {
+                            call_id: format!("tc-{tid}"),
+                            name: name.to_owned(),
+                            preview: args.to_owned(),
+                            detail: args.to_owned(),
+                            running: true,
+                            is_err: false,
+                        };
+                        push_single_tool_row(html, &row);
                     }
                 }
                 Some("tool_call_settled") => {
@@ -59,12 +74,23 @@ pub(crate) fn push_snapshot_records(html: &mut String, snap: Option<&Json>) -> b
                         .unwrap_or("");
                     let handle_ref = rec.field("handle_ref").and_then(Json::as_str);
                     let is_err = is_tool_result_error(rec, preview);
-                    let detail = format_tool_detail(args, preview, handle_ref);
-                    let summary_prev = compact_tool_preview(args, preview);
-                    let cid = tid.map_or_else(|| String::from("tool"), |id| format!("tc-{id}"));
-                    push_tool_row_html(html, &cid, name, &summary_prev, &detail, false, is_err);
+                    let row = PendingToolRow {
+                        call_id: tid.map_or_else(|| String::from("tool"), |id| format!("tc-{id}")),
+                        name: name.to_owned(),
+                        preview: compact_tool_preview(args, preview),
+                        detail: format_tool_detail(args, preview, handle_ref),
+                        running: false,
+                        is_err,
+                    };
+                    if is_collapsible_read_tool(&row) {
+                        read_burst.push(row);
+                    } else {
+                        flush_tool_burst(html, &mut read_burst);
+                        push_single_tool_row(html, &row);
+                    }
                 }
                 Some("steer_injected") => {
+                    flush_tool_burst(html, &mut read_burst);
                     any = true;
                     let content = rec.field("content").and_then(Json::as_str).unwrap_or("");
                     html.push_str("<article class=\"msg msg-steer\"><div class=\"meta mono warn-txt\">Steer</div><div class=\"msg-body\">");
@@ -72,6 +98,7 @@ pub(crate) fn push_snapshot_records(html: &mut String, snap: Option<&Json>) -> b
                     html.push_str("</div></article>");
                 }
                 Some("compaction_summary") => {
+                    flush_tool_burst(html, &mut read_burst);
                     any = true;
                     let text = rec
                         .field("summary_text")
@@ -88,6 +115,7 @@ pub(crate) fn push_snapshot_records(html: &mut String, snap: Option<&Json>) -> b
                     html.push_str("</div></details>");
                 }
                 Some("evidence_published") => {
+                    flush_tool_burst(html, &mut read_burst);
                     any = true;
                     if let Some(ev) = parse_evidence_json(rec) {
                         push_evidence_stream_row(html, &ev);
@@ -97,6 +125,7 @@ pub(crate) fn push_snapshot_records(html: &mut String, snap: Option<&Json>) -> b
             }
         }
     }
+    flush_tool_burst(html, &mut read_burst);
     if let Some(inf) = doc.field("in_flight") {
         let text = inf.field("text").and_then(Json::as_str).unwrap_or("");
         let reasoning = inf
@@ -170,7 +199,7 @@ fn push_assistant_record<'a>(html: &mut String, rec: &'a Json) -> Option<&'a str
         push_thought_details(html, "Thought", reasoning);
     }
     html.push_str("<div class=\"msg-body\">");
-    push_html_escaped(html, text);
+    push_assistant_body_with_visuals(html, text);
     html.push_str("</div></article>");
     Some(text)
 }
@@ -183,39 +212,10 @@ fn push_thought_details(html: &mut String, label: &str, text: &str) {
     html.push_str("</div></details>");
 }
 
-fn push_tool_row_html(
-    html: &mut String,
-    call_id: &str,
-    name: &str,
-    preview: &str,
-    detail: &str,
-    running: bool,
-    is_err: bool,
-) {
-    let (cls, glyph) = if running {
-        ("warn-txt", "◐")
-    } else if is_err {
-        ("err-txt", "✕")
-    } else {
-        ("ok-txt", "✓")
-    };
-    html.push_str("<details class=\"tool-row\" data-call-id=\"");
-    push_html_escaped(html, call_id);
-    wfmt(
-        html,
-        format_args!(
-            "\"><summary class=\"tool-summary\"><span class=\"{cls}\" data-role=\"glyph\">{glyph}</span><span class=\"mono tool-name\" data-role=\"name\">"
-        ),
-    );
-    push_html_escaped(html, name);
-    html.push_str("</span><span class=\"meta mono tool-preview\" data-role=\"preview\">");
-    push_html_escaped(html, preview);
-    html.push_str("</span><span class=\"meta mono tool-chev\" aria-hidden=\"true\">▸</span></summary><div class=\"tool-detail mono meta\" data-role=\"detail\">");
-    push_html_escaped(html, detail);
-    html.push_str("</div></details>");
-}
-
 fn push_evidence_stream_row(html: &mut String, ev: &EvidenceItem) {
+    if try_push_visual_evidence_html(html, ev) {
+        return;
+    }
     let cls = if ev.admission == "checked" {
         "ok-txt"
     } else {

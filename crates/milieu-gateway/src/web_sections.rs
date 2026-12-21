@@ -16,11 +16,11 @@ pub(crate) fn push_head(html: &mut String, title: &str) {
         "<head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content\">\
 <meta name=\"theme-color\" content=\"#0F1012\">\
-<script src=\"/theme.js?v=12\"></script>\
-<link rel=\"manifest\" href=\"/manifest.webmanifest?v=12\">\
-<link rel=\"icon\" href=\"/icon.svg?v=12\" type=\"image/svg+xml\">\
-<link rel=\"stylesheet\" href=\"/tokens.css?v=12\">\
-<link rel=\"stylesheet\" href=\"/app.css?v=12\"><title>",
+<script src=\"/theme.js?v=13\"></script>\
+<link rel=\"manifest\" href=\"/manifest.webmanifest?v=13\">\
+<link rel=\"icon\" href=\"/icon.svg?v=13\" type=\"image/svg+xml\">\
+<link rel=\"stylesheet\" href=\"/tokens.css?v=13\">\
+<link rel=\"stylesheet\" href=\"/app.css?v=13\"><title>",
     );
     push_html_escaped(html, title);
     html.push_str("</title></head>");
@@ -206,6 +206,7 @@ pub(crate) fn push_mobile_nav_and_dialogs(
     push_settings_controls_html(html, "wb-mset", is_home, meta);
     html.push_str(
         "</div></dialog>\
-<dialog id=\"dlg-palette\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Command palette\"><div class=\"wb-sheet-hdr\"><input id=\"wb-palette-in\" type=\"text\" class=\"input wb-palette-in\" placeholder=\"Filter /cmd or @file…\"><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-palette\" aria-label=\"Close\">✕</button></div><div id=\"wb-palette-list\" class=\"wb-sheet-body\"></div></dialog>",
+<dialog id=\"dlg-palette\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Command palette\"><div class=\"wb-sheet-hdr\"><input id=\"wb-palette-in\" type=\"text\" class=\"input wb-palette-in\" placeholder=\"Filter /cmd or @file…\"><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-palette\" aria-label=\"Close\">✕</button></div><div id=\"wb-palette-list\" class=\"wb-sheet-body\"></div></dialog>\
+<dialog id=\"dlg-visual\" class=\"wb-sheet wb-sheet-visual\" closedby=\"any\" aria-label=\"Visual diagram viewer\"><div class=\"wb-sheet-hdr\"><span id=\"wb-visual-modal-title\" class=\"wb-sheet-title\">Visual</span><div class=\"wb-sheet-actions\"><button type=\"button\" class=\"btn-ghost meta mono\" data-vg-export-svg=\"modal\" aria-label=\"Export SVG\">SVG</button><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-visual\" aria-label=\"Close\">✕</button></div></div><div id=\"wb-visual-modal-body\" class=\"wb-sheet-body wb-visual-modal-body\"></div></dialog>",
     );
 }
