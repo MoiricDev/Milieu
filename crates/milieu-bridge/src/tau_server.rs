@@ -8,7 +8,7 @@ use hexcore_protocol::{RequestOp, ResponseResult};
 use milieu_core::{
     BoundedJsonlReader, DEFAULT_MAX_REQUEST_BYTES, TauQueryKind, TranslatedTauRequest,
     encode_tau_error, encode_tau_messages_snapshot, encode_tau_ok, parse_tau_request,
-    translate_hexcore_event_to_tau, translate_tau_request,
+    translate_tau_request,
 };
 use serde::Serialize;
 use smol::Async;
@@ -206,12 +206,9 @@ pub(crate) async fn serve_tau_stream_inner(
                 return Err(BridgeError::Io(format!("Tau stream read failed: {err}")));
             }
             LoopWake::PollTick => {
-                let events = bridge.poll_once(64, Some(10)).await?;
-                for ev in events {
-                    let frames = translate_hexcore_event_to_tau(&ev, bridge.projection());
-                    if !frames.is_empty() {
-                        write_tau_lines(&mut async_stream, &frames).await?;
-                    }
+                let frames = bridge.poll_tau_frames(64, Some(10)).await?;
+                if !frames.is_empty() {
+                    write_tau_lines(&mut async_stream, &frames).await?;
                 }
             }
         }

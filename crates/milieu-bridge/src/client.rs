@@ -5,8 +5,8 @@ use std::os::unix::net::UnixStream as StdUnixStream;
 use std::path::PathBuf;
 
 use hexcore_protocol::{
-    ApprovalScope, Lane, RequestOp, ResponseBody, ResponseResult, SequencedEvent, Submission,
-    SubmissionKind, WireErrorKind, confirm_prompt_digest_hex,
+    ApprovalScope, Lane, RequestOp, ResponseResult, Submission, SubmissionKind,
+    confirm_prompt_digest_hex,
 };
 use milieu_core::{
     BoundedJsonlReader, DEFAULT_MAX_DECODED_BYTES, StreamProjection, classify_tool_scope,
@@ -15,12 +15,9 @@ use smol::Async;
 
 use crate::error::BridgeError;
 use crate::path::validate_sun_path;
-use crate::state_store::{CursorState, XdgStateStore};
+use crate::state_store::XdgStateStore;
 use crate::tau_server::{handle_tau_line_inner, serve_tau_stream_inner};
-use crate::transport::{connect_uds_async, format_wire_error, open_state_store};
-
-const MAX_POLL_BATCH: u32 = 256;
-const MAX_POLL_WAIT_MS: u64 = 25_000;
+use crate::transport::{connect_uds_async, open_state_store};
 
 /// Configuration for connecting [`HexCoreBridge`] to a HexCore daemon UDS socket.
 #[derive(Debug, Clone)]
@@ -115,56 +112,8 @@ impl HexCoreBridge {
         &mut self,
         max_batch: u32,
         wait_ms: Option<u64>,
-    ) -> Result<Vec<SequencedEvent>, BridgeError> {
-        let clamped_batch = max_batch.clamp(1, MAX_POLL_BATCH);
-        let clamped_wait = wait_ms.map(|ms| ms.min(MAX_POLL_WAIT_MS));
-
-        for attempt in 0..2u8 {
-            let op = RequestOp::PollDeltas {
-                work_item_id: self.active_work_item_id,
-                since_seq: self.projection.head_seq(),
-                stream_epoch: self.stream_epoch.clone(),
-                max_batch: clamped_batch,
-                wait_ms: clamped_wait,
-            };
-            match self.send_op_raw(op).await {
-                Ok(ResponseBody::Ok(ResponseResult::PollDeltasEvents { events, .. })) => {
-                    return self.apply_polled_events(events);
-                }
-                Ok(ResponseBody::Ok(ResponseResult::PollDeltasSnapshotRequired { .. })) => {
-                    self.sync_snapshot().await?;
-                    if attempt == 0 {
-                        continue;
-                    }
-                    return Ok(Vec::new());
-                }
-                Ok(ResponseBody::Ok(other)) => {
-                    return Err(BridgeError::Protocol(format!(
-                        "unexpected poll_deltas response: {other:?}"
-                    )));
-                }
-                Ok(ResponseBody::Err(wire_err)) => {
-                    if matches!(
-                        wire_err.kind,
-                        WireErrorKind::StreamEpochChanged { .. }
-                            | WireErrorKind::InvalidCursor { .. }
-                    ) && attempt == 0
-                    {
-                        self.sync_snapshot().await?;
-                        continue;
-                    }
-                    return Err(BridgeError::Protocol(format_wire_error(&wire_err)));
-                }
-                Err(BridgeError::Io(detail)) if attempt == 0 => {
-                    if self.reconnect_with_backoff().await.is_err() {
-                        return Err(BridgeError::Io(detail));
-                    }
-                    continue;
-                }
-                Err(err) => return Err(err),
-            }
-        }
-        Ok(Vec::new())
+    ) -> Result<Vec<hexcore_protocol::SequencedEvent>, BridgeError> {
+        self.poll_once_inner(max_batch, wait_ms, None).await
     }
 
     /// Submits a typed HexCore `SubmissionKind` for `active_work_item_id`.
@@ -275,45 +224,5 @@ impl HexCoreBridge {
         let id = self.next_req_id;
         self.next_req_id = self.next_req_id.saturating_add(1);
         id
-    }
-
-    fn apply_polled_events(
-        &mut self,
-        events: Vec<SequencedEvent>,
-    ) -> Result<Vec<SequencedEvent>, BridgeError> {
-        let mut applied = Vec::new();
-        for ev in events {
-            let outcome = self
-                .projection
-                .apply_event(&ev)
-                .map_err(|err| BridgeError::Protocol(err.to_string()))?;
-            if !matches!(
-                outcome,
-                milieu_core::ProjectionStepOutcome::IgnoredDuplicate { .. }
-            ) {
-                if let Some(epoch) = self.projection.stream_epoch() {
-                    self.stream_epoch = epoch.to_owned();
-                }
-                if let Some(wid) = self.projection.active_work_item_id() {
-                    self.active_work_item_id = wid;
-                }
-                applied.push(ev);
-            }
-        }
-        if !applied.is_empty() {
-            self.persist_cursor()?;
-        }
-        Ok(applied)
-    }
-
-    fn persist_cursor(&self) -> Result<(), BridgeError> {
-        let Some(store) = &self.state_store else {
-            return Ok(());
-        };
-        store.save_cursor(&CursorState {
-            work_item_id: self.active_work_item_id,
-            stream_epoch: self.stream_epoch.clone(),
-            after_seq: self.projection.head_seq(),
-        })
     }
 }

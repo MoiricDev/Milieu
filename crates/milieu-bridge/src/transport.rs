@@ -6,15 +6,22 @@ use std::time::Duration;
 
 use hexcore_protocol::{
     MAX_REQUEST_LINE_BYTES, PROTOCOL_MAJOR, PROTOCOL_MINOR, RequestEnvelope, RequestOp,
-    ResponseBody, ResponseEnvelope, ResponseResult, WireError, decode_response, encode_request,
+    ResponseBody, ResponseEnvelope, ResponseResult, SequencedEvent, WireError, WireErrorKind,
+    decode_response, encode_request,
 };
-use milieu_core::{BoundedJsonlReader, DEFAULT_MAX_DECODED_BYTES};
+use milieu_core::{
+    BoundedJsonlReader, DEFAULT_MAX_DECODED_BYTES, encode_tau_messages_snapshot,
+    translate_hexcore_event_to_tau,
+};
 use smol::Async;
 use smol::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::client::HexCoreBridge;
 use crate::error::BridgeError;
-use crate::state_store::XdgStateStore;
+use crate::state_store::{CursorState, XdgStateStore};
+
+const MAX_POLL_BATCH: u32 = 256;
+const MAX_POLL_WAIT_MS: u64 = 25_000;
 
 pub(crate) async fn connect_uds_async(path: &Path) -> Result<Async<StdUnixStream>, BridgeError> {
     let std_stream = StdUnixStream::connect(path)
@@ -45,6 +52,128 @@ pub(crate) fn format_wire_error(err: &WireError) -> String {
 }
 
 impl HexCoreBridge {
+    pub(crate) async fn poll_tau_frames(
+        &mut self,
+        max_batch: u32,
+        wait_ms: Option<u64>,
+    ) -> Result<Vec<String>, BridgeError> {
+        let mut frames = Vec::new();
+        let _events = self
+            .poll_once_inner(max_batch, wait_ms, Some(&mut frames))
+            .await?;
+        Ok(frames)
+    }
+
+    pub(crate) async fn poll_once_inner(
+        &mut self,
+        max_batch: u32,
+        wait_ms: Option<u64>,
+        mut tau_out: Option<&mut Vec<String>>,
+    ) -> Result<Vec<SequencedEvent>, BridgeError> {
+        let clamped_batch = max_batch.clamp(1, MAX_POLL_BATCH);
+        let clamped_wait = wait_ms.map(|ms| ms.min(MAX_POLL_WAIT_MS));
+
+        for attempt in 0..2u8 {
+            let op = RequestOp::PollDeltas {
+                work_item_id: self.active_work_item_id,
+                since_seq: self.projection.head_seq(),
+                stream_epoch: self.stream_epoch.clone(),
+                max_batch: clamped_batch,
+                wait_ms: clamped_wait,
+            };
+            match self.send_op_raw(op).await {
+                Ok(ResponseBody::Ok(ResponseResult::PollDeltasEvents { events, .. })) => {
+                    return self.apply_polled_events(events, tau_out);
+                }
+                Ok(ResponseBody::Ok(ResponseResult::PollDeltasSnapshotRequired { .. })) => {
+                    self.sync_snapshot().await?;
+                    if let Some(frames) = tau_out.as_deref_mut() {
+                        frames.push(encode_tau_messages_snapshot(&self.projection));
+                    }
+                    if attempt == 0 {
+                        continue;
+                    }
+                    return Ok(Vec::new());
+                }
+                Ok(ResponseBody::Ok(other)) => {
+                    return Err(BridgeError::Protocol(format!(
+                        "unexpected poll_deltas response: {other:?}"
+                    )));
+                }
+                Ok(ResponseBody::Err(wire_err)) => {
+                    if matches!(
+                        wire_err.kind,
+                        WireErrorKind::StreamEpochChanged { .. }
+                            | WireErrorKind::InvalidCursor { .. }
+                    ) && attempt == 0
+                    {
+                        self.sync_snapshot().await?;
+                        if let Some(frames) = tau_out.as_deref_mut() {
+                            frames.push(encode_tau_messages_snapshot(&self.projection));
+                        }
+                        continue;
+                    }
+                    return Err(BridgeError::Protocol(format_wire_error(&wire_err)));
+                }
+                Err(BridgeError::Io(detail)) if attempt == 0 => {
+                    if self.reconnect_with_backoff().await.is_err() {
+                        return Err(BridgeError::Io(detail));
+                    }
+                    if let Some(frames) = tau_out.as_deref_mut() {
+                        frames.push(encode_tau_messages_snapshot(&self.projection));
+                    }
+                    continue;
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        Ok(Vec::new())
+    }
+
+    fn apply_polled_events(
+        &mut self,
+        events: Vec<SequencedEvent>,
+        mut tau_out: Option<&mut Vec<String>>,
+    ) -> Result<Vec<SequencedEvent>, BridgeError> {
+        let mut applied = Vec::new();
+        for ev in events {
+            let outcome = self
+                .projection
+                .apply_event(&ev)
+                .map_err(|err| BridgeError::Protocol(err.to_string()))?;
+            if !matches!(
+                outcome,
+                milieu_core::ProjectionStepOutcome::IgnoredDuplicate { .. }
+            ) {
+                if let Some(epoch) = self.projection.stream_epoch() {
+                    self.stream_epoch = epoch.to_owned();
+                }
+                if let Some(wid) = self.projection.active_work_item_id() {
+                    self.active_work_item_id = wid;
+                }
+                if let Some(frames) = tau_out.as_deref_mut() {
+                    frames.extend(translate_hexcore_event_to_tau(&ev, &self.projection));
+                }
+                applied.push(ev);
+            }
+        }
+        if !applied.is_empty() {
+            self.persist_cursor()?;
+        }
+        Ok(applied)
+    }
+
+    pub(crate) fn persist_cursor(&self) -> Result<(), BridgeError> {
+        let Some(store) = &self.state_store else {
+            return Ok(());
+        };
+        store.save_cursor(&CursorState {
+            work_item_id: self.active_work_item_id,
+            stream_epoch: self.stream_epoch.clone(),
+            after_seq: self.projection.head_seq(),
+        })
+    }
+
     pub(crate) async fn handshake_and_sync(&mut self) -> Result<(), BridgeError> {
         let resp = self
             .send_op(RequestOp::Hello {
