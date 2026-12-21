@@ -489,7 +489,7 @@ fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
     assert_eq!(swj["ok"], true);
     assert_eq!(swj["work_item_id"], "1");
 
-    // Both Home and Session HTML expose global error banner, Settings dialog, controls, and ?v=9.
+    // Both Home and Session HTML expose global error banner, Settings dialog, controls, and ?v=10.
     for path in ["/", "/?work_item_id=1"] {
         let resp = send_http(
             addr,
@@ -501,7 +501,8 @@ fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
         let html = resp.body_str();
         for needle in [
             "id=\"wb-error-banner\"",
-            "class=\"btn-ghost meta mono wb-desktop-only\" data-open-dialog=\"dlg-settings\"",
+            "class=\"btn-ghost meta mono wb-tablet-only\" data-open-dialog=\"dlg-settings\"",
+            "class=\"btn-ghost meta mono wb-tablet-only\" data-open-dialog=\"dlg-inspector\"",
             "id=\"dlg-settings\"",
             "data-setting=\"model\"",
             "data-setting=\"reasoning\"",
@@ -510,10 +511,15 @@ fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
             "data-theme-set=\"warm-light\"",
             "data-compact-zone2",
             "data-undo-turn",
-            "?v=9",
+            "/theme.js?v=10",
+            "?v=10",
         ] {
             assert!(html.contains(needle), "{path} missing `{needle}`");
         }
+        assert!(
+            !html.contains("/pocket.js"),
+            "{path} must not reference purged /pocket.js"
+        );
         let dlg_settings = html
             .split("id=\"dlg-settings\"")
             .nth(1)
@@ -546,16 +552,18 @@ fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
 
     let sw = include_str!("../assets/sw.js");
     assert!(
-        !sw.contains("milieu-workbench-v4")
-            && !sw.contains("milieu-workbench-v5")
-            && !sw.contains("milieu-workbench-v6")
-            && !sw.contains("milieu-workbench-v7")
-            && !sw.contains("milieu-workbench-v8"),
-        "sw.js cache version must be bumped past milieu-workbench-v8"
+        sw.contains("milieu-workbench-v10"),
+        "sw.js cache version must be milieu-workbench-v10"
     );
     assert!(
-        sw.contains("/ui_machine.js"),
-        "sw.js must cache /ui_machine.js"
+        sw.contains("/ui_machine.js")
+            && sw.contains("/theme.js")
+            && sw.contains("ignoreSearch: true"),
+        "sw.js must cache /ui_machine.js + /theme.js and match with ignoreSearch: true"
+    );
+    assert!(
+        !sw.contains("/pocket.js") && !sw.contains("'/pocket'"),
+        "sw.js must not reference purged /pocket routes"
     );
 }
 

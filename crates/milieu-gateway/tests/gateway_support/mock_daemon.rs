@@ -152,25 +152,43 @@ pub(super) fn handle_client(
                     }
                 }
                 RequestOp::PollDeltas {
+                    work_item_id,
                     since_seq,
                     max_batch,
                     ..
                 } => {
-                    let head = st.events.last().map_or(0, |e| e.seq);
-                    let cap = (max_batch as usize).clamp(1, 256);
-                    let events = st
-                        .events
+                    let active_wid = st
+                        .sessions
                         .iter()
-                        .filter(|e| e.seq > since_seq)
-                        .take(cap)
-                        .cloned()
-                        .collect();
-                    ResponseEnvelope {
-                        id: Some(req.id),
-                        body: ResponseBody::Ok(ResponseResult::PollDeltasEvents {
-                            head_seq: head,
-                            events,
-                        }),
+                        .find(|s| s.active)
+                        .map_or(1, |s| s.work_item_id);
+                    if work_item_id != active_wid {
+                        ResponseEnvelope {
+                            id: Some(req.id),
+                            body: ResponseBody::Err(WireError {
+                                detail: Some(String::from("work_item is not active")),
+                                kind: WireErrorKind::InactiveWorkItem {
+                                    active_work_item_id: active_wid,
+                                },
+                            }),
+                        }
+                    } else {
+                        let head = st.events.last().map_or(0, |e| e.seq);
+                        let cap = (max_batch as usize).clamp(1, 256);
+                        let events = st
+                            .events
+                            .iter()
+                            .filter(|e| e.seq > since_seq)
+                            .take(cap)
+                            .cloned()
+                            .collect();
+                        ResponseEnvelope {
+                            id: Some(req.id),
+                            body: ResponseBody::Ok(ResponseResult::PollDeltasEvents {
+                                head_seq: head,
+                                events,
+                            }),
+                        }
                     }
                 }
                 RequestOp::Submit { submission } => match submission.kind {
@@ -243,24 +261,31 @@ pub(super) fn handle_client(
                     SubmissionKind::Control {
                         command: ControlCommand::SessionNew { name },
                     } => {
-                        let new_id = st.next_wid;
-                        st.next_wid += 1;
-                        for s in &mut st.sessions {
-                            s.active = false;
+                        let clean = sanitize_slug(&name);
+                        if let Some(pos) = st.sessions.iter().position(|s| s.name == clean) {
+                            for (idx, s) in st.sessions.iter_mut().enumerate() {
+                                s.active = idx == pos;
+                            }
+                        } else {
+                            let new_id = st.next_wid;
+                            st.next_wid += 1;
+                            for s in &mut st.sessions {
+                                s.active = false;
+                            }
+                            st.sessions.insert(
+                                0,
+                                SessionInfo {
+                                    work_item_id: new_id,
+                                    name: clean,
+                                    model_id: String::from("model-alpha"),
+                                    active: true,
+                                    turn_status: TurnLifecycleStatus::Idle,
+                                    created_ms: 1_700_000_000_000,
+                                    last_activity_ms: 1_700_000_000_000,
+                                    parked_seq: None,
+                                },
+                            );
                         }
-                        st.sessions.insert(
-                            0,
-                            SessionInfo {
-                                work_item_id: new_id,
-                                name,
-                                model_id: String::from("model-alpha"),
-                                active: true,
-                                turn_status: TurnLifecycleStatus::Idle,
-                                created_ms: 1_700_000_000_000,
-                                last_activity_ms: 1_700_000_000_000,
-                                parked_seq: None,
-                            },
-                        );
                         accepted_seq += 1;
                         ResponseEnvelope {
                             id: Some(req.id),
@@ -315,5 +340,24 @@ pub(super) fn handle_client(
         if writeln!(stream, "{wire}").is_err() || stream.flush().is_err() {
             break;
         }
+    }
+}
+
+fn sanitize_slug(raw: &str) -> String {
+    let slug: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(48)
+        .collect();
+    if slug.is_empty() {
+        String::from("session")
+    } else {
+        slug
     }
 }

@@ -135,7 +135,7 @@ fn host_origin_allowlists_csp_headers_and_zero_passkey_surface() {
     assert_eq!(root_resp.header("Referrer-Policy"), Some("same-origin"));
     assert_eq!(root_resp.header("Cache-Control"), Some("no-store"));
 
-    for path in ["/", "/pocket", "/app.js", "/pocket.js"] {
+    for path in ["/", "/app.js", "/ui_machine.js", "/theme.js"] {
         let r = send_http(
             addr,
             &format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"),
@@ -150,6 +150,15 @@ fn host_origin_allowlists_csp_headers_and_zero_passkey_surface() {
         ] {
             assert!(!body.contains(forbidden), "{path} leaked `{forbidden}`");
         }
+    }
+
+    // Purged legacy Pocket Deck routes MUST return 404.
+    for gone in ["/pocket", "/pocket.js"] {
+        let r = send_http(
+            addr,
+            &format!("GET {gone} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"),
+        );
+        assert_eq!(r.status, 404, "legacy route {gone} must be purged");
     }
 
     // Legacy passkey/device HTTP endpoints MUST NOT exist.
@@ -320,6 +329,11 @@ fn single_use_ticket_expiry_restart_replay_and_device_revocation() {
     let t_pre_restart = mint_pair_via_control(&ctrl_sock, None).unwrap();
     let devices_before = list_devices_via_control(&ctrl_sock).unwrap();
     assert_eq!(devices_before.len(), 1);
+    assert!(
+        devices_before[0].label.starts_with("Milieu Device #"),
+        "default device label must use Milieu branding, got `{}`",
+        devices_before[0].label
+    );
     let subject = devices_before[0].subject.clone();
 
     gw1.shutdown();
