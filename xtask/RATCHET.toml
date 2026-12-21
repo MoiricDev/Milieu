@@ -1,0 +1,7 @@
+# Architectural sprawl and error-masking ratchet.
+# Tighten these ceilings whenever files shrink; raising a ceiling requires explicit review.
+
+[global]
+new_file_max_lines = 350
+ports_file_max_lines = 200
+forbidden_inner_masks = ["let _ =", ".unwrap_or_default()", ".unwrap_or(0)", ".ok();"]

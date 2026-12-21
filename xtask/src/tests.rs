@@ -1,0 +1,209 @@
+//! Negative-probe unit tests verifying `xtask` guardrails fire on concrete bypasses.
+
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::checks::contains_std_import;
+use crate::manifest::parse_normal_deps_toml;
+use crate::policy::check_repo_hygiene;
+use crate::ratchet::contains_drop_call_mask;
+use crate::scan::{scrub_comments_and_strings, strip_cfg_test_items};
+use crate::should_fail;
+use crate::trust::check_trust_boundary;
+use crate::util::CheckStatus;
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+struct TempDirGuard {
+    path: PathBuf,
+}
+
+impl TempDirGuard {
+    fn create(prefix: &str) -> Self {
+        let base = env::var_os("RUNNER_TEMP")
+            .or_else(|| env::var_os("CARGO_TARGET_DIR"))
+            .map(PathBuf::from)
+            .unwrap_or_else(env::temp_dir);
+        let id = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = base.join(format!("{prefix}-{}-{id}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).expect("create test temp dir");
+        Self { path }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+#[test]
+fn normal_dep_parser_catches_target_tables_subtables_and_package_aliases() {
+    let manifest = r#"
+[package]
+name = "demo-kernel"
+
+[dependencies]
+plain = "0.1"
+aliased = { package = "tokio", version = "1" }
+dotted.package = "reqwest"
+
+[dependencies.sub_alias]
+package = "ureq"
+version = "3"
+
+[target.'cfg(unix)'.dependencies]
+nix_hidden = { package = "nix", version = "0.29" }
+
+[target.'cfg(unix)'.dependencies.libc]
+version = "0.2"
+
+[dev-dependencies]
+fake-only = { path = "../../adapters/fake" }
+"#;
+    let deps = parse_normal_deps_toml(manifest);
+    for expected in ["plain", "tokio", "reqwest", "ureq", "nix", "libc"] {
+        assert!(
+            deps.iter().any(|d| d == expected),
+            "expected `{expected}` in {deps:?}"
+        );
+    }
+    assert!(
+        !deps.iter().any(|d| d == "fake-only"),
+        "dev-dependencies must stay excluded: {deps:?}"
+    );
+}
+
+#[test]
+fn cfg_test_stripper_retains_cfg_any_production_code_and_trailing_items() {
+    let src = r#"
+// std::fs and let _ = in comments must be ignored
+pub const NOTE: &str = "std::fs and .ok(); in strings must be ignored";
+
+#[cfg(test)]
+mod unit_tests {
+    pub fn ok_in_test() {
+        let _ = std::fs::read("x");
+    }
+}
+
+#[cfg(all(target_os = "linux", test))]
+mod linux_tests {
+    pub fn ignored() { let _ = 1; }
+}
+
+#[cfg(any(kani, test))]
+fn verification_only() {
+    let _ = 2;
+}
+
+#[cfg(any(unix, test))]
+pub fn smuggled_prod() {
+    let _ = std::fs::read("secret");
+}
+
+pub fn trailing_prod_after_tests() {
+    let _ = 42;
+}
+"#;
+    let scrubbed = scrub_comments_and_strings(src);
+    let non_test = strip_cfg_test_items(&scrubbed);
+
+    assert!(non_test.contains("smuggled_prod"));
+    assert!(non_test.contains("trailing_prod_after_tests"));
+    assert!(contains_std_import(&non_test));
+    assert!(!non_test.contains("ok_in_test"));
+    assert!(!non_test.contains("linux_tests"));
+    assert!(!non_test.contains("verification_only"));
+}
+
+#[test]
+fn drop_call_mask_rejects_fallible_calls_but_allows_raii_guard_drop() {
+    let allowed = scrub_comments_and_strings(
+        r#"
+pub fn release_lock(guard: Guard) {
+    // drop(foo()) in a comment does not count
+    drop(guard);
+}
+"#,
+    );
+    assert!(!contains_drop_call_mask(&allowed));
+
+    let masked = scrub_comments_and_strings("pub fn hide() { drop(send_frame()); }\n");
+    assert!(contains_drop_call_mask(&masked));
+
+    let qualified = scrub_comments_and_strings("pub fn hide2() { core::mem::drop(tx.send(1)); }\n");
+    assert!(contains_drop_call_mask(&qualified));
+}
+
+#[test]
+fn std_import_scanner_catches_extern_crate_and_use_std_only_outside_strings() {
+    let clean = scrub_comments_and_strings(
+        "pub fn ok<'a>(s: &'a str) -> &'a str { let _c = 'x'; \"extern crate std;\" }\n",
+    );
+    assert!(!contains_std_import(&clean));
+
+    assert!(contains_std_import(&scrub_comments_and_strings(
+        "extern crate std;\n"
+    )));
+    assert!(contains_std_import(&scrub_comments_and_strings(
+        "use std;\n"
+    )));
+    assert!(contains_std_import(&scrub_comments_and_strings(
+        "fn f() { let _ = std::env::args(); }\n"
+    )));
+}
+
+#[test]
+fn repo_hygiene_rejects_missing_overflow_checks_and_scripts() {
+    let tmp = TempDirGuard::create("moiric-hygiene");
+    fs::write(tmp.path().join("AGENTS.md"), "# Agents\n").unwrap();
+    fs::write(tmp.path().join("CLAUDE.md"), "@AGENTS.md\n").unwrap();
+    fs::write(
+        tmp.path().join("Cargo.toml"),
+        "[profile.release]\noverflow-checks = true\n",
+    )
+    .unwrap();
+    assert_eq!(check_repo_hygiene(tmp.path()).status, CheckStatus::Passed);
+
+    fs::write(tmp.path().join("Cargo.toml"), "[profile.release]\n").unwrap();
+    assert_eq!(check_repo_hygiene(tmp.path()).status, CheckStatus::Failed);
+
+    fs::write(
+        tmp.path().join("Cargo.toml"),
+        "[profile.release]\noverflow-checks = true\n",
+    )
+    .unwrap();
+    fs::write(tmp.path().join("helper.sh"), "#!/bin/sh\n").unwrap();
+    assert_eq!(check_repo_hygiene(tmp.path()).status, CheckStatus::Failed);
+}
+
+#[test]
+fn unresolved_base_ref_fails_closed() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("workspace root")
+        .to_path_buf();
+    let res = check_trust_boundary(&root, "refs/heads/definitely-nonexistent-base-ref");
+    assert_eq!(res.status, CheckStatus::Failed);
+}
+
+#[test]
+fn five_state_exit_semantics_fail_closed_in_ci() {
+    assert!(!should_fail(CheckStatus::Passed, false));
+    assert!(!should_fail(CheckStatus::Passed, true));
+    assert!(!should_fail(CheckStatus::Skipped, true));
+    assert!(!should_fail(CheckStatus::NotRun, false));
+    assert!(should_fail(CheckStatus::NotRun, true));
+    assert!(should_fail(CheckStatus::Inconclusive, false));
+    assert!(should_fail(CheckStatus::Inconclusive, true));
+    assert!(should_fail(CheckStatus::Failed, false));
+    assert!(should_fail(CheckStatus::Failed, true));
+}

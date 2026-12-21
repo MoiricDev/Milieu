@@ -1,0 +1,33 @@
+name: Epic
+description: Track a multi-issue architectural phase across repository boundaries.
+title: "[Epic] "
+labels: ["epic"]
+body:
+  - type: textarea
+    id: objective
+    attributes:
+      label: Objective and Scope
+      description: State the capability and why it belongs in this repository.
+    validations:
+      required: true
+  - type: textarea
+    id: layers
+    attributes:
+      label: Hexagonal Layer(s) and Crate Boundaries
+      description: Identify touched layers (kernel, ports, app, adapters, cli).
+    validations:
+      required: true
+  - type: textarea
+    id: invariants
+    attributes:
+      label: Architectural Invariants
+      description: List mechanical invariants and failure conditions enforced by this epic.
+    validations:
+      required: true
+  - type: textarea
+    id: exit_criteria
+    attributes:
+      label: Exit Criteria and Verification Evidence
+      description: Concrete artifacts, checks, or negative probes required before closing.
+    validations:
+      required: true

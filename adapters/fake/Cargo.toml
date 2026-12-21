@@ -1,0 +1,13 @@
+[package]
+name = "skeleton-adapter-fake"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+skeleton-kernel.workspace = true
+skeleton-ports.workspace = true
+
+[lints]
+workspace = true

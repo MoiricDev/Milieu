@@ -1,0 +1,8 @@
+# <type>(<scope>): <imperative summary>
+#
+# Explain the mechanism changed and the failure mode it addresses.
+#
+# Two-room commits touching protected paths MUST include exactly one trailer
+# and must not also touch implementation paths:
+# Trust-Boundary: specification
+# Trust-Boundary: verifier

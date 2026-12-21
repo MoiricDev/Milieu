@@ -1,0 +1,14 @@
+[package]
+name = "skeleton-cli"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+skeleton-kernel.workspace = true
+skeleton-app.workspace = true
+skeleton-adapter-fake.workspace = true
+
+[lints]
+workspace = true

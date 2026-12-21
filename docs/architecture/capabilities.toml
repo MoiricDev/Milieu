@@ -1,0 +1,11 @@
+# Single-owner capability registry.
+# Every active entry binds one canonical symbol to its owning crate, Rust api_surface,
+# and honest cli_command.
+
+[capabilities.bounded-counter-machine]
+owner = "skeleton-kernel::step_machine"
+layer = "kernel"
+status = "active"
+api_surface = "skeleton_app::run_sequence"
+cli_command = "skeleton-cli"
+consumers = ["skeleton-ports", "skeleton-app", "skeleton-cli", "skeleton-adapter-fake"]

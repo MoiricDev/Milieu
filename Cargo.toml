@@ -1,0 +1,36 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/skeleton-kernel",
+    "crates/skeleton-ports",
+    "crates/skeleton-app",
+    "adapters/fake",
+    "crates/skeleton-cli",
+    "xtask",
+]
+default-members = [
+    "crates/skeleton-kernel",
+    "crates/skeleton-ports",
+    "crates/skeleton-app",
+    "adapters/fake",
+    "crates/skeleton-cli",
+]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.100.1"
+license = "Apache-2.0"
+version = "0.1.0"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.dependencies]
+skeleton-kernel = { path = "crates/skeleton-kernel" }
+skeleton-ports = { path = "crates/skeleton-ports" }
+skeleton-app = { path = "crates/skeleton-app" }
+skeleton-adapter-fake = { path = "adapters/fake" }
+
+[profile.release]
+# Keep arithmetic overflow trapping in release builds (learned from Rattle/AnTT).
+overflow-checks = true

@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "develop", "release/**"]
+  pull_request:
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+    branches: ["main", "develop", "release/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: ci
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Rust 1.100.1 toolchain
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt, clippy
+
+      # Optional: if this repository consumes a private MoiricDev foundation crate
+      # (for example `signet-kernel`), add a read-only deploy key secret and uncomment
+      # this step in EVERY workflow and job that invokes Cargo (`ci.yml`, `verify.yml`,
+      # `release.yml`):
+      # - name: Configure private foundation deploy key
+      #   env:
+      #     FOUNDATION_DEPLOY_KEY: ${{ secrets.SIGNET_DEPLOY_KEY }}
+      #   run: |
+      #     set -euo pipefail
+      #     test -n "$FOUNDATION_DEPLOY_KEY" || { echo "missing SIGNET_DEPLOY_KEY secret" >&2; exit 1; }
+      #     mkdir -p "$HOME/.ssh"
+      #     chmod 700 "$HOME/.ssh"
+      #     printf '%s\n' "$FOUNDATION_DEPLOY_KEY" > "$HOME/.ssh/foundation_ro"
+      #     chmod 600 "$HOME/.ssh/foundation_ro"
+      #     ssh-keyscan -t ed25519 github.com >> "$HOME/.ssh/known_hosts"
+      #     echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
+      #     echo "GIT_SSH_COMMAND=ssh -i $HOME/.ssh/foundation_ro -o IdentitiesOnly=yes" >> "$GITHUB_ENV"
+
+      # Optional: for larger workspaces, add `Swatinem/rust-cache` ONLY on read-only check
+      # jobs with `save-if: ${{ github.event_name == 'push' }}` and an inline
+      # `zizmor: ignore[cache-poisoning]` rationale. Keep `release.yml` uncached.
+
+      - name: Install SHA-256 verified zizmor and actionlint
+        env:
+          ZIZMOR_VERSION: "v1.33.1"
+          ZIZMOR_SHA256: "3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43"
+          ACTIONLINT_VERSION: "1.7.12"
+          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+        run: |
+          set -euo pipefail
+          STAGE="$RUNNER_TEMP/wf-linters"
+          mkdir -p "$HOME/.local/bin" "$STAGE"
+          curl -fsSL -o "$STAGE/zizmor.tar.gz" \
+            "https://github.com/zizmorcore/zizmor/releases/download/${ZIZMOR_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${ZIZMOR_SHA256}  $STAGE/zizmor.tar.gz" | sha256sum -c -
+          tar -xzf "$STAGE/zizmor.tar.gz" -C "$STAGE"
+          install -m 0755 "$STAGE/zizmor" "$HOME/.local/bin/zizmor"
+          curl -fsSL -o "$STAGE/actionlint.tar.gz" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  $STAGE/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "$STAGE/actionlint.tar.gz" -C "$STAGE"
+          install -m 0755 "$STAGE/actionlint" "$HOME/.local/bin/actionlint"
+          rm -rf "$STAGE"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Run offline xtask verification
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          ZERO_SHA="0000000000000000000000000000000000000000"
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
+            BASE_REF="$PR_BASE_SHA"
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "$ZERO_SHA" ] && git rev-parse --verify "$PUSH_BEFORE_SHA" >/dev/null 2>&1; then
+            BASE_REF="$PUSH_BEFORE_SHA"
+          elif git rev-parse --verify origin/develop >/dev/null 2>&1 && [ "$(git rev-parse origin/develop)" != "$(git rev-parse HEAD)" ]; then
+            BASE_REF="origin/develop"
+          elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+            BASE_REF="HEAD~1"
+          else
+            BASE_REF="HEAD"
+          fi
+          cargo run --locked -p xtask -- verify --base "$BASE_REF"
