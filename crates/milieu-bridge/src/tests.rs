@@ -1,11 +1,8 @@
-//! Unit tests for `milieu-bridge` (`resolve_park` guards, `serve_tau_stream`, batch retract order).
-
-#[path = "tests_tau.rs"]
-mod tests_tau;
+//! Unit tests for `milieu-bridge` (`resolve_park` guards, typed queries, socket path policy).
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -187,7 +184,7 @@ fn spawn_parked_daemon(
 }
 
 #[test]
-fn resolve_park_validates_digest_and_tool_scope_and_serves_tau_pair() {
+fn resolve_park_validates_digest_and_tool_scope_and_queries_typed() {
     let dir = test_root("ut");
     let sock_bad = dir.join("bad_digest.sock");
     let (stop1, h1) = spawn_parked_daemon(sock_bad.clone(), "edit_file", true);
@@ -237,23 +234,13 @@ fn resolve_park_validates_digest_and_tool_scope_and_serves_tau_pair() {
             BridgeError::NoParkedTurn
         );
 
-        let (tau_client, tau_server) = UnixStream::pair().expect("pair");
-        let client_thread = thread::spawn(move || {
-            let mut writer = tau_client.try_clone().expect("clone");
-            let mut reader = BufReader::new(tau_client);
-            writeln!(writer, r#"{{"type":"list_sessions"}}"#).unwrap();
-            writeln!(writer, r#"{{"type":"list_models"}}"#).unwrap();
-            writer.flush().unwrap();
-            drop(writer);
-            let (mut l1, mut l2) = (String::new(), String::new());
-            reader.read_line(&mut l1).unwrap();
-            reader.read_line(&mut l2).unwrap();
-            (l1, l2)
-        });
-        bridge.serve_tau_stream(tau_server).await.expect("serve");
-        let (l1, l2) = client_thread.join().unwrap();
-        assert!(l1.contains(r#""type":"sessions""#), "{l1}");
-        assert!(l2.contains(r#""type":"models""#), "{l2}");
+        let sessions = bridge.list_sessions().await.expect("list_sessions");
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].name, "default");
+
+        let (models, active_model) = bridge.list_models().await.expect("list_models");
+        assert_eq!(models.len(), 1);
+        assert_eq!(active_model, "fake-model");
     });
     stop2.store(true, Ordering::Release);
     if let Err(_e) = h2.join() {}

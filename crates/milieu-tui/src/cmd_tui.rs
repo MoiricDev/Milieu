@@ -91,7 +91,7 @@ pub(crate) fn run_tui(args: &[String]) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
 
     let mut app = MilieuApp::new();
-    app.attach_bridge(handle).map_err(|e| e.to_string())?;
+    app.attach_bridge(handle);
     if let Some(items) = initial_items {
         app.set_work_items(items);
     }

@@ -14,9 +14,7 @@ name = "milieu"
 path = "src/main.rs"
 
 [dependencies]
-base64.workspace = true
 crossterm.workspace = true
-futures.workspace = true
 hexcore-protocol.workspace = true
 milieu-bridge.workspace = true
 milieu-core.workspace = true
@@ -24,11 +22,9 @@ milieu-gateway.workspace = true
 nix.workspace = true
 pulldown-cmark.workspace = true
 ratatui.workspace = true
-ratatui-textarea.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 smol.workspace = true
-toml.workspace = true
 unicode-width.workspace = true
 
 [lints]

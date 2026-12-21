@@ -1,123 +1,145 @@
-//! Ratatui rendering for [`ApprovalOverlayState`] with scrollable diff pane.
+//! Flat hairline Ratatui rendering for [`ApprovalOverlayState`] (zero nested boxes).
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Clear, Paragraph, Wrap};
 
 use crate::approval::ApprovalOverlayState;
-use crate::upstream::theme::Theme;
+use crate::theme::TuiTheme;
 
-/// Renders the confirmation approval overlay centered over the active terminal frame.
+/// Renders the flat hairline approval view with scrollable line-numbered diff.
 pub fn render_approval_overlay(
     frame: &mut Frame<'_>,
     area: Rect,
     overlay: &ApprovalOverlayState,
-    theme: &Theme,
+    theme: &TuiTheme,
 ) {
-    let box_area = centered_rect(area, 92, 86);
-    frame.render_widget(Clear, box_area);
-
-    let border_style = if overlay.digest_verified {
-        theme.fg(theme.warning)
-    } else {
-        theme.fg(theme.error)
-    };
-    let block = Block::default()
-        .title(" Approval Required ")
-        .borders(Borders::ALL)
-        .border_style(border_style);
-    let inner = block.inner(box_area);
-    frame.render_widget(block, box_area);
+    if area.height < 4 || area.width < 20 {
+        return;
+    }
+    frame.render_widget(Clear, area);
+    let bg = theme.bg_canvas;
+    frame.render_widget(Paragraph::new("").style(theme.canvas()), area);
 
     let p = &overlay.prompt;
-    let mut meta_lines = vec![Line::from(vec![
-        Span::styled("Tool: ", theme.bold_fg(theme.accent)),
-        Span::styled(p.tool_name.clone(), theme.fg(theme.text)),
-        Span::styled("  Rule: ", theme.bold_fg(theme.accent)),
-        Span::styled(p.rule_id.clone(), theme.fg(theme.text)),
-        Span::styled(format!("  Seq: {}", p.seq), theme.fg(theme.muted)),
-    ])];
-    if let Some(exp) = p.expires_ms {
-        meta_lines.push(Line::from(vec![
-            Span::styled("Expires (ms): ", theme.bold_fg(theme.muted)),
-            Span::styled(exp.to_string(), theme.fg(theme.warning)),
-        ]));
-    }
-    if let Some(path) = &p.target_path {
-        meta_lines.push(Line::from(vec![
-            Span::styled("Target: ", theme.bold_fg(theme.accent)),
-            Span::styled(path.clone(), theme.fg(theme.text)),
-        ]));
-    }
-    if let Some(cmd) = &p.command_preview {
-        meta_lines.push(Line::from(vec![
-            Span::styled("Command: ", theme.bold_fg(theme.accent)),
-            Span::styled(cmd.clone(), theme.fg(theme.markdown_code_fg)),
-        ]));
-    }
-    meta_lines.push(Line::from(vec![
-        Span::styled("Prompt: ", theme.bold_fg(theme.text)),
-        Span::styled(p.confirm_prompt.clone(), theme.fg(theme.text)),
-    ]));
-    if let Some(warn) = &overlay.mismatch_warning {
-        meta_lines.push(Line::from(Span::styled(
-            warn.clone(),
-            Style::default()
-                .fg(theme.error.to_ratatui())
-                .add_modifier(Modifier::BOLD),
-        )));
-    } else {
-        meta_lines.push(Line::from(vec![
-            Span::styled("Digest: ", theme.bold_fg(theme.success)),
-            Span::styled(
-                format!("SHA-256 verified ({})", p.digest_hex),
-                theme.fg(theme.success),
-            ),
-        ]));
+    let short_digest = truncate_mid(&p.digest_hex, 12);
+    let mut header_color = theme.state_warn;
+    let mut status_txt = "Warrant parked";
+    if !overlay.digest_verified {
+        header_color = theme.state_err;
+        status_txt = "Digest mismatch";
     }
 
-    let meta_height = (meta_lines.len() as u16).min(inner.height.saturating_sub(2));
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(meta_height),
+            Constraint::Length(1),
+            Constraint::Length(3),
+            Constraint::Length(1),
             Constraint::Min(1),
-            Constraint::Length(2),
+            Constraint::Length(1),
+            Constraint::Length(1),
         ])
-        .split(inner);
+        .split(area);
 
+    let top = Line::from(vec![
+        Span::styled(" ◐ ", theme.bold(header_color, theme.bg_panel)),
+        Span::styled(status_txt, theme.bold(theme.fg_primary, theme.bg_panel)),
+        Span::styled(
+            format!(" · {} · seq {} · sha {short_digest}", p.tool_name, p.seq),
+            theme.muted(theme.bg_panel),
+        ),
+    ]);
+    frame.render_widget(Paragraph::new(top).style(theme.panel()), chunks[0]);
+
+    let mut meta = vec![Line::from(vec![
+        Span::styled(" ▎ ", theme.fg(theme.accent_primary, bg)),
+        Span::styled(format!("rule {}", p.rule_id), theme.muted(bg)),
+        Span::styled("  ", theme.canvas()),
+        Span::styled(p.confirm_prompt.clone(), theme.fg(theme.fg_primary, bg)),
+    ])];
+    if let Some(target) = &p.target_path {
+        meta.push(Line::from(vec![
+            Span::styled("   target  ", theme.muted(bg)),
+            Span::styled(target.clone(), theme.fg(theme.fg_primary, bg)),
+        ]));
+    } else if let Some(cmd) = &p.command_preview {
+        meta.push(Line::from(vec![
+            Span::styled("   command ", theme.muted(bg)),
+            Span::styled(cmd.clone(), theme.fg(theme.accent_primary, bg)),
+        ]));
+    }
+    if let Some(warn) = &overlay.mismatch_warning {
+        meta.push(Line::from(Span::styled(
+            format!("   {warn}"),
+            theme.bold(theme.state_err, bg),
+        )));
+    } else {
+        let exp = p
+            .expires_ms
+            .map_or_else(String::new, |ms| format!(" · expires {ms}ms"));
+        meta.push(Line::from(vec![
+            Span::styled("   ✓ ", theme.fg(theme.state_ok, bg)),
+            Span::styled(
+                format!("SHA-256 verified ({short_digest}){exp}"),
+                theme.fg(theme.state_ok, bg),
+            ),
+        ]));
+    }
     frame.render_widget(
-        Paragraph::new(meta_lines).wrap(Wrap { trim: false }),
-        chunks[0],
+        Paragraph::new(meta)
+            .style(theme.canvas())
+            .wrap(Wrap { trim: false }),
+        chunks[1],
+    );
+
+    let rule = "─".repeat(usize::from(area.width));
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(rule.clone(), theme.hairline(bg)))),
+        chunks[2],
     );
 
     if let Some(diff) = &p.unified_diff {
-        render_diff_pane(frame, chunks[1], diff, overlay.diff_scroll, theme);
+        render_diff_pane(frame, chunks[3], diff, overlay.diff_scroll, theme);
+    } else {
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled("  no unified diff attached", theme.muted(bg))))
+                .style(theme.canvas()),
+            chunks[3],
+        );
     }
 
-    let mut action_spans = Vec::new();
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(rule, theme.hairline(bg)))),
+        chunks[4],
+    );
+
+    let mut actions = vec![Span::styled(" ", theme.panel())];
     if overlay.digest_verified {
-        action_spans.push(Span::styled(
-            "[y] Approve once  ",
-            theme.bold_fg(theme.success),
-        ));
+        actions.push(Span::styled("y", theme.bold(theme.state_ok, theme.bg_panel)));
+        actions.push(Span::styled(" approve once   ", theme.muted(theme.bg_panel)));
         if let Some(scope) = overlay.valid_session_scope {
-            action_spans.push(Span::styled(
-                format!("[a] Approve ({})  ", scope.as_str()),
-                theme.bold_fg(theme.accent),
+            actions.push(Span::styled(
+                "a",
+                theme.bold(theme.accent_primary, theme.bg_panel),
+            ));
+            actions.push(Span::styled(
+                format!(" approve {}   ", scope.as_str()),
+                theme.muted(theme.bg_panel),
             ));
         }
     }
-    action_spans.push(Span::styled("[n]/Esc Deny", theme.bold_fg(theme.error)));
+    actions.push(Span::styled("n/esc", theme.bold(theme.state_err, theme.bg_panel)));
+    actions.push(Span::styled(" deny   ", theme.muted(theme.bg_panel)));
     if p.unified_diff.is_some() {
-        action_spans.push(Span::styled(
-            "  [↑/↓/j/k/PgUp/PgDn] Scroll diff",
-            theme.fg(theme.muted),
-        ));
+        actions.push(Span::styled("j/k", theme.fg(theme.fg_primary, theme.bg_panel)));
+        actions.push(Span::styled(" scroll", theme.muted(theme.bg_panel)));
     }
-    frame.render_widget(Paragraph::new(Line::from(action_spans)), chunks[2]);
+    frame.render_widget(
+        Paragraph::new(Line::from(actions)).style(theme.panel()),
+        chunks[5],
+    );
 }
 
 fn render_diff_pane(
@@ -125,54 +147,46 @@ fn render_diff_pane(
     area: Rect,
     diff: &str,
     diff_scroll: usize,
-    theme: &Theme,
+    theme: &TuiTheme,
 ) {
     let raw_lines: Vec<&str> = diff.lines().collect();
     let total = raw_lines.len();
-    let max_offset = total.saturating_sub(1);
-    let offset = diff_scroll.min(max_offset);
-    let header = if total > area.height.saturating_sub(1) as usize || offset > 0 {
-        format!(
-            "--- Diff (line {}/{}) ---",
-            offset.saturating_add(1).min(total.max(1)),
-            total
-        )
-    } else {
-        String::from("--- Diff ---")
-    };
-
-    let mut lines = vec![Line::from(Span::styled(header, theme.fg(theme.muted)))];
-    let body_cap = area.height.saturating_sub(1) as usize;
-    for diff_line in raw_lines.into_iter().skip(offset).take(body_cap) {
-        let style = if diff_line.starts_with('+') && !diff_line.starts_with("+++") {
-            theme.fg(theme.success)
-        } else if diff_line.starts_with('-') && !diff_line.starts_with("---") {
-            theme.fg(theme.error)
-        } else if diff_line.starts_with("@@") {
-            theme.fg(theme.accent)
+    let offset = diff_scroll.min(total.saturating_sub(1));
+    let cap = usize::from(area.height);
+    let mut lines = Vec::with_capacity(cap);
+    for (i, line) in raw_lines.into_iter().skip(offset).take(cap).enumerate() {
+        let ln = offset + i + 1;
+        let style = if line.starts_with('+') && !line.starts_with("+++") {
+            theme.fg(theme.state_ok, theme.bg_canvas)
+        } else if line.starts_with('-') && !line.starts_with("---") {
+            theme.fg(theme.state_err, theme.bg_canvas)
+        } else if line.starts_with("@@") {
+            theme.fg(theme.accent_primary, theme.bg_canvas)
         } else {
-            theme.fg(theme.text)
+            theme.muted(theme.bg_canvas)
         };
-        lines.push(Line::from(Span::styled(diff_line.to_string(), style)));
+        lines.push(Line::from(vec![
+            Span::styled(format!(" {ln:>3} "), theme.muted(theme.bg_canvas)),
+            Span::styled(line.to_string(), style),
+        ]));
     }
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), area);
+    frame.render_widget(Paragraph::new(lines).style(theme.canvas()), area);
 }
 
-fn centered_rect(area: Rect, width_pct: u16, height_pct: u16) -> Rect {
-    let vert = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Percentage((100 - height_pct) / 2),
-            Constraint::Percentage(height_pct),
-            Constraint::Percentage((100 - height_pct) / 2),
-        ])
-        .split(area);
-    Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([
-            Constraint::Percentage((100 - width_pct) / 2),
-            Constraint::Percentage(width_pct),
-            Constraint::Percentage((100 - width_pct) / 2),
-        ])
-        .split(vert[1])[1]
+pub(crate) fn truncate_mid(s: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= max_chars || max_chars < 6 {
+        return s.to_owned();
+    }
+    let head = (max_chars - 1) / 2;
+    let tail = max_chars - 1 - head;
+    let mut out = String::new();
+    for ch in &chars[..head] {
+        out.push(*ch);
+    }
+    out.push('…');
+    for ch in &chars[chars.len() - tail..] {
+        out.push(*ch);
+    }
+    out
 }

@@ -9,17 +9,13 @@ use hexcore_protocol::{
     ResponseBody, ResponseEnvelope, ResponseResult, SequencedEvent, WireError, WireErrorKind,
     decode_response, encode_request,
 };
-use milieu_core::{
-    BoundedJsonlReader, DEFAULT_MAX_DECODED_BYTES, encode_tau_messages_snapshot,
-    translate_hexcore_event_to_tau,
-};
+use milieu_core::{BoundedJsonlReader, DEFAULT_MAX_DECODED_BYTES};
 use smol::Async;
 use smol::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::client::HexCoreBridge;
 use crate::error::BridgeError;
 use crate::state_store::{CursorState, XdgStateStore};
-use crate::tau_server::parked_approval_tau_frames;
 
 const MAX_POLL_BATCH: u32 = 256;
 const MAX_POLL_WAIT_MS: u64 = 25_000;
@@ -53,23 +49,10 @@ pub(crate) fn format_wire_error(err: &WireError) -> String {
 }
 
 impl HexCoreBridge {
-    pub(crate) async fn poll_tau_frames(
-        &mut self,
-        max_batch: u32,
-        wait_ms: Option<u64>,
-    ) -> Result<Vec<String>, BridgeError> {
-        let mut frames = Vec::new();
-        let _events = self
-            .poll_once_inner(max_batch, wait_ms, Some(&mut frames))
-            .await?;
-        Ok(frames)
-    }
-
     pub(crate) async fn poll_once_inner(
         &mut self,
         max_batch: u32,
         wait_ms: Option<u64>,
-        mut tau_out: Option<&mut Vec<String>>,
     ) -> Result<Vec<SequencedEvent>, BridgeError> {
         let clamped_batch = max_batch.clamp(1, MAX_POLL_BATCH);
         let clamped_wait = wait_ms.map(|ms| ms.min(MAX_POLL_WAIT_MS));
@@ -84,14 +67,10 @@ impl HexCoreBridge {
             };
             match self.send_op_raw(op).await {
                 Ok(ResponseBody::Ok(ResponseResult::PollDeltasEvents { events, .. })) => {
-                    return self.apply_polled_events(events, tau_out);
+                    return self.apply_polled_events(events);
                 }
                 Ok(ResponseBody::Ok(ResponseResult::PollDeltasSnapshotRequired { .. })) => {
                     self.sync_snapshot().await?;
-                    if let Some(frames) = tau_out.as_deref_mut() {
-                        frames.push(encode_tau_messages_snapshot(&self.projection));
-                        frames.extend(parked_approval_tau_frames(self));
-                    }
                     if attempt == 0 {
                         continue;
                     }
@@ -110,10 +89,6 @@ impl HexCoreBridge {
                     ) && attempt == 0
                     {
                         self.sync_snapshot().await?;
-                        if let Some(frames) = tau_out.as_deref_mut() {
-                            frames.push(encode_tau_messages_snapshot(&self.projection));
-                            frames.extend(parked_approval_tau_frames(self));
-                        }
                         continue;
                     }
                     return Err(BridgeError::Protocol(format_wire_error(&wire_err)));
@@ -121,10 +96,6 @@ impl HexCoreBridge {
                 Err(BridgeError::Io(detail)) if attempt == 0 => {
                     if self.reconnect_with_backoff().await.is_err() {
                         return Err(BridgeError::Io(detail));
-                    }
-                    if let Some(frames) = tau_out.as_deref_mut() {
-                        frames.push(encode_tau_messages_snapshot(&self.projection));
-                        frames.extend(parked_approval_tau_frames(self));
                     }
                     continue;
                 }
@@ -137,7 +108,6 @@ impl HexCoreBridge {
     fn apply_polled_events(
         &mut self,
         events: Vec<SequencedEvent>,
-        mut tau_out: Option<&mut Vec<String>>,
     ) -> Result<Vec<SequencedEvent>, BridgeError> {
         let mut applied = Vec::new();
         for ev in events {
@@ -154,9 +124,6 @@ impl HexCoreBridge {
                 }
                 if let Some(wid) = self.projection.active_work_item_id() {
                     self.active_work_item_id = wid;
-                }
-                if let Some(frames) = tau_out.as_deref_mut() {
-                    frames.extend(translate_hexcore_event_to_tau(&ev, &self.projection));
                 }
                 applied.push(ev);
             }

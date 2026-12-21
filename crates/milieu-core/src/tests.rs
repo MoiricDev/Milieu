@@ -4,19 +4,14 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use hexcore_protocol::json::Json;
 use hexcore_protocol::{
     ApprovalPayload, ControlCommand, EventPayload, InFlightTurn, ResponseResult, SequencedEvent,
-    SoftInterruptSource, StopReason, SubmissionKind, ToolOutputTruncated, TurnDoneStatus,
-    TurnLifecycleStatus, TurnStopReason, VisibleRecord, VisibleRecordKind, WorkflowStepState,
-    WorkflowStepStatus, confirm_prompt_digest_hex,
+    SoftInterruptSource, StopReason, ToolOutputTruncated, TurnDoneStatus, TurnLifecycleStatus,
+    TurnStopReason, VisibleRecord, VisibleRecordKind, WorkflowStepState, WorkflowStepStatus,
+    confirm_prompt_digest_hex,
 };
 
-use crate::{
-    BoundedJsonlReader, JsonlError, ProjectionStepOutcome, StreamProjection, TauInbound,
-    TauQueryKind, TranslatedTauRequest, encode_tau_error, encode_tau_messages_snapshot,
-    encode_tau_ok, parse_tau_request, translate_hexcore_event_to_tau, translate_tau_request,
-};
+use crate::{BoundedJsonlReader, JsonlError, ProjectionStepOutcome, StreamProjection};
 
 #[test]
 fn snapshot_and_control_switch_update_projection_cleanly() {
@@ -63,42 +58,9 @@ fn snapshot_and_control_switch_update_projection_cleanly() {
             text: String::from("working"),
             reasoning: Some(String::from("think")),
         }),
-        parked: Some(parked_ev.clone()),
+        parked: Some(parked_ev),
     })
     .unwrap();
-
-    let tau_parked = translate_hexcore_event_to_tau(&parked_ev, &proj);
-    assert_eq!(tau_parked.len(), 1);
-    let parked_json = Json::parse(&tau_parked[0]).expect("valid approval_required JSON");
-    assert_eq!(
-        parked_json.field("type").and_then(Json::as_str),
-        Some("approval_required")
-    );
-    assert_eq!(
-        parked_json
-            .field("canonical_args_json")
-            .and_then(Json::as_str),
-        Some(args)
-    );
-    let recomputed = confirm_prompt_digest_hex(
-        parked_json.field("rule_id").and_then(Json::as_str).unwrap(),
-        parked_json
-            .field("tool_name")
-            .and_then(Json::as_str)
-            .unwrap(),
-        parked_json
-            .field("canonical_args_json")
-            .and_then(Json::as_str)
-            .unwrap(),
-        parked_json
-            .field("confirm_prompt")
-            .and_then(Json::as_str)
-            .unwrap(),
-    );
-    assert_eq!(
-        Some(recomputed.as_str()),
-        parked_json.field("digest").and_then(Json::as_str)
-    );
 
     assert_eq!(proj.snapshot_seq(), 5);
     assert_eq!(proj.head_seq(), 5);
@@ -107,12 +69,6 @@ fn snapshot_and_control_switch_update_projection_cleanly() {
     assert_eq!(proj.provisional_reasoning(), "think");
     assert!(proj.parked().is_some_and(|p| p.digest_verified));
 
-    let snap_msg = encode_tau_messages_snapshot(&proj);
-    assert!(snap_msg.contains("working"));
-    assert!(snap_msg.contains("think"));
-    assert!(snap_msg.contains(r#""turn_id":9"#), "{snap_msg}");
-
-    // TurnDone populates committed_turns; same-epoch snapshot resync must clear stale committed_turns.
     proj.apply_event(&SequencedEvent {
         seq: 6,
         work_item_id: 2,
@@ -140,7 +96,6 @@ fn snapshot_and_control_switch_update_projection_cleanly() {
     assert!(proj.committed_turns().is_empty());
     assert_eq!(proj.turn_cost_uusd(), None);
 
-    // ControlApplied switching work item clears parked, visible_records, committed_turns, and volatile state.
     proj.apply_event(&SequencedEvent {
         seq: 7,
         work_item_id: 2,
@@ -167,9 +122,11 @@ fn snapshot_and_control_switch_update_projection_cleanly() {
 }
 
 #[test]
-fn cost_formatting_and_tau_roundtrips() {
+fn cost_formatting_soft_interrupt_and_workflow_events() {
     let mut proj = StreamProjection::new();
     proj.on_hello("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", 1, 0);
+    assert_eq!(proj.format_cost_label(), "—");
+
     proj.apply_event(&SequencedEvent {
         seq: 1,
         work_item_id: 1,
@@ -214,8 +171,6 @@ fn cost_formatting_and_tau_roundtrips() {
             ..
         }
     ));
-    let tau_si = translate_hexcore_event_to_tau(&si_ev, &proj);
-    assert!(tau_si[0].contains("gw-phone"));
 
     let stopped = SequencedEvent {
         seq: 4,
@@ -239,41 +194,6 @@ fn cost_formatting_and_tau_roundtrips() {
     };
     proj.apply_event(&done).unwrap();
     assert_eq!(proj.turn_status(), TurnLifecycleStatus::Interrupted);
-
-    assert_eq!(encode_tau_ok(), r#"{"type":"ok"}"#);
-    assert!(encode_tau_error("bad").contains(r#""type":"error""#));
-
-    let chat = parse_tau_request(r#"{"type":"chat","session_id":"1","text":"hi"}"#).unwrap();
-    assert_eq!(
-        translate_tau_request(&chat, None, "s2"),
-        TranslatedTauRequest::Submit(SubmissionKind::NewTurn {
-            text: String::from("hi"),
-            workflow: None
-        })
-    );
-    let cancel = parse_tau_request(r#"{"type":"cancel_chat","session_id":"1"}"#).unwrap();
-    assert_eq!(
-        translate_tau_request(&cancel, Some(4), "s2"),
-        TranslatedTauRequest::Submit(SubmissionKind::AbortTurn { turn_id: 4 })
-    );
-    assert!(matches!(
-        translate_tau_request(&cancel, None, "s2"),
-        TranslatedTauRequest::Reject { .. }
-    ));
-    let get_msgs = parse_tau_request(r#"{"type":"get_messages","session_id":"1"}"#).unwrap();
-    assert_eq!(
-        translate_tau_request(&get_msgs, None, "s2"),
-        TranslatedTauRequest::Query(TauQueryKind::GetMessages)
-    );
-    assert!(matches!(
-        parse_tau_request(r#"{"type":"create_session"}"#),
-        Ok(TauInbound::CreateSession)
-    ));
-    let abort = parse_tau_request(r#"{"type":"abort"}"#).unwrap();
-    assert_eq!(
-        translate_tau_request(&abort, Some(4), "s2"),
-        TranslatedTauRequest::Submit(SubmissionKind::AbortTurn { turn_id: 4 })
-    );
 
     let wf_ev = SequencedEvent {
         seq: 6,
@@ -300,8 +220,7 @@ fn cost_formatting_and_tau_roundtrips() {
             ],
         },
     };
-    let wf_tau = translate_hexcore_event_to_tau(&wf_ev, &proj);
-    assert!(wf_tau[0].contains(r#""steps":[{"name":"Plan","status":"done"},{"name":"Patch","status":"active"},{"name":"Test","status":"queued"}]"#), "{}", wf_tau[0]);
+    assert!(proj.apply_event(&wf_ev).is_ok());
 
     let tc_ev = SequencedEvent {
         seq: 7,
@@ -323,12 +242,7 @@ fn cost_formatting_and_tau_roundtrips() {
             }),
         },
     };
-    let tc_tau = translate_hexcore_event_to_tau(&tc_ev, &proj);
-    assert!(
-        tc_tau[0].contains(r#""truncated":{"spilled_ref":"spill/1","omitted_bytes":4096}"#),
-        "{}",
-        tc_tau[0]
-    );
+    assert!(proj.apply_event(&tc_ev).is_ok());
 }
 
 #[test]

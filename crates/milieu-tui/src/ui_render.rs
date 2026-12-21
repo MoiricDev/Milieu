@@ -1,246 +1,230 @@
-//! Ratatui frame rendering for [`MilieuApp`] across Chat, Approval, and Runs views.
+//! First-party `DESIGN.md` Ratatui renderer (`80×24` single-col & `120×40` 3-pane split).
 
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Direction, Layout};
-use ratatui::style::{Modifier, Style};
+use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
+use ratatui::widgets::Paragraph;
 
 use crate::approval_render::render_approval_overlay;
 use crate::runs::render_runs_overlay;
-use crate::ui_state::{ActiveView, MilieuApp, TimelineEntry};
-use crate::upstream::markdown;
-use crate::upstream::message::fill_bg;
-use crate::upstream::theme::Theme;
+use crate::ui_state::{ActiveView, MilieuApp};
+use crate::workbench_panes::{
+    render_inspector_pane, render_palette_overlay, render_sessions_rail, render_stream_pane,
+};
 
-/// Renders the current [`MilieuApp`] state onto a ratatui [`Frame`].
+/// Renders [`MilieuApp`] onto `frame` obeying `< 15%` border-cell overhead (`DESIGN.md`).
 pub fn draw_app(app: &MilieuApp, frame: &mut Frame<'_>) {
     let area = frame.area();
-    let has_notice = app.ui_state.status_notice.is_some();
-    let constraints = if has_notice {
-        vec![
-            Constraint::Min(4),
-            Constraint::Length(1),
-            Constraint::Length(3),
-            Constraint::Length(1),
-        ]
-    } else {
-        vec![
-            Constraint::Min(4),
-            Constraint::Length(3),
-            Constraint::Length(1),
-        ]
-    };
-    let chunks = Layout::default()
+    if area.width < 12 || area.height < 6 {
+        return;
+    }
+    let t = &app.theme;
+    let wide = area.width >= 100;
+    let composer_h: u16 = if wide { 2 } else { 1 };
+
+    let rows = Layout::default()
         .direction(Direction::Vertical)
-        .constraints(constraints)
+        .constraints([
+            Constraint::Length(1),
+            Constraint::Min(1),
+            Constraint::Length(1),
+            Constraint::Length(composer_h),
+            Constraint::Length(1),
+        ])
         .split(area);
 
-    render_timeline(app, frame, chunks[0]);
-    let (composer_idx, status_idx) = if has_notice {
-        if let Some(notice) = &app.ui_state.status_notice {
-            let line = Line::from(Span::styled(
-                format!(" {notice}"),
-                app.theme.bold_fg(app.theme.warning),
-            ));
-            frame.render_widget(Paragraph::new(line), chunks[1]);
-        }
-        (2, 3)
+    render_top_bar(frame, app, rows[0], wide);
+
+    if wide {
+        let cols = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([
+                Constraint::Length(22),
+                Constraint::Length(1),
+                Constraint::Min(40),
+                Constraint::Length(1),
+                Constraint::Length(33),
+            ])
+            .split(rows[1]);
+        render_sessions_rail(frame, app, cols[0]);
+        render_v_hairline(frame, t.bg_panel, t.border_hairline, cols[1]);
+        render_stream_pane(frame, app, cols[2]);
+        render_v_hairline(frame, t.bg_panel, t.border_hairline, cols[3]);
+        render_inspector_pane(frame, app, cols[4]);
+        render_composer_divider(frame, app, rows[2], Some((cols[1].x, cols[3].x)));
+    } else if app.show_sessions_drawer {
+        render_sessions_rail(frame, app, rows[1]);
+        render_composer_divider(frame, app, rows[2], None);
+    } else if app.show_inspector_drawer {
+        render_inspector_pane(frame, app, rows[1]);
+        render_composer_divider(frame, app, rows[2], None);
     } else {
-        (1, 2)
-    };
+        render_stream_pane(frame, app, rows[1]);
+        render_composer_divider(frame, app, rows[2], None);
+    }
 
-    let composer_block = Block::default()
-        .title(" Prompt ")
-        .borders(Borders::ALL)
-        .border_style(app.theme.input_border_style());
-    frame.render_widget(
-        Paragraph::new(app.composer.as_str())
-            .block(composer_block)
-            .wrap(Wrap { trim: false }),
-        chunks[composer_idx],
-    );
+    render_composer(frame, app, rows[3]);
+    render_keybar(frame, app, rows[4], wide);
 
-    let turn_badge = if app.ui_state.is_provisional {
-        "provisional"
-    } else {
-        "idle"
-    };
-    let footer = Line::from(vec![
-        Span::styled(" cost: ", app.theme.fg(app.theme.muted)),
-        Span::styled(
-            app.ui_state.cost_label.clone(),
-            app.theme.bold_fg(app.theme.text),
-        ),
-        Span::styled(
-            format!("  |  state: {turn_badge}"),
-            app.theme.fg(app.theme.dim),
-        ),
-        Span::styled("  |  [F2] Runs", app.theme.fg(app.theme.muted)),
-    ]);
-    frame.render_widget(Paragraph::new(footer), chunks[status_idx]);
-
+    if app.show_palette {
+        render_palette_overlay(frame, app, rows[1]);
+    }
     match app.ui_state.active_view {
         ActiveView::Approval => {
             if let Some(overlay) = &app.approval_overlay {
-                render_approval_overlay(frame, area, overlay, &app.theme);
+                render_approval_overlay(frame, area, overlay, t);
             }
         }
-        ActiveView::Runs => {
-            render_runs_overlay(frame, area, &app.runs_view, &app.theme);
-        }
+        ActiveView::Runs => render_runs_overlay(frame, area, &app.runs_view, t),
         ActiveView::Chat => {}
     }
 }
 
-fn render_timeline(app: &MilieuApp, frame: &mut Frame<'_>, area: ratatui::layout::Rect) {
-    let width = area.width.max(1);
-    let mut lines: Vec<Line<'static>> = Vec::new();
-    let total_archived = app.ui_state.archived_blocks.len();
-
-    for (idx, block) in app.ui_state.archived_blocks.iter().enumerate() {
-        let marker = if block.expanded { "[-]" } else { "[+]" };
-        let focus = if total_archived > 1 && app.archived_focus == Some(idx) {
-            ">"
-        } else {
-            ""
-        };
-        lines.push(Line::from(vec![
-            Span::styled(
-                format!("{focus}{marker} Archived #{}: ", block.id),
-                app.theme.bold_fg(app.theme.muted),
-            ),
-            Span::styled(block.summary.clone(), app.theme.fg(app.theme.dim)),
-        ]));
-        if block.expanded {
-            for detail_line in block.details.lines() {
-                lines.push(Line::from(Span::styled(
-                    format!("    {detail_line}"),
-                    app.theme.fg(app.theme.text),
-                )));
-            }
-        }
-    }
-
-    for entry in &app.timeline {
-        render_entry(entry, width, &app.theme, &mut lines);
-        lines.push(Line::from(""));
-    }
-
-    let total = lines.len();
-    let visible = area.height as usize;
-    let offset = if total <= visible {
-        0
+fn render_top_bar(frame: &mut Frame<'_>, app: &MilieuApp, area: Rect, wide: bool) {
+    let t = &app.theme;
+    let state_color = if app.ui_state.is_provisional {
+        t.state_warn
     } else {
-        total
-            .saturating_sub(visible)
-            .saturating_sub(app.scroll_from_bottom)
+        t.state_ok
     };
-    let slice: Vec<Line<'static>> = lines.into_iter().skip(offset).take(visible).collect();
-    frame.render_widget(Paragraph::new(slice), area);
+    let status = if app.ui_state.is_provisional {
+        "provisional"
+    } else {
+        "idle"
+    };
+    let left = vec![
+        Span::styled(" ● ", t.fg(state_color, t.bg_panel)),
+        Span::styled("milieu", t.bold(t.fg_primary, t.bg_panel)),
+        Span::styled(
+            if wide {
+                format!(" · {status} · {} · {}", t.mode.label(), app.ui_state.cost_label)
+            } else {
+                format!(" · {status} · {}", app.ui_state.cost_label)
+            },
+            t.muted(t.bg_panel),
+        ),
+    ];
+    let right = if wide {
+        format!(
+            "{} · KV {} · {} ",
+            app.ui_state.tokens_label, app.ui_state.kv_label, app.ui_state.latency_label
+        )
+    } else {
+        format!("{} ", app.ui_state.tokens_label)
+    };
+    let mut spans = left;
+    let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+    let pad = usize::from(area.width).saturating_sub(used + right.chars().count());
+    spans.push(Span::styled(" ".repeat(pad), t.panel()));
+    spans.push(Span::styled(right, t.muted(t.bg_panel)));
+    frame.render_widget(Paragraph::new(Line::from(spans)).style(t.panel()), area);
 }
 
-fn render_entry(entry: &TimelineEntry, width: u16, theme: &Theme, out: &mut Vec<Line<'static>>) {
-    match entry {
-        TimelineEntry::User { text, steer } => {
-            let bg = theme.bg(theme.user_message_bg);
-            let fg = bg.fg(theme.user_message_text.to_ratatui());
-            let prefix = if *steer { " ↪ steer: " } else { " > " };
-            let mut block = Vec::new();
-            for l in text.lines() {
-                block.push(Line::from(Span::styled(format!("{prefix}{l}"), fg)));
-            }
-            if block.is_empty() {
-                block.push(Line::from(Span::styled(prefix, fg)));
-            }
-            fill_bg(&mut block, bg, width);
-            out.extend(block);
+fn render_v_hairline(
+    frame: &mut Frame<'_>,
+    bg: ratatui::style::Color,
+    fg: ratatui::style::Color,
+    area: Rect,
+) {
+    let lines: Vec<Line<'static>> = (0..area.height)
+        .map(|_| Line::from(Span::styled("│", ratatui::style::Style::default().bg(bg).fg(fg))))
+        .collect();
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+fn render_composer_divider(
+    frame: &mut Frame<'_>,
+    app: &MilieuApp,
+    area: Rect,
+    junctions: Option<(u16, u16)>,
+) {
+    let t = &app.theme;
+    let w = usize::from(area.width);
+    let mut chars: Vec<char> = vec!['─'; w];
+    if let Some((j1, j2)) = junctions {
+        if usize::from(j1) < w {
+            chars[usize::from(j1)] = '┴';
         }
-        TimelineEntry::Reasoning {
-            text, provisional, ..
-        } => {
-            let mut style = theme.italic_fg(theme.thinking_text);
-            if *provisional {
-                style = style.add_modifier(Modifier::DIM);
-            }
-            let header = if *provisional {
-                " Thinking..."
-            } else {
-                " Thought"
-            };
-            out.push(Line::from(Span::styled(header, style)));
-            for l in text.lines() {
-                out.push(Line::from(Span::styled(format!(" {l}"), style)));
-            }
-        }
-        TimelineEntry::Assistant {
-            text, provisional, ..
-        } => {
-            let trimmed = text.trim_start_matches('\n');
-            let mut rendered = markdown::render(trimmed, width, theme);
-            if rendered.is_empty() {
-                rendered.push(Line::from(""));
-            }
-            if *provisional {
-                let dim = Style::default().add_modifier(Modifier::DIM);
-                for line in &mut rendered {
-                    for span in &mut line.spans {
-                        span.style = span.style.patch(dim);
-                    }
-                }
-            }
-            out.extend(rendered);
-        }
-        TimelineEntry::ToolCall {
-            tool_name,
-            args_preview,
-            running,
-            output_preview,
-            truncated,
-            ..
-        } => {
-            let state = if *running { "running" } else { "done" };
-            out.push(Line::from(vec![
-                Span::styled(format!("[tool:{state}] "), theme.bold_fg(theme.accent)),
-                Span::styled(tool_name.clone(), theme.fg(theme.tool_title)),
-                Span::styled(format!(" {args_preview}"), theme.fg(theme.muted)),
-            ]));
-            if !output_preview.is_empty() {
-                out.push(Line::from(Span::styled(
-                    format!("  {output_preview}"),
-                    theme.fg(theme.tool_output),
-                )));
-            }
-            if let Some((spilled_ref, omitted_bytes)) = truncated {
-                out.push(Line::from(Span::styled(
-                    format!("  [truncated: {omitted_bytes}B omitted, ref={spilled_ref}]"),
-                    theme.fg(theme.warning),
-                )));
-            }
-        }
-        TimelineEntry::Status { text } => {
-            out.push(Line::from(Span::styled(
-                format!(" {text}"),
-                theme.status_style(),
-            )));
-        }
-        TimelineEntry::SoftInterrupt {
-            source,
-            client_id,
-            note,
-        } => {
-            let mut spans = vec![
-                Span::styled("[soft_interrupt] ", theme.bold_fg(theme.warning)),
-                Span::styled(format!("source={source} "), theme.fg(theme.accent)),
-            ];
-            if let Some(cid) = client_id {
-                spans.push(Span::styled(
-                    format!("client={cid} "),
-                    theme.bold_fg(theme.text),
-                ));
-            }
-            spans.push(Span::styled(note.clone(), theme.fg(theme.text)));
-            out.push(Line::from(spans));
+        if usize::from(j2) < w {
+            chars[usize::from(j2)] = '┴';
         }
     }
+    let tag = format!(" prompt · {} ", app.lane.label());
+    let start = if junctions.is_some() { 24usize } else { 2usize };
+    if start + tag.len() < w {
+        for (i, ch) in tag.chars().enumerate() {
+            chars[start + i] = ch;
+        }
+    }
+    let line_str: String = chars.into_iter().collect();
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            line_str,
+            t.hairline(t.bg_canvas),
+        ))),
+        area,
+    );
+}
+
+fn render_composer(frame: &mut Frame<'_>, app: &MilieuApp, area: Rect) {
+    let t = &app.theme;
+    let lines: Vec<Line<'static>> = if app.composer.is_empty() {
+        vec![Line::from(vec![
+            Span::styled(" › ", t.fg(t.accent_primary, t.bg_elevated)),
+            Span::styled("█", t.fg(t.accent_primary, t.bg_elevated)),
+        ])]
+    } else {
+        app.composer
+            .split('\n')
+            .take(usize::from(area.height))
+            .enumerate()
+            .map(|(idx, seg)| {
+                let prefix = if idx == 0 { " › " } else { "   " };
+                Line::from(vec![
+                    Span::styled(prefix, t.fg(t.accent_primary, t.bg_elevated)),
+                    Span::styled(seg.to_owned(), t.elevated()),
+                ])
+            })
+            .collect()
+    };
+    frame.render_widget(Paragraph::new(lines).style(t.elevated()), area);
+}
+
+fn render_keybar(frame: &mut Frame<'_>, app: &MilieuApp, area: Rect, wide: bool) {
+    let t = &app.theme;
+    let line = if let Some(notice) = &app.ui_state.status_notice {
+        Line::from(Span::styled(
+            format!(" {notice}"),
+            t.bold(t.state_warn, t.bg_panel),
+        ))
+    } else if wide {
+        Line::from(vec![
+            Span::styled(" ⏎", t.fg(t.fg_primary, t.bg_panel)),
+            Span::styled(" send  ", t.muted(t.bg_panel)),
+            Span::styled("⌥⏎", t.fg(t.fg_primary, t.bg_panel)),
+            Span::styled(" steer  ", t.muted(t.bg_panel)),
+            Span::styled("⇥", t.fg(t.fg_primary, t.bg_panel)),
+            Span::styled(" pane  ", t.muted(t.bg_panel)),
+            Span::styled("f2", t.fg(t.fg_primary, t.bg_panel)),
+            Span::styled(" runs  ", t.muted(t.bg_panel)),
+            Span::styled("^T", t.fg(t.fg_primary, t.bg_panel)),
+            Span::styled(" theme  ", t.muted(t.bg_panel)),
+            Span::styled("^K", t.fg(t.fg_primary, t.bg_panel)),
+            Span::styled(" cmd", t.muted(t.bg_panel)),
+        ])
+    } else {
+        Line::from(vec![
+            Span::styled(" ⏎", t.fg(t.fg_primary, t.bg_panel)),
+            Span::styled(" send ", t.muted(t.bg_panel)),
+            Span::styled("i", t.fg(t.fg_primary, t.bg_panel)),
+            Span::styled(" insp ", t.muted(t.bg_panel)),
+            Span::styled("^B", t.fg(t.fg_primary, t.bg_panel)),
+            Span::styled(" sess ", t.muted(t.bg_panel)),
+            Span::styled("^T", t.fg(t.fg_primary, t.bg_panel)),
+            Span::styled(" theme ", t.muted(t.bg_panel)),
+            Span::styled("^K", t.fg(t.fg_primary, t.bg_panel)),
+            Span::styled(" cmd", t.muted(t.bg_panel)),
+        ])
+    };
+    frame.render_widget(Paragraph::new(line).style(t.panel()), area);
 }

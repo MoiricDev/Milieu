@@ -1,22 +1,57 @@
-//! Core `MilieuApp` UI state machine and terminal event handling.
+//! Core `MilieuApp` UI state machine and direct typed `HexCoreBridge` handles.
 
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 
-use milieu_core::{BoundedJsonlReader, DEFAULT_MAX_DECODED_BYTES, ParkedApprovalState};
+use milieu_core::{ParkedApprovalState, StreamProjection};
 use ratatui::Frame;
 
 use crate::approval::{ApprovalDecision, ApprovalOverlayState, ApprovalPrompt};
-use crate::bridge_driver::InProcessBridgeHandle;
+use crate::bridge_driver::{BridgeCommand, InProcessBridgeHandle};
 use crate::runs::{RunsViewState, WorkItemView};
-use crate::upstream::theme::{Theme, dark};
+use crate::theme::{ThemeMode, TuiTheme};
 
-/// Active top-level UI view or modal overlay.
+/// Active top-level UI view or overlay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveView {
     Chat,
     Approval,
     Runs,
+}
+
+/// Active focus pane in the split workbench (`Tab` cycles).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FocusPane {
+    Sessions,
+    #[default]
+    Stream,
+    Inspector,
+}
+
+/// Right-hand inspector tab selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum InspectorTab {
+    #[default]
+    Trace,
+    Evidence,
+    Runs,
+}
+
+/// Outbound composer submission lane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ComposerLane {
+    #[default]
+    Immediate,
+    Steer,
+}
+
+impl ComposerLane {
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Immediate => "immediate",
+            Self::Steer => "steer",
+        }
+    }
 }
 
 /// Collapsed-by-default archived compaction entry in the timeline.
@@ -46,6 +81,9 @@ pub struct MilieuUiState {
     pub status_notice: Option<String>,
     pub archived_blocks: Vec<ArchivedBlock>,
     pub soft_interrupts: Vec<SoftInterruptNotice>,
+    pub tokens_label: String,
+    pub kv_label: String,
+    pub latency_label: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,8 +107,10 @@ pub(crate) enum TimelineEntry {
         tool_name: String,
         args_preview: String,
         running: bool,
+        duration_ms: Option<u64>,
         output_preview: String,
         truncated: Option<(String, u64)>,
+        expanded: bool,
     },
     Status {
         text: String,
@@ -82,18 +122,24 @@ pub(crate) enum TimelineEntry {
     },
 }
 
-/// Stateful Milieu terminal UI model bridging `upstream` rendering and `milieu-bridge`.
+/// Stateful first-party Milieu Ratatui workbench model.
 pub struct MilieuApp {
-    pub(crate) theme: Theme,
+    pub(crate) theme: TuiTheme,
     pub(crate) ui_state: MilieuUiState,
+    pub(crate) focus_pane: FocusPane,
+    pub(crate) inspector_tab: InspectorTab,
+    pub(crate) lane: ComposerLane,
+    pub(crate) show_sessions_drawer: bool,
+    pub(crate) show_inspector_drawer: bool,
+    pub(crate) show_palette: bool,
+    pub(crate) palette_query: String,
     pub(crate) approval_overlay: Option<ApprovalOverlayState>,
     pub(crate) runs_view: RunsViewState,
     pub(crate) timeline: Vec<TimelineEntry>,
     pub(crate) composer: String,
     pub(crate) pending_approval_decision: Option<ApprovalDecision>,
-    pub(crate) outbound_tau_lines: Vec<String>,
-    pub(crate) bridge_stream: Option<UnixStream>,
-    pub(crate) bridge_reader: BoundedJsonlReader,
+    pub(crate) pending_commands: Vec<BridgeCommand>,
+    pub(crate) projection: StreamProjection,
     pub(crate) bridge_handle: Option<InProcessBridgeHandle>,
     pub(crate) next_archive_id: u64,
     pub(crate) archived_focus: Option<usize>,
@@ -109,11 +155,11 @@ impl Default for MilieuApp {
 }
 
 impl MilieuApp {
-    /// Creates an idle [`MilieuApp`] with `"—"` unknown cost and dark theme.
+    /// Creates an idle [`MilieuApp`] with `"—"` unknown cost and Obsidian dark theme.
     #[must_use]
     pub fn new() -> Self {
         Self {
-            theme: dark(),
+            theme: TuiTheme::obsidian(),
             ui_state: MilieuUiState {
                 active_view: ActiveView::Chat,
                 active_turn_id: None,
@@ -122,15 +168,24 @@ impl MilieuApp {
                 status_notice: None,
                 archived_blocks: Vec::new(),
                 soft_interrupts: Vec::new(),
+                tokens_label: String::from("—"),
+                kv_label: String::from("—"),
+                latency_label: String::from("—"),
             },
+            focus_pane: FocusPane::Stream,
+            inspector_tab: InspectorTab::Trace,
+            lane: ComposerLane::Immediate,
+            show_sessions_drawer: false,
+            show_inspector_drawer: false,
+            show_palette: false,
+            palette_query: String::new(),
             approval_overlay: None,
             runs_view: RunsViewState::default(),
             timeline: Vec::new(),
             composer: String::new(),
             pending_approval_decision: None,
-            outbound_tau_lines: Vec::new(),
-            bridge_stream: None,
-            bridge_reader: BoundedJsonlReader::new(DEFAULT_MAX_DECODED_BYTES, false),
+            pending_commands: Vec::new(),
+            projection: StreamProjection::new(),
             bridge_handle: None,
             next_archive_id: 1,
             archived_focus: None,
@@ -138,6 +193,15 @@ impl MilieuApp {
             scroll_from_bottom: 0,
             daemon_socket_path: None,
         }
+    }
+
+    pub fn set_theme_mode(&mut self, mode: ThemeMode) {
+        self.theme = TuiTheme::for_mode(mode);
+    }
+
+    #[must_use]
+    pub fn theme_mode(&self) -> ThemeMode {
+        self.theme.mode
     }
 
     #[must_use]
@@ -225,14 +289,10 @@ impl MilieuApp {
         }
     }
 
-    /// Queues a `switch_session` request for `work_item_id` over the Tau bridge.
     pub fn select_work_item(&mut self, work_item_id: &str) {
-        let frame = serde_json::json!({
-            "type": "switch_session",
-            "work_item_id": work_item_id,
-        })
-        .to_string();
-        self.outbound_tau_lines.push(frame);
+        self.pending_commands.push(BridgeCommand::SwitchSession {
+            target: String::from(work_item_id),
+        });
         for item in &mut self.runs_view.work_items {
             item.active = item.work_item_id == work_item_id;
         }
@@ -242,11 +302,6 @@ impl MilieuApp {
         self.pending_approval_decision.take()
     }
 
-    pub fn take_outbound_tau_lines(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.outbound_tau_lines)
-    }
-
-    /// Applies a projected [`ParkedApprovalState`] directly into `ActiveView::Approval`.
     pub fn apply_parked_approval(&mut self, parked: &ParkedApprovalState) {
         let prompt = ApprovalPrompt::from_parked(parked);
         let preserved_scroll = self.preserved_approval_scroll(prompt.turn_id, prompt.seq);
@@ -256,7 +311,6 @@ impl MilieuApp {
         self.ui_state.active_view = ActiveView::Approval;
     }
 
-    /// Draws the active view and any open overlay onto `frame`.
     pub fn draw(&self, frame: &mut Frame<'_>) {
         crate::ui_render::draw_app(self, frame);
     }
