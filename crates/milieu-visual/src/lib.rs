@@ -10,6 +10,7 @@
 
 extern crate alloc;
 
+mod graph_outline;
 mod graphlay_engine;
 mod html_tier1;
 mod hulls;
@@ -17,6 +18,7 @@ mod layout;
 mod render;
 mod runtime_visuals;
 mod svg_tier2;
+mod text_wrap;
 
 pub use graphlay_engine::GraphlayEngine;
 pub use layout::{

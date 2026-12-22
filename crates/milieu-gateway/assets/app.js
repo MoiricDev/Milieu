@@ -1736,6 +1736,17 @@
   }
 
   window.addEventListener('keydown', function (e) {
+    var vdlg = document.getElementById('dlg-visual');
+    if (vdlg && vdlg.open && modalVis.activeSvg && modalVis.stageEl) {
+      if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomModalBy(1.25); return; }
+      if (e.key === '-') { e.preventDefault(); zoomModalBy(0.8); return; }
+      if (e.key === '0') { e.preventDefault(); resetModalView(false); return; }
+      if (e.key === '1') { e.preventDefault(); setModalZoom(1.0, true); return; }
+      if (e.key === 'ArrowLeft') { e.preventDefault(); panModalBy(-48, 0); return; }
+      if (e.key === 'ArrowRight') { e.preventDefault(); panModalBy(48, 0); return; }
+      if (e.key === 'ArrowUp') { e.preventDefault(); panModalBy(0, -48); return; }
+      if (e.key === 'ArrowDown') { e.preventDefault(); panModalBy(0, 48); return; }
+    }
     if ((e.key === 'Enter' || e.key === ' ') && e.target && e.target.hasAttribute && e.target.hasAttribute('data-vg-detail')) {
       e.preventDefault();
       handleVisualClick(e.target);
@@ -1884,18 +1895,51 @@
     flush();
   }
 
+  var modalVis = {
+    lrSvg: null,
+    tbSvg: null,
+    orient: 'lr',
+    natW: 160,
+    natH: 96,
+    vx: 0,
+    vy: 0,
+    zoom: 1,
+    pointers: {},
+    dragStart: null,
+    didPan: false,
+    pinchDist: 0,
+    pinchMid: null,
+    stageEl: null,
+    activeSvg: null
+  };
+
+  function getSvgNaturalSize(svg) {
+    if (!svg) return { w: 160, h: 96 };
+    var dw = Number(svg.getAttribute('data-vg-w') || '0');
+    var dh = Number(svg.getAttribute('data-vg-h') || '0');
+    if (dw > 0 && dh > 0) return { w: dw, h: dh };
+    var vb = (svg.getAttribute('viewBox') || '').trim().split(/\s+/).map(Number);
+    if (vb.length === 4 && vb[2] > 0 && vb[3] > 0) return { w: vb[2], h: vb[3] };
+    return { w: 160, h: 96 };
+  }
+
   function exportVisualSvg(card) {
     var svg = card ? (card.querySelector('.vg-lr') || card.querySelector('svg')) : null;
     if (!svg) return;
     var clone = svg.cloneNode(true);
+    var nat = getSvgNaturalSize(svg);
+    if (svg.hasAttribute('data-vg-w') && svg.hasAttribute('data-vg-h')) {
+      clone.setAttribute('viewBox', '0 0 ' + nat.w + ' ' + nat.h);
+    }
     var cs = getComputedStyle(root);
     function tok(name) { return cs.getPropertyValue(name).trim(); }
     var cssText = [
       'svg{background:' + tok('--bg-canvas') + ';}',
       '.vg-box{fill:' + tok('--bg-panel') + ';stroke:' + tok('--border-hairline') + ';stroke-width:1.2;}',
       '.vg-group-box{fill:' + tok('--bg-panel') + ';stroke:' + tok('--border-hairline') + ';stroke-dasharray:4 3;}',
+      '.vg-group-lbl-bg{fill:' + tok('--bg-panel') + ';stroke:' + tok('--border-hairline') + ';stroke-width:0.75;}',
       '.vg-group-label,.vg-svg-sub,.vg-edge-lbl{fill:' + tok('--fg-muted') + ';font-family:monospace;font-size:11px;}',
-      '.vg-svg-title{fill:' + tok('--fg-primary') + ';font-family:sans-serif;font-size:12px;font-weight:600;}',
+      '.vg-svg-title{fill:' + tok('--fg-primary') + ';font-family:sans-serif;font-size:13px;font-weight:600;}',
       '.vg-edge{fill:none;stroke:' + tok('--fg-muted') + ';stroke-width:1.25;}',
       '.vg-edge-ok,.vg-svg-node.vg-st-ok .vg-box{stroke:' + tok('--state-ok') + ';}',
       '.vg-edge-active,.vg-svg-node.vg-st-active .vg-box{stroke:' + tok('--accent-primary') + ';}',
@@ -1931,9 +1975,238 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
 
+  function stageSize() {
+    if (modalVis.stageEl && modalVis.stageEl.getBoundingClientRect) {
+      var r = modalVis.stageEl.getBoundingClientRect();
+      if (r.width > 10 && r.height > 10) return { w: r.width, h: r.height };
+    }
+    var vw = typeof window.innerWidth === 'number' ? window.innerWidth : 375;
+    var vh = typeof window.innerHeight === 'number' ? window.innerHeight : 640;
+    return { w: Math.max(240, vw), h: Math.max(240, vh - 140) };
+  }
+
+  function clampModalViewBox() {
+    var sz = stageSize();
+    var vw = sz.w / modalVis.zoom;
+    var vh = sz.h / modalVis.zoom;
+    var padX = Math.max(40, modalVis.natW * 0.25);
+    var padY = Math.max(40, modalVis.natH * 0.25);
+    var minX = -padX;
+    var maxX = modalVis.natW - vw + padX;
+    var minY = -padY;
+    var maxY = modalVis.natH - vh + padY;
+    if (vw >= modalVis.natW) modalVis.vx = (modalVis.natW - vw) / 2;
+    else modalVis.vx = Math.max(minX, Math.min(maxX, modalVis.vx));
+    if (vh >= modalVis.natH) modalVis.vy = (modalVis.natH - vh) / 2;
+    else modalVis.vy = Math.max(minY, Math.min(maxY, modalVis.vy));
+  }
+
+  function applyModalViewBox() {
+    if (!modalVis.activeSvg) return;
+    clampModalViewBox();
+    var sz = stageSize();
+    var vw = sz.w / modalVis.zoom;
+    var vh = sz.h / modalVis.zoom;
+    modalVis.activeSvg.setAttribute(
+      'viewBox',
+      modalVis.vx.toFixed(1) + ' ' + modalVis.vy.toFixed(1) + ' ' + vw.toFixed(1) + ' ' + vh.toFixed(1)
+    );
+  }
+
+  function resetModalView(preferReadable) {
+    var sz = stageSize();
+    var fitZoom = Math.min(sz.w / modalVis.natW, sz.h / modalVis.natH);
+    fitZoom = Math.max(0.35, Math.min(2.0, fitZoom));
+    if (preferReadable && fitZoom < 0.78) {
+      modalVis.zoom = 1.0;
+      modalVis.vx = (modalVis.natW - sz.w) / 2;
+      modalVis.vy = 0;
+    } else {
+      modalVis.zoom = fitZoom;
+      modalVis.vx = (modalVis.natW - sz.w / modalVis.zoom) / 2;
+      modalVis.vy = (modalVis.natH - sz.h / modalVis.zoom) / 2;
+    }
+    applyModalViewBox();
+  }
+
+  function setModalZoom(nextZoom, anchorTop) {
+    var sz = stageSize();
+    var clamped = Math.max(0.35, Math.min(4.0, nextZoom));
+    if (anchorTop) {
+      modalVis.zoom = clamped;
+      modalVis.vx = (modalVis.natW - sz.w / clamped) / 2;
+      modalVis.vy = 0;
+    } else {
+      var cx = modalVis.vx + (sz.w / modalVis.zoom) / 2;
+      var cy = modalVis.vy + (sz.h / modalVis.zoom) / 2;
+      modalVis.zoom = clamped;
+      modalVis.vx = cx - (sz.w / clamped) / 2;
+      modalVis.vy = cy - (sz.h / clamped) / 2;
+    }
+    applyModalViewBox();
+  }
+
+  function zoomModalAt(factor, clientX, clientY) {
+    if (!modalVis.stageEl || !modalVis.stageEl.getBoundingClientRect) {
+      zoomModalBy(factor);
+      return;
+    }
+    var r = modalVis.stageEl.getBoundingClientRect();
+    var lx = clientX - r.left;
+    var ly = clientY - r.top;
+    var wx = modalVis.vx + lx / modalVis.zoom;
+    var wy = modalVis.vy + ly / modalVis.zoom;
+    var nextZoom = Math.max(0.35, Math.min(4.0, modalVis.zoom * factor));
+    modalVis.zoom = nextZoom;
+    modalVis.vx = wx - lx / nextZoom;
+    modalVis.vy = wy - ly / nextZoom;
+    applyModalViewBox();
+  }
+
+  function zoomModalBy(factor) {
+    setModalZoom(modalVis.zoom * factor, false);
+  }
+
+  function panModalBy(dxPx, dyPx) {
+    modalVis.vx += dxPx / modalVis.zoom;
+    modalVis.vy += dyPx / modalVis.zoom;
+    applyModalViewBox();
+  }
+
+  function syncModalOrientButtons() {
+    document.querySelectorAll('[data-vg-orient]').forEach(function (btn) {
+      var on = btn.getAttribute('data-vg-orient') === modalVis.orient;
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+
+  function mountModalOrientation(orient, preferReadable) {
+    if (!modalVis.stageEl) return;
+    modalVis.orient = orient === 'tb' ? 'tb' : 'lr';
+    var chosen = modalVis.orient === 'tb' ? modalVis.tbSvg : modalVis.lrSvg;
+    if (!chosen) chosen = modalVis.lrSvg || modalVis.tbSvg;
+    if (!chosen) return;
+    var clone = chosen.cloneNode(true);
+    var nat = getSvgNaturalSize(clone);
+    modalVis.natW = nat.w;
+    modalVis.natH = nat.h;
+    modalVis.stageEl.textContent = '';
+    modalVis.stageEl.appendChild(clone);
+    modalVis.activeSvg = clone;
+    syncModalOrientButtons();
+    resetModalView(preferReadable);
+  }
+
+  function activePointerList() {
+    return Object.keys(modalVis.pointers).map(function (k) { return modalVis.pointers[k]; });
+  }
+
+  function bindModalStageGestures(stage) {
+    stage.addEventListener('pointerdown', function (e) {
+      if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+      modalVis.pointers[String(e.pointerId)] = { x: e.clientX, y: e.clientY };
+      var pts = activePointerList();
+      if (pts.length === 1) {
+        modalVis.didPan = false;
+        modalVis.dragStart = { x: e.clientX, y: e.clientY, vx: modalVis.vx, vy: modalVis.vy };
+        modalVis.pinchDist = 0;
+      } else if (pts.length === 2) {
+        var dx = pts[1].x - pts[0].x;
+        var dy = pts[1].y - pts[0].y;
+        modalVis.pinchDist = Math.hypot(dx, dy);
+        modalVis.pinchMid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+        modalVis.didPan = true;
+      }
+      if (stage.setPointerCapture) {
+        try { stage.setPointerCapture(e.pointerId); } catch (_) {}
+      }
+    });
+    stage.addEventListener('pointermove', function (e) {
+      var key = String(e.pointerId);
+      if (!modalVis.pointers[key]) return;
+      modalVis.pointers[key] = { x: e.clientX, y: e.clientY };
+      var pts = activePointerList();
+      if (pts.length === 1 && modalVis.dragStart) {
+        var dx = e.clientX - modalVis.dragStart.x;
+        var dy = e.clientY - modalVis.dragStart.y;
+        if (!modalVis.didPan && Math.hypot(dx, dy) > 6) {
+          modalVis.didPan = true;
+          stage.classList.add('is-panning');
+        }
+        if (modalVis.didPan) {
+          modalVis.vx = modalVis.dragStart.vx - dx / modalVis.zoom;
+          modalVis.vy = modalVis.dragStart.vy - dy / modalVis.zoom;
+          applyModalViewBox();
+        }
+      } else if (pts.length === 2) {
+        var dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        var midX = (pts[0].x + pts[1].x) / 2;
+        var midY = (pts[0].y + pts[1].y) / 2;
+        if (modalVis.pinchDist > 8 && dist > 8) {
+          zoomModalAt(dist / modalVis.pinchDist, midX, midY);
+        }
+        modalVis.pinchDist = dist;
+        modalVis.pinchMid = { x: midX, y: midY };
+      }
+    });
+    function releasePointer(e) {
+      delete modalVis.pointers[String(e.pointerId)];
+      var pts = activePointerList();
+      if (pts.length === 1) {
+        modalVis.dragStart = { x: pts[0].x, y: pts[0].y, vx: modalVis.vx, vy: modalVis.vy };
+        modalVis.pinchDist = 0;
+      } else if (pts.length === 0) {
+        modalVis.dragStart = null;
+        modalVis.pinchDist = 0;
+        stage.classList.remove('is-panning');
+        setTimeout(function () { modalVis.didPan = false; }, 0);
+      }
+    }
+    stage.addEventListener('pointerup', releasePointer);
+    stage.addEventListener('pointercancel', releasePointer);
+    stage.addEventListener('wheel', function (e) {
+      if (!modalVis.activeSvg) return;
+      e.preventDefault();
+      zoomModalAt(e.deltaY < 0 ? 1.15 : 0.87, e.clientX, e.clientY);
+    }, { passive: false });
+    stage.addEventListener('dblclick', function () {
+      if (modalVis.zoom > 1.2) resetModalView(false);
+      else setModalZoom(1.5, false);
+    });
+  }
+
   function handleVisualClick(t) {
+    if (t.hasAttribute('data-vg-toggle-view')) {
+      var vcard = t.closest('.visual-card');
+      if (!vcard) return true;
+      var curView = vcard.getAttribute('data-vg-view');
+      var outlineEl = vcard.querySelector('.vg-graph-outline');
+      var isOutlineNow = curView === 'outline';
+      if (!curView && outlineEl) {
+        isOutlineNow = getComputedStyle(outlineEl).display !== 'none';
+      }
+      var nextView = isOutlineNow ? 'diagram' : 'outline';
+      vcard.setAttribute('data-vg-view', nextView);
+      t.textContent = nextView === 'outline' ? 'Diagram' : 'Outline';
+      t.setAttribute('aria-pressed', nextView === 'outline' ? 'true' : 'false');
+      return true;
+    }
+    if (t.hasAttribute('data-vg-orient')) {
+      mountModalOrientation(t.getAttribute('data-vg-orient'), true);
+      return true;
+    }
+    if (t.hasAttribute('data-vg-zoom')) {
+      var zAct = t.getAttribute('data-vg-zoom');
+      if (zAct === 'in') zoomModalBy(1.25);
+      else if (zAct === 'out') zoomModalBy(0.8);
+      else if (zAct === 'fit') resetModalView(false);
+      else if (zAct === 'one') setModalZoom(1.0, true);
+      return true;
+    }
     var vgNode = t.closest ? t.closest('[data-vg-detail]') : null;
     if (vgNode) {
+      if (modalVis.didPan && vgNode.closest && vgNode.closest('.vg-modal-stage')) return true;
       var host = vgNode.closest('.visual-card') || vgNode.closest('#wb-visual-modal-body');
       var bar = host ? host.querySelector('[data-vg-detail-bar]') : null;
       if (bar) {
@@ -1962,20 +2235,57 @@
       var dlg = document.getElementById('dlg-visual');
       var body = document.getElementById('wb-visual-modal-body');
       var title = document.getElementById('wb-visual-modal-title');
+      var tools = document.getElementById('wb-visual-modal-tools');
       if (!card || !dlg || !body) return true;
       var srcBody = card.querySelector('.vg-body');
       var srcTitle = card.querySelector('.vg-title');
       if (title) title.textContent = srcTitle ? srcTitle.textContent : 'Visual';
       body.textContent = '';
-      if (srcBody) body.appendChild(srcBody.cloneNode(true));
-      var dbar = document.createElement('div');
-      dbar.className = 'vg-detail-bar meta mono';
-      dbar.setAttribute('data-vg-detail-bar', '1');
-      dbar.hidden = true;
-      body.appendChild(dbar);
+      var lrSrc = srcBody ? srcBody.querySelector('.vg-lr') : null;
+      var tbSrc = srcBody ? srcBody.querySelector('.vg-tb') : null;
+      var isGraph = Boolean(lrSrc || tbSrc);
       var expBtn = dlg.querySelector('[data-vg-export-svg="modal"]');
-      if (expBtn) expBtn.hidden = !body.querySelector('svg');
-      openSingleDialog('dlg-visual');
+      if (expBtn) expBtn.hidden = !isGraph;
+      if (tools) tools.hidden = !isGraph;
+      if (isGraph) {
+        body.setAttribute('data-vg-mode', 'graph');
+        modalVis.lrSvg = lrSrc ? lrSrc.cloneNode(true) : null;
+        modalVis.tbSvg = tbSrc ? tbSrc.cloneNode(true) : null;
+        modalVis.pointers = {};
+        modalVis.didPan = false;
+        var stage = document.createElement('div');
+        stage.className = 'vg-modal-stage';
+        modalVis.stageEl = stage;
+        bindModalStageGestures(stage);
+        body.appendChild(stage);
+        var dbarG = document.createElement('div');
+        dbarG.className = 'vg-detail-bar meta mono';
+        dbarG.setAttribute('data-vg-detail-bar', '1');
+        dbarG.hidden = true;
+        body.appendChild(dbarG);
+        var hint = document.createElement('div');
+        hint.className = 'vg-modal-hint meta mono';
+        hint.textContent = 'Drag to pan · Pinch or +/- to zoom · Tap node for detail';
+        body.appendChild(hint);
+        var initOrient = (typeof window.innerWidth === 'number' && window.innerWidth < 768) ? 'tb' : 'lr';
+        openSingleDialog('dlg-visual');
+        var mountFn = function () { mountModalOrientation(initOrient, true); };
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(mountFn);
+        else mountFn();
+      } else {
+        body.setAttribute('data-vg-mode', 'tier1');
+        modalVis.stageEl = null;
+        modalVis.activeSvg = null;
+        modalVis.lrSvg = null;
+        modalVis.tbSvg = null;
+        if (srcBody) body.appendChild(srcBody.cloneNode(true));
+        var dbar = document.createElement('div');
+        dbar.className = 'vg-detail-bar meta mono';
+        dbar.setAttribute('data-vg-detail-bar', '1');
+        dbar.hidden = true;
+        body.appendChild(dbar);
+        openSingleDialog('dlg-visual');
+      }
       return true;
     }
     if (t.hasAttribute('data-vg-export-svg')) {

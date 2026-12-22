@@ -16,11 +16,11 @@ pub(crate) fn push_head(html: &mut String, title: &str) {
         "<head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content\">\
 <meta name=\"theme-color\" content=\"#0F1012\">\
-<script src=\"/theme.js?v=14\"></script>\
-<link rel=\"manifest\" href=\"/manifest.webmanifest?v=14\">\
-<link rel=\"icon\" href=\"/icon.svg?v=14\" type=\"image/svg+xml\">\
-<link rel=\"stylesheet\" href=\"/tokens.css?v=14\">\
-<link rel=\"stylesheet\" href=\"/app.css?v=14\"><title>",
+<script src=\"/theme.js?v=15\"></script>\
+<link rel=\"manifest\" href=\"/manifest.webmanifest?v=15\">\
+<link rel=\"icon\" href=\"/icon.svg?v=15\" type=\"image/svg+xml\">\
+<link rel=\"stylesheet\" href=\"/tokens.css?v=15\">\
+<link rel=\"stylesheet\" href=\"/app.css?v=15\"><title>",
     );
     push_html_escaped(html, title);
     html.push_str("</title></head>");
@@ -207,6 +207,6 @@ pub(crate) fn push_mobile_nav_and_dialogs(
     html.push_str(
         "</div></dialog>\
 <dialog id=\"dlg-palette\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Command palette\"><div class=\"wb-sheet-hdr\"><input id=\"wb-palette-in\" type=\"text\" class=\"input wb-palette-in\" placeholder=\"Filter /cmd or @file…\"><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-palette\" aria-label=\"Close\">✕</button></div><div id=\"wb-palette-list\" class=\"wb-sheet-body\"></div></dialog>\
-<dialog id=\"dlg-visual\" class=\"wb-sheet wb-sheet-visual\" closedby=\"any\" aria-label=\"Visual diagram viewer\"><div class=\"wb-sheet-hdr\"><span id=\"wb-visual-modal-title\" class=\"wb-sheet-title\">Visual</span><div class=\"wb-sheet-actions\"><button type=\"button\" class=\"btn-ghost meta mono\" data-vg-export-svg=\"modal\" aria-label=\"Export SVG\">SVG</button><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-visual\" aria-label=\"Close\">✕</button></div></div><div id=\"wb-visual-modal-body\" class=\"wb-sheet-body wb-visual-modal-body\"></div></dialog>",
+<dialog id=\"dlg-visual\" class=\"wb-sheet wb-sheet-visual\" closedby=\"any\" aria-label=\"Visual diagram viewer\"><div class=\"wb-sheet-hdr\"><span id=\"wb-visual-modal-title\" class=\"wb-sheet-title\">Visual</span><div class=\"wb-sheet-actions\"><button type=\"button\" class=\"btn-ghost meta mono\" data-vg-export-svg=\"modal\" aria-label=\"Export SVG\">SVG</button><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-visual\" aria-label=\"Close\">✕</button></div></div><div id=\"wb-visual-modal-tools\" class=\"vg-modal-tools\" hidden><div class=\"seg-group\" role=\"group\" aria-label=\"Diagram orientation\"><button type=\"button\" class=\"seg-btn mono\" data-vg-orient=\"tb\" aria-pressed=\"false\">Vertical</button><button type=\"button\" class=\"seg-btn mono\" data-vg-orient=\"lr\" aria-pressed=\"true\">Wide</button></div><div class=\"vg-zoom-group\" role=\"group\" aria-label=\"Zoom controls\"><button type=\"button\" class=\"btn mono\" data-vg-zoom=\"out\" aria-label=\"Zoom out\">−</button><button type=\"button\" class=\"btn mono\" data-vg-zoom=\"fit\" aria-label=\"Fit diagram\">Fit</button><button type=\"button\" class=\"btn mono\" data-vg-zoom=\"one\" aria-label=\"Actual size\">1:1</button><button type=\"button\" class=\"btn mono\" data-vg-zoom=\"in\" aria-label=\"Zoom in\">+</button></div></div><div id=\"wb-visual-modal-body\" class=\"wb-sheet-body wb-visual-modal-body\"></div></dialog>",
     );
 }
