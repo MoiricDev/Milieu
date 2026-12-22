@@ -97,6 +97,21 @@ pub(crate) fn clean_session_title(raw: &str) -> String {
     out
 }
 
+fn has_word(hay: &str, needle: &str) -> bool {
+    let mut start = 0;
+    while let Some(rel) = hay[start..].find(needle) {
+        let idx = start + rel;
+        let end = idx + needle.len();
+        let prev_ok = idx == 0 || !hay.as_bytes()[idx - 1].is_ascii_alphanumeric();
+        let next_ok = end == hay.len() || !hay.as_bytes()[end].is_ascii_alphanumeric();
+        if prev_ok && next_ok {
+            return true;
+        }
+        start = idx + 1;
+    }
+    false
+}
+
 pub(crate) fn classify_from_text(
     text: &str,
     name: &str,
@@ -120,12 +135,15 @@ pub(crate) fn classify_from_text(
     {
         return "visual";
     }
-    if [
-        ".rs", ".toml", ".js", ".css", "cargo", "crate", "bug", "fix", "patch", "refactor",
-        "compile", "test", "code", "function", "git",
-    ]
-    .iter()
-    .any(|k| hay.contains(k))
+    if [".rs", ".toml", ".js", ".css"]
+        .iter()
+        .any(|k| hay.contains(k))
+        || [
+            "cargo", "crate", "bug", "fix", "patch", "refactor", "compile", "test", "code",
+            "function", "git",
+        ]
+        .iter()
+        .any(|k| has_word(&hay, k))
     {
         return "code";
     }
@@ -188,14 +206,13 @@ pub(crate) fn extract_session_summary(snap: &Json) -> SessionSnapshotSummary {
                         saw_visual = true;
                     }
                 }
-                Some("assistant_message") => {
+                Some("assistant_message")
                     if rec
                         .field("visible_text")
                         .and_then(Json::as_str)
-                        .is_some_and(|t| t.contains("```visual"))
-                    {
-                        saw_visual = true;
-                    }
+                        .is_some_and(|t| t.contains("```visual")) =>
+                {
+                    saw_visual = true;
                 }
                 _ => {}
             }
