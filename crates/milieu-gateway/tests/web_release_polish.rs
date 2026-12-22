@@ -383,11 +383,11 @@ fn ssr_parity_hydration_handoff_tools_thought_steer_compaction_and_evidence() {
 
 #[test]
 fn ux_surfaces_home_composer_empty_session_and_pair_theme() {
-    // Unauthenticated /pair includes early /theme.js?v=19 to avoid Paper FOUC.
+    // Unauthenticated /pair includes early /theme.js?v=20 to avoid Paper FOUC.
     let pair_html = render_workspace_html(false, None, None);
     assert!(
-        pair_html.contains("/theme.js?v=19") && !pair_html.contains("?v=18"),
-        "/pair gate must load /theme.js?v=19 for theme sync"
+        pair_html.contains("/theme.js?v=20") && !pair_html.contains("?v=19"),
+        "/pair gate must load /theme.js?v=20 for theme sync"
     );
     assert!(!pair_html.contains("style=\""));
 
