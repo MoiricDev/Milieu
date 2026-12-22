@@ -31,6 +31,7 @@ First-party human–agent workbench for [`HexCore`](https://github.com/MoiricDev
 | Layer | Path | Purpose |
 | --- | --- | --- |
 | 1. Core | `crates/milieu-core` | `#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`. `StreamProjection`, tool-class classifier, bounded `.jsonl` reader. |
+| 2. Ports | `crates/milieu-visual` | `#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`. Pure-Rust conceptual HTML/CSS and ELK SVG renderer for `graph-ir`. |
 | 4. Bridge | `crates/milieu-bridge` | `smol` 2 UDS client speaking `hexcore-protocol` directly, plus clean-room `MILIEU_VCR` recording and replay. |
 | 4. Gateway | `crates/milieu-gateway` | Loopback HTTP/1.1 + SSE gateway and `DESIGN.md` Desktop, Tablet, and Mobile Workbench PWA. |
 | 5. TUI & CLI | `crates/milieu-tui` | First-party Ratatui workbench (`80×24` and `120×40`) and `milieu` binary CLI. |

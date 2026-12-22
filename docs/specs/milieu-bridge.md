@@ -2,7 +2,7 @@
 
 - **Status.** Normative (direct typed `hexcore-protocol` bridge; Tau JSON-lines wire retired)
 - **Upstream contract.** `HexCore` `docs/specs/hexcore-protocol-v1.md` (`hexcore-protocol`, pinned by exact git revision in `Cargo.toml` and `Cargo.lock`)
-- **Workspace constraints.** `#![forbid(unsafe_code)]`; `<= 5` workspace crates total; `<= 350` **total** lines per `.rs` file (including `#[cfg(test)]`); zero model identifiers, zero provider HTTP clients, zero `std::process::Command` in production, zero non-loopback listeners, and zero warrant or passkey verification.
+- **Workspace constraints.** `#![forbid(unsafe_code)]`; `<= 6` workspace crates total; `<= 350` **total** lines per `.rs` file (`<= 200` in `milieu-visual/src/`, including `#[cfg(test)]`); zero model identifiers, zero provider HTTP clients, zero `std::process::Command` in production, zero non-loopback listeners, and zero warrant or passkey verification.
 
 The key words MUST, MUST NOT, SHOULD, and MAY are normative. No Rust type, trait, or function defined here may carry version suffixes (`V1`/`V2`).
 
