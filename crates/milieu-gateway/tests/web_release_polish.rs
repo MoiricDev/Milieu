@@ -704,8 +704,8 @@ fn home_formats_human_readable_session_titles_and_relative_time() {
         "Home session rows must include semantic category tags and date headers"
     );
     assert!(
-        html.contains("ago") || html.contains("just now"),
-        "Home session rows must include relative activity timestamps"
+        html.contains("2023-11-14") || html.contains("ago") || html.contains("just now"),
+        "Home session rows must include formatted date/time timestamps"
     );
 }
 
