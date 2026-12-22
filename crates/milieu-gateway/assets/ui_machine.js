@@ -689,7 +689,7 @@
     if (s.turn_count === 0 && (s.turn_status || 'idle') === 'idle') return 'empty';
     var hay = (String(s.display_title || '') + ' ' + String(s.name || '')).toLowerCase();
     if (/emit_visual|diagram|visual|chart|mermaid|graph/.test(hay)) return 'visual';
-    if (/\.rs|\.toml|\.js|\.css|cargo|crate|bug|fix|patch|refactor|compile|test|code|function|git/.test(hay)) return 'code';
+    if (/\.rs|\.toml|\.js|\.css|\b(cargo|crate|bug|fix|patch|refactor|compile|test|code|function|git)\b/.test(hay)) return 'code';
     if (/research|compare|paper|arxiv|latest|what do|folks say|benchmark|verify|source/.test(hay)) return 'research';
     return 'chat';
   }

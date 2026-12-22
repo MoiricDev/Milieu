@@ -197,22 +197,6 @@ pub(crate) fn now_epoch_ms() -> u64 {
     }
 }
 
-pub(crate) fn format_relative_ms(ts_ms: u64, now_ms: u64) -> String {
-    if ts_ms == 0 || now_ms == 0 || now_ms <= ts_ms {
-        return String::from("just now");
-    }
-    let secs = (now_ms - ts_ms) / 1000;
-    if secs < 60 {
-        String::from("just now")
-    } else if secs < 3600 {
-        format!("{}m ago", secs / 60)
-    } else if secs < 86_400 {
-        format!("{}h ago", secs / 3600)
-    } else {
-        format!("{}d ago", secs / 86_400)
-    }
-}
-
 pub(crate) fn split_handoff_preamble(content: &str) -> Option<(String, String)> {
     let trimmed = content.trim_start();
     let rest = trimmed.strip_prefix("[Prior Session Handoff]")?;
