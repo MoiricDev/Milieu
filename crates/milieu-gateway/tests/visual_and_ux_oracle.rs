@@ -224,6 +224,7 @@ fn visual_modal_tools_and_zero_scroll_trap_css_invariants() {
         "dialog.wb-sheet.wb-sheet-visual {",
         "height: 100dvh;",
         "overflow-y: hidden;",
+        "width: 16px;\n  height: 16px;",
     ] {
         assert!(css.contains(needle), "app.css missing `{needle}`");
     }
