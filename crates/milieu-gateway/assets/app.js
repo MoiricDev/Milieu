@@ -229,18 +229,16 @@
       connLed.className = 'led ' + ((state.connState === 'reconnecting' || state.inactive || state.parked) ? 'led-warn' : 'led-ok');
     }
 
-    var midAllowed = SM.isMidTurnStatus(state.turnStatus);
-    document.querySelectorAll('[data-lane]').forEach(function (b) {
-      var lane = b.getAttribute('data-lane');
-      b.classList.toggle('is-active', lane === state.lane);
-      if (lane === 'steer' || lane === 'followup') {
-        b.disabled = !midAllowed;
-        b.title = midAllowed ? ('Send on ' + lane + ' lane') : 'Available while a turn is running or parked';
-      } else {
-        b.disabled = false;
-        b.title = 'Start a new turn';
-      }
-    });
+    var midTurn = SM.isMidTurnStatus(state.turnStatus);
+    if (sendBtn) {
+      sendBtn.textContent = midTurn ? 'Steer' : 'Send';
+      sendBtn.setAttribute('aria-label', midTurn ? 'Steer active turn' : 'Send');
+    }
+    if (inputEl) {
+      inputEl.placeholder = state.turnStatus === 'active'
+        ? 'Steer active turn…'
+        : (state.turnStatus === 'parked' ? 'Steer parked turn…' : 'Message session, @file, or /cmd…');
+    }
 
     document.querySelectorAll('[data-nav-tab]').forEach(function (b) {
       var tab = b.getAttribute('data-nav-tab');
@@ -1424,11 +1422,6 @@
     if (state.view !== 'home') {
       items.push({ label: '/stream', hint: 'stage', run: function () { dispatch({ type: 'STAGE_VIEW_SELECT', view: 'stream' }); } });
       items.push({ label: '/diff', hint: 'stage', run: function () { dispatch({ type: 'STAGE_VIEW_SELECT', view: 'diff' }); } });
-      items.push({ label: '/immediate', hint: 'lane', run: function () { dispatch({ type: 'SET_LANE', lane: 'immediate' }); } });
-      if (SM.isMidTurnStatus(state.turnStatus)) {
-        items.push({ label: '/steer', hint: 'lane', run: function () { dispatch({ type: 'SET_LANE', lane: 'steer' }); } });
-        items.push({ label: '/followup', hint: 'lane', run: function () { dispatch({ type: 'SET_LANE', lane: 'followup' }); } });
-      }
     }
     observedFiles.forEach(function (f) {
       items.push({
@@ -1534,9 +1527,6 @@
           dispatch({ type: 'SESSION_SWITCH_ERR', message: errDetail(sw, 'Focus failed') });
         }
       });
-    } else if (t.hasAttribute('data-lane')) {
-      if (t.disabled) return;
-      dispatch({ type: 'SET_LANE', lane: t.getAttribute('data-lane') });
     } else if (t.hasAttribute('data-compact-zone2')) {
       if (t.disabled || state.view === 'home' || !state.hasTurns) return;
       var pct = Number(t.getAttribute('data-compact-zone2') || '50');
@@ -1602,7 +1592,6 @@
     } else if (t.hasAttribute('data-steer-anchor')) {
       activeAnchor = t.getAttribute('data-steer-anchor') || '';
       if (anchorTxt && anchorBar) { anchorTxt.textContent = activeAnchor; anchorBar.hidden = false; }
-      dispatch({ type: 'SET_LANE', lane: 'steer' });
       if (inputEl) inputEl.focus();
     } else if (t.hasAttribute('data-approve')) {
       resolveWarrantAction(t, {
@@ -1714,11 +1703,13 @@
       if (activeAnchor) txt = activeAnchor + ' ' + txt;
       inputEl.value = ''; activeAnchor = '';
       if (anchorBar) anchorBar.hidden = true;
-      var laneSent = state.lane;
+      var laneSent = SM.defaultSubmitLane ? SM.defaultSubmitLane(state.turnStatus) : (SM.isMidTurnStatus(state.turnStatus) ? 'steer' : 'immediate');
       var optMsg = appendUserMessage(txt);
       dispatch({ type: 'TURN_SUBMIT_START' });
-      var kind = laneSent === 'steer' ? { type: 'steer', text: txt } : (laneSent === 'followup' ? { type: 'followup', text: txt } : { type: 'new_turn', text: txt });
-      submitOp(kind, state.wid).then(function (res) {
+      function sendWithLane(lane) {
+        return submitOp(lane === 'steer' ? { type: 'steer', text: txt } : { type: 'new_turn', text: txt }, state.wid);
+      }
+      function finishSubmit(res, finalLane) {
         if (!res.ok) {
           if (optMsg && optMsg.parentNode) optMsg.parentNode.removeChild(optMsg);
           restoreEmptyIfNeeded();
@@ -1729,8 +1720,22 @@
         if (!sessionTitlesById[state.wid] || /^Session · /.test(sessionTitlesById[state.wid])) {
           sessionTitlesById[state.wid] = txt.split('\n')[0].trim().slice(0, 52);
         }
-        dispatch({ type: 'TURN_SUBMIT_OK', lane: laneSent });
+        dispatch({ type: 'TURN_SUBMIT_OK', lane: finalLane });
         loadSessions();
+      }
+      sendWithLane(laneSent).then(function (res) {
+        if (!res.ok) {
+          var low = errDetail(res, 'Send failed').toLowerCase();
+          if (laneSent === 'immediate' && (low.indexOf('already active') !== -1 || low.indexOf('parked') !== -1)) {
+            sendWithLane('steer').then(function (retryRes) { finishSubmit(retryRes, 'steer'); });
+            return;
+          }
+          if (laneSent === 'steer' && low.indexOf('no active turn') !== -1) {
+            sendWithLane('immediate').then(function (retryRes) { finishSubmit(retryRes, 'immediate'); });
+            return;
+          }
+        }
+        finishSubmit(res, laneSent);
       });
     });
   }
@@ -1935,23 +1940,34 @@
     function tok(name) { return cs.getPropertyValue(name).trim(); }
     var cssText = [
       'svg{background:' + tok('--bg-canvas') + ';}',
-      '.vg-box{fill:' + tok('--bg-panel') + ';stroke:' + tok('--border-hairline') + ';stroke-width:1.2;}',
-      '.vg-group-box{fill:' + tok('--bg-panel') + ';stroke:' + tok('--border-hairline') + ';stroke-dasharray:4 3;}',
-      '.vg-group-lbl-bg{fill:' + tok('--bg-panel') + ';stroke:' + tok('--border-hairline') + ';stroke-width:0.75;}',
-      '.vg-group-label,.vg-svg-sub,.vg-edge-lbl{fill:' + tok('--fg-muted') + ';font-family:monospace;font-size:11px;}',
+      '.vg-grid-dot{fill:' + tok('--border-hairline') + ';opacity:0.55;}',
+      '.vg-box{fill:' + tok('--bg-panel') + ';stroke:' + tok('--border-hairline') + ';stroke-width:1;}',
+      '.vg-group-box{fill:' + tok('--bg-panel') + ';stroke:' + tok('--border-hairline') + ';stroke-width:1;}',
+      '.vg-group-hdr-bg{fill:' + tok('--bg-elevated') + ';stroke:none;}',
+      '.vg-group-sep{stroke:' + tok('--border-hairline') + ';stroke-width:1;}',
+      '.vg-group-label{fill:' + tok('--fg-muted') + ';font-family:monospace;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;}',
+      '.vg-svg-sub,.vg-edge-lbl{fill:' + tok('--fg-muted') + ';font-family:monospace;font-size:11px;}',
       '.vg-svg-title{fill:' + tok('--fg-primary') + ';font-family:sans-serif;font-size:13px;font-weight:600;}',
-      '.vg-edge{fill:none;stroke:' + tok('--fg-muted') + ';stroke-width:1.25;}',
+      '.vg-rail-neutral{fill:' + tok('--border-hairline') + ';}',
+      '.vg-rail-ok{fill:' + tok('--state-ok') + ';}',
+      '.vg-rail-active{fill:' + tok('--accent-primary') + ';}',
+      '.vg-rail-warn{fill:' + tok('--state-warn') + ';}',
+      '.vg-rail-err{fill:' + tok('--state-err') + ';}',
+      '.vg-rail-planned{fill:' + tok('--fg-muted') + ';}',
+      '.vg-edge{fill:none;stroke:' + tok('--fg-muted') + ';stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;}',
       '.vg-edge-ok,.vg-svg-node.vg-st-ok .vg-box{stroke:' + tok('--state-ok') + ';}',
       '.vg-edge-active,.vg-svg-node.vg-st-active .vg-box{stroke:' + tok('--accent-primary') + ';}',
       '.vg-edge-warn,.vg-svg-node.vg-st-warn .vg-box{stroke:' + tok('--state-warn') + ';}',
       '.vg-edge-err,.vg-svg-node.vg-st-err .vg-box{stroke:' + tok('--state-err') + ';}',
       '.vg-edge.is-dashed{stroke-dasharray:5 3;}',
+      '.vg-port-dot{stroke:' + tok('--bg-canvas') + ';stroke-width:1;}',
       '.vg-arrow-head{fill:' + tok('--fg-muted') + ';}',
       '.vg-head-ok,.vg-dot-ok{fill:' + tok('--state-ok') + ';}',
       '.vg-head-active,.vg-dot-active{fill:' + tok('--accent-primary') + ';}',
       '.vg-head-warn,.vg-dot-warn{fill:' + tok('--state-warn') + ';}',
       '.vg-head-err,.vg-dot-err{fill:' + tok('--state-err') + ';}',
-      '.vg-edge-lbl-bg{fill:' + tok('--bg-canvas') + ';stroke:' + tok('--border-hairline') + ';}'
+      '.vg-dot-neutral,.vg-dot-planned{fill:' + tok('--fg-muted') + ';}',
+      '.vg-edge-lbl-bg{fill:' + tok('--bg-canvas') + ';stroke:' + tok('--border-hairline') + ';stroke-width:1;}'
     ].join('');
     var defs = clone.querySelector('defs');
     if (!defs) {
@@ -2298,9 +2314,23 @@
     return false;
   }
 
+  function syncVisualToggleLabels() {
+    document.querySelectorAll('.visual-card[data-vg-kind="graph"]').forEach(function (card) {
+      if (card.hasAttribute('data-vg-view')) return;
+      var btn = card.querySelector('[data-vg-toggle-view]');
+      var outlineEl = card.querySelector('.vg-graph-outline');
+      if (!btn || !outlineEl) return;
+      var isOutlineNow = getComputedStyle(outlineEl).display !== 'none';
+      btn.textContent = isOutlineNow ? 'Diagram' : 'Outline';
+      btn.setAttribute('aria-pressed', isOutlineNow ? 'true' : 'false');
+    });
+  }
+
   hydrateRunsAndEvidenceFromDom();
   syncChrome();
   renderAllMarkdown();
+  syncVisualToggleLabels();
+  window.addEventListener('resize', syncVisualToggleLabels);
   foldReadBursts();
   scheduleTracePipeline();
   scrollToBottom(true);

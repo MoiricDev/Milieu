@@ -16,11 +16,11 @@ pub(crate) fn push_head(html: &mut String, title: &str) {
         "<head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content\">\
 <meta name=\"theme-color\" content=\"#0F1012\">\
-<script src=\"/theme.js?v=17\"></script>\
-<link rel=\"manifest\" href=\"/manifest.webmanifest?v=17\">\
-<link rel=\"icon\" href=\"/icon.svg?v=17\" type=\"image/svg+xml\">\
-<link rel=\"stylesheet\" href=\"/tokens.css?v=17\">\
-<link rel=\"stylesheet\" href=\"/app.css?v=17\"><title>",
+<script src=\"/theme.js?v=18\"></script>\
+<link rel=\"manifest\" href=\"/manifest.webmanifest?v=18\">\
+<link rel=\"icon\" href=\"/icon.svg?v=18\" type=\"image/svg+xml\">\
+<link rel=\"stylesheet\" href=\"/tokens.css?v=18\">\
+<link rel=\"stylesheet\" href=\"/app.css?v=18\"><title>",
     );
     push_html_escaped(html, title);
     html.push_str("</title></head>");
@@ -101,10 +101,17 @@ pub(crate) fn push_stage(
     } else {
         " hidden"
     };
-    let mid_lane_dis = if matches!(turn_status, "active" | "parked") {
-        ""
+    let is_mid_turn = matches!(turn_status, "active" | "parked");
+    let send_label = if is_mid_turn { "Steer" } else { "Send" };
+    let send_aria = if is_mid_turn {
+        "Steer active turn"
     } else {
-        " disabled title=\"Available while a turn is running or parked\""
+        "Send"
+    };
+    let input_placeholder = match turn_status {
+        "active" => "Steer active turn…",
+        "parked" => "Steer parked turn…",
+        _ => "Message session, @file, or /cmd…",
     };
     let short_wid = short_id(&wid.to_string());
     wfmt(
@@ -135,18 +142,11 @@ pub(crate) fn push_stage(
         format_args!(
             "</div><div id=\"wb-diff-view\" class=\"wb-scroll wb-stream\" hidden></div>\
 <form id=\"wb-composer\" class=\"wb-composer\">\
-<div class=\"wb-composer-meta\">\
-<div class=\"wb-lanes\"><span class=\"meta\">Lane</span>\
-<button type=\"button\" class=\"lane-btn is-active mono\" data-lane=\"immediate\" title=\"Start a new turn\">immediate</button>\
-<button type=\"button\" class=\"lane-btn mono\" data-lane=\"steer\"{mid_lane_dis}>steer</button>\
-<button type=\"button\" class=\"lane-btn mono\" data-lane=\"followup\"{mid_lane_dis}>follow-up</button></div>\
-<button type=\"button\" class=\"btn-ghost meta mono wb-desktop-only\" data-open-dialog=\"dlg-palette\">@file · /cmd</button>\
-</div>\
 <div id=\"wb-steer-anchor\" class=\"banner banner-warn\" hidden><span class=\"mono meta\" id=\"wb-steer-anchor-txt\"></span><button type=\"button\" class=\"btn-ghost\" data-clear-anchor=\"1\" aria-label=\"Clear anchor\">✕</button></div>\
 <div class=\"wb-composer-row\">\
-<textarea id=\"wb-input\" class=\"input wb-input\" rows=\"1\" aria-label=\"Prompt\" placeholder=\"Message session, @file, or /cmd…\"></textarea>\
+<textarea id=\"wb-input\" class=\"input wb-input\" rows=\"1\" aria-label=\"Prompt\" placeholder=\"{input_placeholder}\"></textarea>\
 <button type=\"button\" id=\"wb-stop-btn\" class=\"btn btn-err\"{stop_hidden} aria-label=\"Stop active turn\">Stop</button>\
-<button type=\"submit\" id=\"wb-send-btn\" class=\"btn btn-accent\" disabled aria-label=\"Send\">Send</button>\
+<button type=\"submit\" id=\"wb-send-btn\" class=\"btn btn-accent\" disabled aria-label=\"{send_aria}\">{send_label}</button>\
 </div></form></main>"
         ),
     );

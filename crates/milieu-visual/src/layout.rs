@@ -68,7 +68,7 @@ pub struct PositionedGraph {
     pub groups: Vec<PositionedGroup>,
 }
 
-/// Swappable Tier-2 graph layout port (default: [`crate::GraphlayEngine`]).
+/// Swappable Tier-2 graph layout port (default: [`crate::ElkEngine`]).
 pub trait GraphLayoutEngine {
     /// Computes deterministic positions for nodes, edges, and group hulls.
     fn layout(

@@ -878,35 +878,6 @@ details.tool-row[open] > .tool-summary .tool-chev {
   gap: 8px;
   flex-shrink: 0;
 }
-.wb-composer-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.wb-lanes {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.lane-btn {
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 2px;
-  color: var(--fg-muted);
-  padding: 2px 6px;
-  font-size: 11px;
-  cursor: pointer;
-}
-.lane-btn.is-active {
-  color: var(--accent-primary);
-  border-color: var(--accent-primary);
-  background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
-}
-.lane-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
 .wb-composer-row {
   display: flex;
   align-items: stretch;
@@ -1126,18 +1097,6 @@ dialog.wb-sheet::backdrop {
     padding: 6px 8px;
     gap: 6px;
   }
-  .lane-btn {
-    position: relative;
-    min-width: 0;
-    min-height: 24px;
-    padding: 2px 8px;
-    line-height: 1.25;
-  }
-  .lane-btn::after {
-    content: "";
-    position: absolute;
-    inset: -6px -2px -4px -2px;
-  }
   .sess-row, .tool-summary, .palette-item, .run-row { min-height: 44px; }
   .wb-sheet-hdr .btn-ghost,
   .wb-global-banner .btn-ghost,
@@ -1355,8 +1314,8 @@ dialog.wb-sheet::backdrop {
 }
 .vg-pipeline {
   display: flex;
-  align-items: stretch;
-  gap: 8px;
+  align-items: flex-start;
+  gap: 6px;
   flex-wrap: wrap;
 }
 .vg-pipeline-tb {
@@ -1382,7 +1341,7 @@ dialog.wb-sheet::backdrop {
   transform: rotate(90deg);
 }
 .vg-node {
-  flex: 1 1 112px;
+  flex: 1 1 132px;
   min-width: 0;
   padding: 8px 10px;
   background: var(--bg-panel);
@@ -1390,6 +1349,11 @@ dialog.wb-sheet::backdrop {
   border-left: 2px solid var(--border-hairline);
   border-radius: 2px;
   cursor: pointer;
+}
+.vg-step-idx {
+  color: var(--fg-muted);
+  font-size: 11px;
+  flex-shrink: 0;
 }
 .vg-node:hover,
 .vg-node:focus-visible,
@@ -1568,32 +1532,57 @@ dialog.wb-sheet::backdrop {
 .vg-tb {
   display: none;
 }
+.vg-grid-dot {
+  fill: color-mix(in srgb, var(--border-hairline) 55%, transparent);
+}
 .vg-group-box {
-  fill: color-mix(in srgb, var(--bg-panel) 72%, transparent);
+  fill: color-mix(in srgb, var(--bg-panel) 55%, var(--bg-canvas));
   stroke: var(--border-hairline);
   stroke-width: 1;
+}
+.vg-group.vg-st-planned .vg-group-box {
   stroke-dasharray: 4 3;
 }
-.vg-group-lbl-bg {
-  fill: var(--bg-panel);
+.vg-group-hdr-bg {
+  fill: color-mix(in srgb, var(--bg-elevated) 78%, var(--bg-panel));
+  stroke: none;
+}
+.vg-group-sep {
   stroke: var(--border-hairline);
-  stroke-width: 0.75;
+  stroke-width: 1;
 }
 .vg-group-label {
   fill: var(--fg-muted);
   font-family: var(--font-mono);
   font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
 }
 .vg-box {
   fill: var(--bg-panel);
   stroke: var(--border-hairline);
-  stroke-width: 1.2;
+  stroke-width: 1;
 }
-.vg-svg-node.vg-st-ok .vg-box { stroke: var(--state-ok); }
-.vg-svg-node.vg-st-active .vg-box { stroke: var(--accent-primary); stroke-width: 1.6; }
-.vg-svg-node.vg-st-warn .vg-box { stroke: var(--state-warn); }
-.vg-svg-node.vg-st-err .vg-box { stroke: var(--state-err); }
+.vg-svg-node.vg-st-ok .vg-box { stroke: color-mix(in srgb, var(--state-ok) 45%, var(--border-hairline)); }
+.vg-svg-node.vg-st-active .vg-box {
+  fill: color-mix(in srgb, var(--accent-primary) 7%, var(--bg-panel));
+  stroke: var(--accent-primary);
+  stroke-width: 1.25;
+}
+.vg-svg-node.vg-st-warn .vg-box { stroke: color-mix(in srgb, var(--state-warn) 45%, var(--border-hairline)); }
+.vg-svg-node.vg-st-err .vg-box { stroke: color-mix(in srgb, var(--state-err) 45%, var(--border-hairline)); }
 .vg-svg-node.vg-st-planned .vg-box { stroke: var(--fg-muted); stroke-dasharray: 4 3; }
+.vg-node-rail,
+.vg-group-tick {
+  pointer-events: none;
+}
+.vg-rail-neutral { fill: var(--border-hairline); }
+.vg-rail-ok { fill: var(--state-ok); }
+.vg-rail-active { fill: var(--accent-primary); }
+.vg-rail-warn { fill: var(--state-warn); }
+.vg-rail-err { fill: var(--state-err); }
+.vg-rail-planned { fill: var(--fg-muted); }
 .vg-svg-node { cursor: pointer; }
 .vg-svg-node:hover .vg-box,
 .vg-svg-node.is-selected .vg-box { fill: var(--bg-elevated); }
@@ -1610,14 +1599,17 @@ dialog.wb-sheet::backdrop {
 }
 .vg-edge {
   fill: none;
-  stroke: var(--fg-muted);
-  stroke-width: 1.25;
+  stroke: color-mix(in srgb, var(--fg-muted) 82%, var(--border-hairline));
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .vg-edge-ok { stroke: var(--state-ok); }
 .vg-edge-active { stroke: var(--accent-primary); }
 .vg-edge-warn { stroke: var(--state-warn); }
 .vg-edge-err { stroke: var(--state-err); }
 .vg-edge.is-dashed { stroke-dasharray: 5 3; }
+.vg-port-dot { stroke: var(--bg-canvas); stroke-width: 1; }
 .vg-arrow-head { fill: var(--fg-muted); }
 .vg-head-ok { fill: var(--state-ok); }
 .vg-head-active { fill: var(--accent-primary); }
@@ -1626,10 +1618,10 @@ dialog.wb-sheet::backdrop {
 .vg-edge-lbl-bg {
   fill: var(--bg-canvas);
   stroke: var(--border-hairline);
-  stroke-width: 0.75;
+  stroke-width: 1;
 }
 .vg-edge-lbl {
-  fill: var(--fg-muted);
+  fill: color-mix(in srgb, var(--fg-primary) 82%, var(--fg-muted));
   font-family: var(--font-mono);
   font-size: 11px;
 }

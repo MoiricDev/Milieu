@@ -3,24 +3,27 @@
 //! Tier 1 (`Pipeline`, `Layers`, `Matrix`, `Sequence`) emits semantic HTML/CSS
 //! that reflows natively under `@container` queries. Tier 2 (`Graph`) delegates
 //! coordinate placement and orthogonal edge routing to a swappable
-//! [`GraphLayoutEngine`] (defaulting to [`GraphlayEngine`]) and emits dual
+//! [`GraphLayoutEngine`] (defaulting to [`ElkEngine`]) and emits dual
 //! token-classed `LR`/`TB` SVGs with zero inline `style=` or raw hex colors.
 
 #![forbid(unsafe_code)]
 
 extern crate alloc;
 
+mod elk_config;
+mod elk_engine;
+mod elk_extract;
 mod graph_outline;
-mod graphlay_engine;
 mod html_tier1;
 mod hulls;
 mod layout;
 mod render;
 mod runtime_visuals;
+mod svg_path;
 mod svg_tier2;
 mod text_wrap;
 
-pub use graphlay_engine::GraphlayEngine;
+pub use elk_engine::ElkEngine;
 pub use layout::{
     GraphLayoutEngine, PositionedEdge, PositionedGraph, PositionedGroup, PositionedNode,
     PositionedPoint,
