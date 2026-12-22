@@ -12,12 +12,14 @@ pub struct PositionedPoint {
     pub y: f64,
 }
 
-/// Laid-out node rectangle with carried semantic metadata.
+/// Laid-out node rectangle with carried semantic metadata and wrapped display lines.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PositionedNode {
     pub id: String,
     pub label: String,
+    pub label_lines: Vec<String>,
     pub subtitle: Option<String>,
+    pub subtitle_lines: Vec<String>,
     pub status: NodeStatus,
     pub detail: Option<String>,
     pub file_ref: Option<String>,
@@ -27,12 +29,15 @@ pub struct PositionedNode {
     pub h: f64,
 }
 
-/// Laid-out directed edge polyline with optional label anchor.
+/// Laid-out directed edge polyline with optional wrapped label box and anchor.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PositionedEdge {
     pub from: String,
     pub to: String,
     pub label: Option<String>,
+    pub label_lines: Vec<String>,
+    pub label_w: f64,
+    pub label_h: f64,
     pub dashed: bool,
     pub status: NodeStatus,
     pub reversed: bool,
@@ -73,17 +78,6 @@ pub trait GraphLayoutEngine {
         groups: &[GraphGroup],
         direction: Direction,
     ) -> Result<PositionedGraph, String>;
-}
-
-/// Computes minimum readable box dimensions (`char_count * 7.5 + 36 <= width`).
-#[must_use]
-pub(crate) fn measure_node_box(label: &str, subtitle: Option<&str>) -> (f64, f64) {
-    let label_chars = label.chars().count();
-    let sub_chars = subtitle.map_or(0, |s| s.chars().count());
-    let max_chars = label_chars.max(sub_chars) as f64;
-    let w = (max_chars * 7.5 + 36.0).clamp(140.0, 260.0);
-    let h = if subtitle.is_some() { 58.0 } else { 44.0 };
-    (w, h)
 }
 
 /// Escapes HTML/SVG attribute and text content safely.

@@ -60,24 +60,32 @@ pub fn render_visual_html_with(
     out.push_str("</span><span class=\"badge mono\">");
     out.push_str(kind);
     out.push_str("</span></div><div class=\"vg-hdr-actions\">");
-    for chip in &doc.metrics {
-        let cst = status_slug(chip.status);
-        out.push_str("<span class=\"vg-metric mono num vg-st-");
-        out.push_str(cst);
-        out.push_str("\">");
-        push_escaped(&mut out, &chip.label);
-        out.push(' ');
-        push_escaped(&mut out, &chip.value);
-        out.push_str("</span>");
-    }
     if is_graph {
+        out.push_str(
+            "<button type=\"button\" class=\"btn-ghost meta mono\" data-vg-toggle-view=\"1\" aria-pressed=\"false\">Outline</button>",
+        );
         out.push_str(
             "<button type=\"button\" class=\"btn-ghost meta mono\" data-vg-export-svg=\"1\" aria-label=\"Export SVG\">SVG</button>",
         );
     }
     out.push_str(
-        "<button type=\"button\" class=\"btn-ghost meta mono\" data-vg-expand=\"1\" aria-label=\"Expand visual\">Expand</button></div></header><div class=\"vg-body\">",
+        "<button type=\"button\" class=\"btn-ghost meta mono\" data-vg-expand=\"1\" aria-label=\"Expand visual\">Expand</button></div></header>",
     );
+    if !doc.metrics.is_empty() {
+        out.push_str("<div class=\"vg-metrics\">");
+        for chip in &doc.metrics {
+            let cst = status_slug(chip.status);
+            out.push_str("<span class=\"vg-metric mono num vg-st-");
+            out.push_str(cst);
+            out.push_str("\"><span class=\"vg-metric-k\">");
+            push_escaped(&mut out, &chip.label);
+            out.push_str("</span><span class=\"vg-metric-v\">");
+            push_escaped(&mut out, &chip.value);
+            out.push_str("</span></span>");
+        }
+        out.push_str("</div>");
+    }
+    out.push_str("<div class=\"vg-body\">");
 
     match &doc.spec {
         VisualSpec::Pipeline { steps, direction } => {
@@ -98,7 +106,7 @@ pub fn render_visual_html_with(
             let tb = engine
                 .layout(nodes, edges, groups, Direction::TopToBottom)
                 .map_err(VisualRenderError::Layout)?;
-            push_dual_graph_svg(&mut out, &seed, &lr, &tb);
+            push_dual_graph_svg(&mut out, &seed, &lr, &tb, nodes, edges, groups);
         }
     }
 
