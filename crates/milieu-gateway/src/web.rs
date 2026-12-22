@@ -170,7 +170,7 @@ pub(crate) fn render_home_html(
     push_inspector(&mut html, wid, cursor_seq, turn_status, is_home, &meta);
     html.push_str("</div>");
     push_mobile_nav_and_dialogs(&mut html, wid, cursor_seq, turn_status, is_home, &meta);
-    html.push_str("<script src=\"/ui_machine.js?v=16\" defer></script><script src=\"/app.js?v=16\" defer></script></div></body></html>");
+    html.push_str("<script src=\"/ui_machine.js?v=17\" defer></script><script src=\"/app.js?v=17\" defer></script></div></body></html>");
     html
 }
 
