@@ -10,6 +10,14 @@ api_surface = "milieu_core::StreamProjection"
 cli_command = "milieu tail"
 consumers = ["milieu-bridge", "milieu-tui", "milieu-gateway"]
 
+[capabilities.visual-renderer]
+owner = "milieu-visual::render_visual_html"
+layer = "ports"
+status = "active"
+api_surface = "milieu_visual::render_visual_html"
+cli_command = "milieu gateway"
+consumers = ["milieu-gateway", "milieu-tui"]
+
 [capabilities.uds-bridge]
 owner = "milieu-bridge::HexCoreBridge"
 layer = "adapter"

@@ -3,7 +3,7 @@
 - **Status.** Normative (Desktop, Tablet, and Mobile Workbench PWA and pairing contract)
 - **Upstream protocol.** `HexCore` `hexcore-protocol` (`docs/specs/hexcore-protocol-v1.md`)
 - **Design contract.** [DESIGN.md](../../DESIGN.md)
-- **Workspace constraints.** `#![forbid(unsafe_code)]`; `milieu-gateway` is part of the `<= 5` crate workspace (`milieu-core`, `milieu-bridge`, `milieu-tui`, `milieu-gateway`, `xtask`); `<= 350` **total** lines per `.rs` file (including `#[cfg(test)]`); zero lateral dependency on `milieu-bridge`; zero model identifiers, zero provider clients, zero `std::process::Command` in production, zero WebAuthn or passkey verification, and zero `/tmp` path fallbacks.
+- **Workspace constraints.** `#![forbid(unsafe_code)]`; `milieu-gateway` is part of the `<= 6` crate workspace (`milieu-core`, `milieu-visual`, `milieu-bridge`, `milieu-tui`, `milieu-gateway`, `xtask`); `<= 350` **total** lines per `.rs` file (including `#[cfg(test)]`); zero lateral dependency on `milieu-bridge`; zero model identifiers, zero provider clients, zero `std::process::Command` in production, zero WebAuthn or passkey verification, and zero `/tmp` path fallbacks.
 
 The key words MUST, MUST NOT, SHOULD, and MAY are normative. No Rust type, trait, or function defined here may carry version suffixes (`V1`/`V2`).
 

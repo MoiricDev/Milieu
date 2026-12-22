@@ -1,6 +1,6 @@
 # Sovereign Hexagonal Standard
 
-This document defines the normative hexagonal architecture standard for `MoiricDev` Rust workspaces and records how `Milieu` instantiates it across its five-crate layout.
+This document defines the normative hexagonal architecture standard for `MoiricDev` Rust workspaces and records how `Milieu` instantiates it across its six-crate layout.
 
 ## Five-Layer Workspace Layout
 
@@ -9,10 +9,10 @@ Every repository organizes code into inward-only layers. Dependencies point towa
 | Layer | Fleet Pattern | `Milieu` Crate Mapping | Purity and Dependency Rules |
 | --- | --- | --- | --- |
 | 1. Core / Kernel | `crates/<repo>-kernel` or `milieu-core` | `crates/milieu-core` | `#![no_std]` plus `extern crate alloc`, `#![forbid(unsafe_code)]`, no `build.rs`, zero external crates unless allowlisted in `PURITY.toml` (`hexcore-protocol` only in `Milieu`). Pure projections, classifiers, and bounded codecs. Time and entropy arrive only as explicit inputs. |
-| 2. Ports | Optional (`crates/<repo>-ports`) | Omitted in `Milieu` | When present, `#![no_std]` plus `extern crate alloc`, `#![forbid(unsafe_code)]`, depending only on the core crate with domain-only trait signatures. `Milieu` binds directly to `hexcore-protocol` and `milieu-core` without an intermediate ports crate. |
+| 2. Ports | Optional (`crates/<repo>-ports`) | `crates/milieu-visual` | `#![no_std]` plus `extern crate alloc`, `#![forbid(unsafe_code)]`, `build_scripts = false`, allowlisted dependencies (`graph-ir`, `elkrs`) in `crates/milieu-visual/PURITY.toml`, and `<= 200` total lines per `.rs` file. Pure conceptual HTML/CSS and ELK SVG rendering with swappable `GraphLayoutEngine`. |
 | 3. Application | Optional (`crates/<repo>-app`) | Omitted in `Milieu` | When present, `#![no_std]` plus `extern crate alloc`, `#![forbid(unsafe_code)]`, depending only on core and ports. `Milieu` keeps orchestration inside `HexCore`. |
-| 4. Adapters | `crates/<adapter>` or `adapters/<name>` | `crates/milieu-bridge`, `crates/milieu-gateway` | Isolates real I/O, OS sockets, HTTP/SSE, or offline VCR fixtures. Depends only inward on `milieu-core` (plus `hexcore-protocol`). Zero lateral adapter-to-adapter edges (`milieu-gateway` does not depend on `milieu-bridge`). |
-| 5. Composition Root | `crates/<repo>-cli` or `milieu-tui` | `crates/milieu-tui` | Wires concrete adapters (`milieu-bridge`, `milieu-gateway`) with `milieu-core` and owns process entry, Ratatui rendering, CLI flags, and exit codes. |
+| 4. Adapters | `crates/<adapter>` or `adapters/<name>` | `crates/milieu-bridge`, `crates/milieu-gateway` | Isolates real I/O, OS sockets, HTTP/SSE, or offline VCR fixtures. Depends only inward on `milieu-core` and `milieu-visual` (plus `hexcore-protocol`/`graph-ir`). Zero lateral adapter-to-adapter edges (`milieu-gateway` does not depend on `milieu-bridge`). |
+| 5. Composition Root | `crates/<repo>-cli` or `milieu-tui` | `crates/milieu-tui` | Wires concrete adapters (`milieu-bridge`, `milieu-gateway`) with `milieu-core` and `milieu-visual`, and owns process entry, Ratatui rendering, CLI flags, and exit codes. |
 
 `xtask` sits outside the runtime graph. No crate may depend on `xtask`, and `xtask` carries zero external dependencies so verification runs offline with `--locked`.
 
@@ -30,10 +30,10 @@ Each transport or adapter operation executes one bounded I/O, translation, or ve
 
 `Milieu` carries four governance files checked by `xtask`:
 
-- **`crates/milieu-core/PURITY.toml`.** Declares `#![no_std]`, `#![forbid(unsafe_code)]`, `build_scripts = false`, allowlisted dependencies (`hexcore-protocol`), denied dependency classes, and forbidden inner-crate tokens.
+- **`crates/milieu-core/PURITY.toml` & `crates/milieu-visual/PURITY.toml`.** Declare `#![no_std]`, `#![forbid(unsafe_code)]`, `build_scripts = false`, allowlisted dependencies, denied dependency classes, and forbidden inner-crate tokens.
 - **`docs/architecture/capabilities.toml`.** Maps each active capability to one owning `<crate>::<symbol>`, `api_surface`, and `cli_command`.
 - **`verification/trust-boundary.toml`.** Partitions `[protected.specification]`, `[protected.verifier]`, and `[implementation]` paths for Two-Room Frozen-Proof enforcement.
-- **`xtask/RATCHET.toml`.** Caps every `.rs` file under `src/` at `350` total lines and rejects silent error masks (`let _ =`, `.unwrap_or_default()`, `.unwrap_or(0)`, `.ok();`, and `drop(call())`).
+- **`xtask/RATCHET.toml`.** Caps every `.rs` file under `src/` at `350` total lines (`200` lines in `Layer::Ports`) and rejects silent error masks (`let _ =`, `.unwrap_or_default()`, `.unwrap_or(0)`, `.ok();`, and `drop(call())`).
 
 `xtask` enforces every invariant written in `AGENTS.md` rather than leaving rules on paper. Dependency checks read `[dependencies]`, `[build-dependencies]`, `[dependencies.<crate>]`, `[target.<cfg>.dependencies]`, and `package = "..."` aliases. Source scanners strip comments, string literals, and only genuine `#[cfg(test)]` or `#[cfg(all(..., test))]` items so production code placed after a test module or gated behind `#[cfg(any(unix, test))]` stays visible. Repository policy checks verify `AGENTS.md` (`<= 150` lines), `CLAUDE.md` (`@AGENTS.md`), `[profile.release] overflow-checks = true`, zero `.py` or `.sh` repository scripts, `RUSTDOCFLAGS="-D warnings" cargo doc`, `DESIGN.md` token discipline (`ui-discipline`), and GitHub Actions workflow linters (`zizmor` and `actionlint`).
 

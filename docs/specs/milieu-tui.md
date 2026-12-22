@@ -3,7 +3,7 @@
 - **Status.** Normative (first-party Ratatui workbench; Tau fork retired)
 - **Design contract.** [DESIGN.md](../../DESIGN.md)
 - **License.** Workspace root `Apache-2.0` (100% first-party Rust; zero forked upstream code)
-- **Dependencies allowed (`milieu-tui`).** `milieu-core`, `milieu-bridge`, `milieu-gateway`, `hexcore-protocol`, `ratatui` `0.30`, `crossterm` `0.29`, `pulldown-cmark` `0.13`, `unicode-width` `0.2`, and `smol` `2` (unused `nix`, `serde`, and `serde_json` direct dependencies removed).
+- **Dependencies allowed (`milieu-tui`).** `milieu-core`, `milieu-visual`, `milieu-bridge`, `milieu-gateway`, `graph-ir`, `hexcore-protocol`, `ratatui` `0.30`, `crossterm` `0.29`, `pulldown-cmark` `0.13`, `unicode-width` `0.2`, and `smol` `2` (unused `nix`, `serde`, and `serde_json` direct dependencies removed).
 
 The key words MUST, MUST NOT, SHOULD, and MAY are normative. No Rust type, trait, or function defined here may carry version suffixes (`V1`/`V2`).
 
@@ -32,7 +32,7 @@ The key words MUST, MUST NOT, SHOULD, and MAY are normative. No Rust type, trait
 2. **Hairline-first character-cell geometry.**
    - **Zero nested bordered `Block`s.** Vertical padding is always `0`; horizontal padding is at most `1` cell.
    - **Border overhead ceiling.** Structural border cells MUST stay `< 15%` of total character cells at both `80×24` and `120×40`.
-   - **`80×24` (`< 100` columns, single-column collapse).** Row 0 `bg-panel` telemetry bar; Rows 1..20 (`>= 60%` height, target `83.3%`) `bg-canvas` stream/warrant stage; Row 21 shared `─` hairline + lane tag (`80` border cells = `4.17%`); Row 22 borderless `bg-elevated` composer (`min 2` rows when multiline); Row 23 keybar. Sessions rail (`Ctrl+B`), Inspector (`i`), and Command Palette (`Ctrl+K`) open as overlays or drawers.
+   - **`80×24` (`< 100` columns, single-column collapse).** Row 0 `bg-panel` telemetry bar; Rows 1..20 (`>= 60%` height, target `83.3%`) `bg-canvas` stream/warrant stage; Row 21 shared `─` hairline + prompt state tag (`prompt · ready` when idle, `prompt · steer` mid-turn; manual lane toggling removed in favor of auto-steer; `80` border cells = `4.17%`); Row 22 borderless `bg-elevated` composer (`min 2` rows when multiline); Row 23 keybar. Sessions rail (`Ctrl+B`), Inspector (`i`), and Command Palette (`Ctrl+K`) open as overlays or drawers.
    - **`120×40` (`>= 100` columns, 3-pane split).** Row 0 telemetry bar; Rows 1..35 (`87.5%` height) `Length(22)` Sessions rail | `1`-col `│` hairline | `Min(40)` Stream+Diff stage | `1`-col `│` hairline | `Length(33)` Trace/Evid/Runs Inspector; Row 36 shared `─`/`┴` hairline (`190` total border cells = `3.96%`); Rows 37..38 composer; Row 39 keybar.
 3. **Helix and Ghostty visual craft.** `▎` active rails, `✓` / `◐` status glyphs, collapsible tool-call summary rows with right-aligned latency (`Ctrl+O` or `o` toggles `output_preview`), Markdown table rendering (`pulldown_cmark::Options::ENABLE_TABLES`), and line-numbered unified diffs without heavy boxed chrome.
 

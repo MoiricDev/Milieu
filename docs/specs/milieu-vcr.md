@@ -9,7 +9,7 @@ The key words MUST, MUST NOT, SHOULD, and MAY are normative.
 
 ## 1. Purpose, Crate Placement, and Scope
 
-1. `milieu_bridge::vcr` is a fixture storage and cassette-replay module living inside `crates/milieu-bridge/src/vcr/` (not a separate workspace crate, keeping total workspace crates `<= 5`).
+1. `milieu_bridge::vcr` is a fixture storage and cassette-replay module living inside `crates/milieu-bridge/src/vcr/` (not a separate workspace crate, keeping total workspace crates `<= 6`).
 2. It provides deterministic offline fixture recording and replay for `HexCoreBridge`, `milieu tui`, `milieu tail`, and integration tests without spawning a live daemon.
 3. The store layer (`VcrStore`) owns:
    - environment mode and directory parsing (`VcrConfig`);

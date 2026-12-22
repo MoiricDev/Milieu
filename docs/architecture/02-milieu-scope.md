@@ -10,12 +10,13 @@ Milieu is the **human–agent interface** for `HexCore`. `HexCore` runs as a hea
 | Component | Role |
 | --- | --- |
 | `milieu-core` | `#![no_std]` + `alloc` `StreamProjection`, tool-class scope classifier, and bounded `.jsonl` log reader. No I/O. |
+| `milieu-visual` | `#![no_std]` + `alloc` pure-Rust conceptual HTML/CSS and ELK SVG renderer for `graph-ir` visuals (`<= 200` LOC/file). |
 | `milieu-bridge` | Layer 4 `smol` 2 UDS client speaking `hexcore-protocol` directly to `HexCore`, plus clean-room `milieu_bridge::vcr` cassette recording and replay. |
 | `milieu-tui` | First-party Ratatui multi-surface terminal workbench (`80×24` and `120×40`, `DESIGN.md` 10-token palette) and `milieu` CLI entrypoint. |
 | `milieu-gateway` | Loopback-only (`127.0.0.1`) HTTP/SSE gateway for the Desktop, Tablet, and Mobile Workbench PWA reached over Tailscale, using single-use `120 s` pairing tickets/codes (`/?code=` prefetch-safe QR) and `HttpOnly; SameSite=Lax; Max-Age=2592000` cookies. Connects directly to `HexCore` UDS without depending on `milieu-bridge`. |
 | `xtask` | Zero-dependency Rust verification, trust-boundary, ratchet, and `ui-discipline` CLI. |
 
-The workspace stays at `<= 5` crates total (`milieu-core`, `milieu-bridge`, `milieu-tui`, `milieu-gateway`, `xtask`). Both the former `tau-agent` TUI fork and the Tau JSON-lines bridge have been retired.
+The workspace stays at `<= 6` crates total (`milieu-core`, `milieu-visual`, `milieu-bridge`, `milieu-tui`, `milieu-gateway`, `xtask`). Both the former `tau-agent` TUI fork and the Tau JSON-lines bridge have been retired.
 
 ## Trust Model and Authority Rule
 
