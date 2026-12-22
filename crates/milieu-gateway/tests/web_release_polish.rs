@@ -383,11 +383,11 @@ fn ssr_parity_hydration_handoff_tools_thought_steer_compaction_and_evidence() {
 
 #[test]
 fn ux_surfaces_home_composer_empty_session_and_pair_theme() {
-    // Unauthenticated /pair includes early /theme.js?v=18 to avoid Paper FOUC.
+    // Unauthenticated /pair includes early /theme.js?v=19 to avoid Paper FOUC.
     let pair_html = render_workspace_html(false, None, None);
     assert!(
-        pair_html.contains("/theme.js?v=18") && !pair_html.contains("?v=17"),
-        "/pair gate must load /theme.js?v=18 for theme sync"
+        pair_html.contains("/theme.js?v=19") && !pair_html.contains("?v=18"),
+        "/pair gate must load /theme.js?v=19 for theme sync"
     );
     assert!(!pair_html.contains("style=\""));
 
@@ -599,6 +599,38 @@ assert(!appJs.includes('activeSessionWid()).then(function (r) {\n        if (r.o
 assert(appJs.includes('data-resolving'), 'warrant actions must guard in-flight double-tap with data-resolving');
 assert(appJs.includes('ArrowDown') && appJs.includes('ArrowUp'), 'command palette must support ArrowDown/ArrowUp keyboard nav');
 assert(appJs.includes('event: inactive') || appJs.includes("'inactive'"), 'SSE client must handle inactive event without reload loop');
+
+// 9. Semantic session classification, date bucketing, title cleaning, and filtering.
+assert.strictEqual(typeof SM.cleanSessionTitle, 'function');
+assert.strictEqual(typeof SM.groupSessionsForRail, 'function');
+assert.strictEqual(SM.cleanSessionTitle('can you fix the auth bug please'), 'Fix the auth bug please');
+assert.strictEqual(SM.classifySession({ category: 'visual', turn_count: 2 }), 'visual');
+assert.strictEqual(SM.classifySession({ display_title: 'Fix auth.rs compile error', turn_count: 1 }), 'code');
+assert.strictEqual(SM.classifySession({ display_title: 'What do folks say about latest papers', turn_count: 1 }), 'research');
+assert.strictEqual(SM.classifySession({ turn_count: 0, turn_status: 'idle' }), 'empty');
+const nowMs = Date.UTC(2026, 11, 21, 18, 0, 0);
+const grouped = SM.groupSessionsForRail([
+  { work_item_id: '10', display_title: 'Running task', turn_status: 'active', category: 'code', turn_count: 1, last_activity_ms: nowMs - 60000 },
+  { work_item_id: '11', display_title: 'JEPA diagram', turn_status: 'sealed', category: 'visual', turn_count: 2, last_activity_ms: nowMs - 1200000 },
+  { work_item_id: '12', display_title: 'Paper review', turn_status: 'sealed', category: 'research', turn_count: 3, last_activity_ms: nowMs - 86400000 },
+  { work_item_id: '13', display_title: 'Old work', turn_status: 'sealed', category: 'chat', turn_count: 1, last_activity_ms: nowMs - 4 * 86400000 },
+  { work_item_id: '14', display_title: 'Ancient', turn_status: 'sealed', category: 'chat', turn_count: 1, last_activity_ms: nowMs - 14 * 86400000 },
+  { work_item_id: '15', display_title: 'Default Session', turn_status: 'idle', category: 'empty', turn_count: 0, last_activity_ms: nowMs - 300000 }
+], nowMs, '', '', 'all');
+assert.deepStrictEqual(grouped.groups.map(g => g.key), ['active', 'today', 'yesterday', 'week', 'earlier']);
+assert.strictEqual(grouped.emptyItems.length, 1);
+assert.strictEqual(grouped.emptyItems[0].work_item_id, '15');
+const currentEmpty = SM.groupSessionsForRail([
+  { work_item_id: '15', display_title: 'Default Session', turn_status: 'idle', category: 'empty', turn_count: 0, last_activity_ms: nowMs }
+], nowMs, '15', '', 'all');
+assert.strictEqual(currentEmpty.emptyItems.length, 0);
+assert.strictEqual(currentEmpty.groups[0].key, 'today');
+const vizOnly = SM.groupSessionsForRail([
+  { work_item_id: '11', display_title: 'JEPA diagram', turn_status: 'sealed', category: 'visual', turn_count: 2, last_activity_ms: nowMs },
+  { work_item_id: '12', display_title: 'Fix bug', turn_status: 'sealed', category: 'code', turn_count: 1, last_activity_ms: nowMs }
+], nowMs, '', 'jepa', 'visual');
+assert.strictEqual(vizOnly.groups.length, 1);
+assert.strictEqual(vizOnly.groups[0].items[0].work_item_id, '11');
 "#;
 
     let out = Command::new("node")
@@ -668,6 +700,10 @@ fn home_formats_human_readable_session_titles_and_relative_time() {
         "Home must humanize `default` session name"
     );
     assert!(
+        html.contains("sess-cat") && html.contains("sess-group-hdr"),
+        "Home session rows must include semantic category tags and date headers"
+    );
+    assert!(
         html.contains("ago") || html.contains("just now"),
         "Home session rows must include relative activity timestamps"
     );
@@ -680,18 +716,18 @@ fn live_chunked_markdown_rejected_controls_and_mobile_topbar_oracles() {
     // 1. Cache-bust consistency across sw.js, web.rs, web_sections.rs, web_pair.rs.
     let sw = include_str!("../assets/sw.js");
     assert!(
-        sw.contains("milieu-workbench-v18") && !sw.contains("milieu-workbench-v17"),
-        "sw.js must bump cache to milieu-workbench-v18"
+        sw.contains("milieu-workbench-v19") && !sw.contains("milieu-workbench-v18"),
+        "sw.js must bump cache to milieu-workbench-v19"
     );
     let home_html = render_workspace_html(true, None, None);
     assert!(
-        home_html.contains("/ui_machine.js?v=18")
-            && home_html.contains("/app.js?v=18")
-            && home_html.contains("/app.css?v=18")
-            && home_html.contains("/tokens.css?v=18")
-            && home_html.contains("/theme.js?v=18")
-            && !home_html.contains("?v=17"),
-        "workbench HTML must serve ?v=18 assets with zero stale ?v=17 references"
+        home_html.contains("/ui_machine.js?v=19")
+            && home_html.contains("/app.js?v=19")
+            && home_html.contains("/app.css?v=19")
+            && home_html.contains("/tokens.css?v=19")
+            && home_html.contains("/theme.js?v=19")
+            && !home_html.contains("?v=18"),
+        "workbench HTML must serve ?v=19 assets with zero stale ?v=18 references"
     );
     assert!(
         home_html.contains("Profile &amp; Reasoning")

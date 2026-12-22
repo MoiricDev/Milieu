@@ -229,6 +229,10 @@ fn visual_modal_tools_and_zero_scroll_trap_css_invariants() {
         ".vg-node-rail",
         ".vg-grid-dot {",
         ".vg-port-dot {",
+        ".wb-rail-filter {",
+        ".sess-group-hdr {",
+        ".sess-cat-visual {",
+        ".sess-empty-fold {",
     ] {
         assert!(css.contains(needle), "app.css missing `{needle}`");
     }

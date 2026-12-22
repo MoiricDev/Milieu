@@ -514,8 +514,8 @@ fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
             "Profile &amp; Reasoning",
             "aria-label=\"Profile\"",
             "data-trace-field=\"profile\"",
-            "/theme.js?v=18",
-            "?v=18",
+            "/theme.js?v=19",
+            "?v=19",
         ] {
             assert!(html.contains(needle), "{path} missing `{needle}`");
         }
@@ -563,8 +563,8 @@ fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
 
     let sw = include_str!("../assets/sw.js");
     assert!(
-        sw.contains("milieu-workbench-v18") && !sw.contains("milieu-workbench-v17"),
-        "sw.js cache version must be milieu-workbench-v18"
+        sw.contains("milieu-workbench-v19") && !sw.contains("milieu-workbench-v18"),
+        "sw.js cache version must be milieu-workbench-v19"
     );
     assert!(
         sw.contains("/ui_machine.js")

@@ -109,7 +109,7 @@ fn assert_elk_geometry_invariants(g: &milieu_visual::PositionedGraph, nodes: &[G
         assert!(
             pn.x >= pg.x - 0.5
                 && pn.x + pn.w <= pg.x + pg.w + 0.5
-                && pn.y >= pg.y + 24.0 - 0.5
+                && pn.y >= pg.y + 40.0 - 0.5
                 && pn.y + pn.h <= pg.y + pg.h + 0.5,
             "node `{}` ({:.1},{:.1},{:.1}x{:.1}) escapes group `{}` body ({:.1},{:.1},{:.1}x{:.1}) in {:?}",
             pn.id,
@@ -429,6 +429,15 @@ fn elk_produces_non_overlapping_dag_and_cyclic_layouts_with_hulls() {
     assert!(html.contains("vg-port-dot"));
     assert!(html.contains("data-vg-export-svg=\"1\""));
     assert!(html.contains("is-dashed"));
+    // Structural SVG layering: ALL edges must render BEFORE group header labels so shafts never strike text.
+    let last_edge = html.rfind("<path class=\"vg-edge").expect("edge path");
+    let first_hdr = html
+        .find("<text class=\"vg-group-label")
+        .expect("group label");
+    assert!(
+        last_edge < first_hdr,
+        "SVG edges must paint before group header labels (last_edge={last_edge}, first_hdr={first_hdr})"
+    );
 }
 
 #[test]
