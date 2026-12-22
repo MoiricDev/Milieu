@@ -320,3 +320,259 @@ fn escapes_xss_payloads_and_builds_runtime_pipeline() {
     let live_html = render_visual_html(&live).expect("live pipeline");
     assert!(live_html.contains("Turn · tandem"));
 }
+
+#[test]
+fn dense_four_group_long_label_graph_stays_compact_and_unclipped() {
+    let nodes = vec![
+        GraphNode {
+            id: String::from("text"),
+            label: String::from("Your prompt"),
+            subtitle: None,
+            status: NodeStatus::Neutral,
+            group: Some(String::from("in")),
+            detail: None,
+            file_ref: None,
+        },
+        GraphNode {
+            id: String::from("frame"),
+            label: String::from("Video / scene"),
+            subtitle: None,
+            status: NodeStatus::Neutral,
+            group: Some(String::from("in")),
+            detail: None,
+            file_ref: None,
+        },
+        GraphNode {
+            id: String::from("llm"),
+            label: String::from("Reasoner — predicts next word"),
+            subtitle: None,
+            status: NodeStatus::Neutral,
+            group: Some(String::from("text")),
+            detail: None,
+            file_ref: None,
+        },
+        GraphNode {
+            id: String::from("out"),
+            label: String::from("Exact text: code · JSON · quotes"),
+            subtitle: None,
+            status: NodeStatus::Ok,
+            group: Some(String::from("text")),
+            detail: None,
+            file_ref: None,
+        },
+        GraphNode {
+            id: String::from("wm"),
+            label: String::from("World Model — predicts latent gist"),
+            subtitle: None,
+            status: NodeStatus::Neutral,
+            group: Some(String::from("world")),
+            detail: None,
+            file_ref: None,
+        },
+        GraphNode {
+            id: String::from("gist"),
+            label: String::from("Numbers: \"that move goes somewhere good\""),
+            subtitle: None,
+            status: NodeStatus::Ok,
+            group: Some(String::from("world")),
+            detail: None,
+            file_ref: None,
+        },
+        GraphNode {
+            id: String::from("trap"),
+            label: String::from("Collapse cheat: same gist every time"),
+            subtitle: None,
+            status: NodeStatus::Err,
+            group: Some(String::from("trap")),
+            detail: None,
+            file_ref: None,
+        },
+        GraphNode {
+            id: String::from("dec"),
+            label: String::from("Add a text decoder → rebuilt core"),
+            subtitle: None,
+            status: NodeStatus::Warn,
+            group: Some(String::from("trap")),
+            detail: None,
+            file_ref: None,
+        },
+    ];
+    let edges = vec![
+        GraphEdge {
+            from: String::from("text"),
+            to: String::from("llm"),
+            label: None,
+            dashed: false,
+            status: NodeStatus::Neutral,
+        },
+        GraphEdge {
+            from: String::from("llm"),
+            to: String::from("out"),
+            label: Some(String::from("exact tokens")),
+            dashed: false,
+            status: NodeStatus::Neutral,
+        },
+        GraphEdge {
+            from: String::from("frame"),
+            to: String::from("wm"),
+            label: None,
+            dashed: false,
+            status: NodeStatus::Neutral,
+        },
+        GraphEdge {
+            from: String::from("wm"),
+            to: String::from("gist"),
+            label: Some(String::from("no words come out")),
+            dashed: false,
+            status: NodeStatus::Neutral,
+        },
+        GraphEdge {
+            from: String::from("wm"),
+            to: String::from("trap"),
+            label: Some(String::from("lazy path")),
+            dashed: false,
+            status: NodeStatus::Neutral,
+        },
+        GraphEdge {
+            from: String::from("gist"),
+            to: String::from("dec"),
+            label: Some(String::from("can't answer \"write me code\"")),
+            dashed: false,
+            status: NodeStatus::Neutral,
+        },
+    ];
+    let groups = vec![
+        GraphGroup {
+            id: String::from("in"),
+            label: String::from("Input"),
+            parent: None,
+            status: NodeStatus::Neutral,
+        },
+        GraphGroup {
+            id: String::from("text"),
+            label: String::from("Text model"),
+            parent: None,
+            status: NodeStatus::Neutral,
+        },
+        GraphGroup {
+            id: String::from("world"),
+            label: String::from("World model"),
+            parent: None,
+            status: NodeStatus::Neutral,
+        },
+        GraphGroup {
+            id: String::from("trap"),
+            label: String::from("Why it cannot drop in"),
+            parent: None,
+            status: NodeStatus::Neutral,
+        },
+    ];
+
+    let lr = GraphlayEngine
+        .layout(&nodes, &edges, &groups, Direction::LeftToRight)
+        .expect("LR dense layout");
+    let tb = GraphlayEngine
+        .layout(&nodes, &edges, &groups, Direction::TopToBottom)
+        .expect("TB dense layout");
+
+    assert_no_node_overlap(&lr);
+    assert_no_node_overlap(&tb);
+    assert!(
+        tb.width <= 520.0,
+        "TB width exploded past 520px: {:.1} (h={:.1})",
+        tb.width,
+        tb.height
+    );
+    for g in [&lr, &tb] {
+        for (i, a) in g.groups.iter().enumerate() {
+            for b in &g.groups[i + 1..] {
+                let x_ov = a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5;
+                let y_ov = a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5;
+                assert!(
+                    !(x_ov && y_ov),
+                    "sibling groups `{}` and `{}` overlap in {:?}",
+                    a.id,
+                    b.id,
+                    g.direction
+                );
+            }
+        }
+        for n in &g.nodes {
+            assert!(
+                !n.label_lines.is_empty(),
+                "node `{}` missing wrapped lines",
+                n.id
+            );
+            for line in &n.label_lines {
+                let needed = line.chars().count() as f64 * 7.6 + 24.0;
+                assert!(
+                    needed <= n.w + 1.0,
+                    "wrapped line `{line}` ({needed:.1}px) overflows node `{}` ({:.1}px)",
+                    n.id,
+                    n.w
+                );
+            }
+        }
+        for e in &g.edges {
+            if !e.label_lines.is_empty()
+                && let Some(a) = e.label_anchor
+            {
+                assert!(
+                    a.x - e.label_w / 2.0 >= -0.5
+                        && a.x + e.label_w / 2.0 <= g.width + 0.5
+                        && a.y - e.label_h / 2.0 >= -0.5
+                        && a.y + e.label_h / 2.0 <= g.height + 0.5,
+                    "edge label `{:?}` outside canvas ({:.1}x{:.1}): anchor=({:.1},{:.1}) size=({:.1}x{:.1})",
+                    e.label,
+                    g.width,
+                    g.height,
+                    a.x,
+                    a.y,
+                    e.label_w,
+                    e.label_h
+                );
+            }
+        }
+    }
+
+    let doc = VisualDocument {
+        title: String::from("World model comparison"),
+        caption: Some(String::from("Latent prediction versus token generation.")),
+        metrics: vec![
+            MetricChip {
+                label: String::from("Claim: solved"),
+                value: String::from("unevidenced"),
+                status: NodeStatus::Err,
+            },
+            MetricChip {
+                label: String::from("Literature hits"),
+                value: String::from("0 verified results"),
+                status: NodeStatus::Warn,
+            },
+            MetricChip {
+                label: String::from("Latency delta"),
+                value: String::from("beats baseline on 10/11 tasks"),
+                status: NodeStatus::Ok,
+            },
+        ],
+        spec: VisualSpec::Graph {
+            nodes,
+            edges,
+            groups,
+            direction: Some(Direction::LeftToRight),
+        },
+    };
+    let html = render_visual_html(&doc).expect("dense html");
+    assert_csp_clean(&html);
+    for needle in [
+        "<tspan",
+        "data-vg-w=\"",
+        "data-vg-h=\"",
+        "class=\"vg-metrics\"",
+        "class=\"vg-graph-outline\"",
+        "data-vg-toggle-view=\"1\"",
+        "class=\"vg-group-lbl-bg\"",
+    ] {
+        assert!(html.contains(needle), "dense HTML missing `{needle}`");
+    }
+}

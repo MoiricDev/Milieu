@@ -189,3 +189,42 @@ fn ui_machine_detects_open_visual_fence() {
         assert!(res.status.success(), "node check failed: {res:?}");
     }
 }
+
+#[test]
+fn visual_modal_tools_and_zero_scroll_trap_css_invariants() {
+    let html = render_workspace_html(true, None, None);
+    for needle in [
+        "id=\"wb-visual-modal-tools\"",
+        "data-vg-orient=\"tb\"",
+        "data-vg-orient=\"lr\"",
+        "data-vg-zoom=\"out\"",
+        "data-vg-zoom=\"fit\"",
+        "data-vg-zoom=\"one\"",
+        "data-vg-zoom=\"in\"",
+    ] {
+        assert!(html.contains(needle), "modal HTML missing `{needle}`");
+    }
+
+    let css = include_str!("../assets/app.css");
+    assert!(
+        !css.contains(
+            ".vg-body {\n  padding: 10px;\n  background: var(--bg-canvas);\n  overflow-x: auto;"
+        ),
+        ".vg-body must not create a nested scroll trap via overflow-x: auto"
+    );
+    assert!(
+        !css.contains(".vg-graph-wrap {\n  width: 100%;\n  overflow-x: auto;"),
+        ".vg-graph-wrap must not create a nested scroll trap via overflow-x: auto"
+    );
+    for needle in [
+        "touch-action: pan-y;",
+        ".vg-metrics {",
+        ".vg-graph-outline {",
+        "data-vg-dense-mobile=\"1\"",
+        "dialog.wb-sheet.wb-sheet-visual {",
+        "height: 100dvh;",
+        "overflow-y: hidden;",
+    ] {
+        assert!(css.contains(needle), "app.css missing `{needle}`");
+    }
+}

@@ -383,11 +383,11 @@ fn ssr_parity_hydration_handoff_tools_thought_steer_compaction_and_evidence() {
 
 #[test]
 fn ux_surfaces_home_composer_empty_session_and_pair_theme() {
-    // Unauthenticated /pair includes early /theme.js?v=14 to avoid Paper FOUC.
+    // Unauthenticated /pair includes early /theme.js?v=15 to avoid Paper FOUC.
     let pair_html = render_workspace_html(false, None, None);
     assert!(
-        pair_html.contains("/theme.js?v=14") && !pair_html.contains("?v=13"),
-        "/pair gate must load /theme.js?v=14 for theme sync"
+        pair_html.contains("/theme.js?v=15") && !pair_html.contains("?v=14"),
+        "/pair gate must load /theme.js?v=15 for theme sync"
     );
     assert!(!pair_html.contains("style=\""));
 
@@ -652,18 +652,18 @@ fn live_chunked_markdown_rejected_controls_and_mobile_topbar_oracles() {
     // 1. Cache-bust consistency across sw.js, web.rs, web_sections.rs, web_pair.rs.
     let sw = include_str!("../assets/sw.js");
     assert!(
-        sw.contains("milieu-workbench-v14") && !sw.contains("milieu-workbench-v13"),
-        "sw.js must bump cache to milieu-workbench-v14"
+        sw.contains("milieu-workbench-v15") && !sw.contains("milieu-workbench-v14"),
+        "sw.js must bump cache to milieu-workbench-v15"
     );
     let home_html = render_workspace_html(true, None, None);
     assert!(
-        home_html.contains("/ui_machine.js?v=14")
-            && home_html.contains("/app.js?v=14")
-            && home_html.contains("/app.css?v=14")
-            && home_html.contains("/tokens.css?v=14")
-            && home_html.contains("/theme.js?v=14")
-            && !home_html.contains("?v=13"),
-        "workbench HTML must serve ?v=14 assets with zero stale ?v=13 references"
+        home_html.contains("/ui_machine.js?v=15")
+            && home_html.contains("/app.js?v=15")
+            && home_html.contains("/app.css?v=15")
+            && home_html.contains("/tokens.css?v=15")
+            && home_html.contains("/theme.js?v=15")
+            && !home_html.contains("?v=14"),
+        "workbench HTML must serve ?v=15 assets with zero stale ?v=14 references"
     );
     assert!(
         home_html.contains("Profile &amp; Reasoning")
