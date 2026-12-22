@@ -5,10 +5,14 @@ use alloc::string::String;
 
 use graph_ir::{Direction, GraphEdge, GraphGroup, GraphNode};
 
+use crate::elk_config::GROUP_HEADER_HEIGHT;
 use crate::graph_outline::push_graph_outline_html;
 use crate::layout::{PositionedEdge, PositionedGraph, PositionedNode, push_escaped, status_slug};
+use crate::svg_path::{clean_polyline, rounded_orthogonal_path_d, trim_polyline_end};
 
 const DENSE_MOBILE_WIDTH_THRESHOLD: f64 = 400.0;
+const ARROW_END_TRIM: f64 = 6.6;
+const CORNER_RADIUS: f64 = 6.0;
 
 /// Emits dual `<svg class="vg-svg vg-lr|vg-tb">` fragments plus a responsive HTML outline.
 pub(crate) fn push_dual_graph_svg(
@@ -45,46 +49,40 @@ fn push_single_svg(out: &mut String, prefix: &str, g: &PositionedGraph, cls: &st
     let w = g.width.ceil();
     let h = g.height.ceil();
     out.push_str(&format!(
-        "<svg class=\"{cls}\" xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {w:.0} {h:.0}\" data-vg-w=\"{w:.0}\" data-vg-h=\"{h:.0}\" data-vg-dir=\"{dir_attr}\" role=\"img\"><defs>"
+        "<svg class=\"{cls}\" xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {w:.0} {h:.0}\" data-vg-w=\"{w:.0}\" data-vg-h=\"{h:.0}\" data-vg-dir=\"{dir_attr}\" role=\"img\"><defs>\
+<pattern id=\"vg-grid-{prefix}\" width=\"16\" height=\"16\" patternUnits=\"userSpaceOnUse\"><circle class=\"vg-grid-dot\" cx=\"8\" cy=\"8\" r=\"0.75\"/></pattern>"
     ));
     for st in ["neutral", "ok", "warn", "err", "planned", "active"] {
         out.push_str(&format!(
-            "<marker id=\"vg-arr-{prefix}-{st}\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path class=\"vg-arrow-head vg-head-{st}\" d=\"M 0 1 L 9 5 L 0 9 z\"/></marker>"
+            "<marker id=\"vg-arr-{prefix}-{st}\" viewBox=\"0 0 10 10\" refX=\"2.2\" refY=\"5\" markerWidth=\"9\" markerHeight=\"9\" markerUnits=\"userSpaceOnUse\" orient=\"auto\"><path class=\"vg-arrow-head vg-head-{st}\" d=\"M 0 1.5 L 9.5 5 L 0 8.5 L 2.2 5 z\"/></marker>"
         ));
     }
-    out.push_str("</defs>");
+    out.push_str(&format!(
+        "</defs><rect class=\"vg-canvas-grid\" x=\"0\" y=\"0\" width=\"{w:.0}\" height=\"{h:.0}\" fill=\"url(#vg-grid-{prefix})\"/>"
+    ));
 
-    // Pass 1: group container rects.
+    // Pass 1: architectural compound groups with dedicated header strip.
     for grp in &g.groups {
         let st = status_slug(grp.status);
+        let inner_w = (grp.w - 1.0).max(0.0);
+        let (x, y, w, h) = (grp.x, grp.y, grp.w, grp.h);
+        let hdr_y = y + GROUP_HEADER_HEIGHT;
         out.push_str(&format!(
-            "<g class=\"vg-group vg-st-{st}\"><rect class=\"vg-group-box\" x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" rx=\"2\"/></g>",
-            grp.x, grp.y, grp.w, grp.h
-        ));
-    }
-    // Pass 2: edge paths.
-    for edge in &g.edges {
-        push_edge_path(out, prefix, edge);
-    }
-    // Pass 3: node boxes and wrapped text.
-    for node in &g.nodes {
-        push_node(out, node);
-    }
-    // Pass 4: group title pills above edges and nodes.
-    for grp in &g.groups {
-        let lbl_w = (grp.label.chars().count() as f64 * 6.8 + 12.0).max(40.0);
-        out.push_str(&format!(
-            "<g class=\"vg-group-lbl-g\"><rect class=\"vg-group-lbl-bg\" x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"16\" rx=\"2\"/><text class=\"vg-group-label\" x=\"{:.1}\" y=\"{:.1}\" dominant-baseline=\"central\">",
-            grp.x + 6.0,
-            grp.y + 4.0,
-            lbl_w,
-            grp.x + 12.0,
-            grp.y + 12.0
+            "<g class=\"vg-group vg-st-{st}\"><rect class=\"vg-group-box\" x=\"{x:.1}\" y=\"{y:.1}\" width=\"{w:.1}\" height=\"{h:.1}\" rx=\"2\"/><rect class=\"vg-group-hdr-bg\" x=\"{:.1}\" y=\"{:.1}\" width=\"{inner_w:.1}\" height=\"23.5\" rx=\"1.5\"/><line class=\"vg-group-sep\" x1=\"{x:.1}\" y1=\"{hdr_y:.1}\" x2=\"{:.1}\" y2=\"{hdr_y:.1}\"/><rect class=\"vg-group-tick vg-rail-{st}\" x=\"{:.1}\" y=\"{:.1}\" width=\"2\" height=\"10\" rx=\"1\"/><text class=\"vg-group-label\" x=\"{:.1}\" y=\"{:.1}\" dominant-baseline=\"central\">",
+            x + 0.5, y + 0.5, x + w, x + 8.0, y + 7.0, x + 15.0, y + GROUP_HEADER_HEIGHT / 2.0,
         ));
         push_escaped(out, &grp.label);
         out.push_str("</text></g>");
     }
-    // Pass 5: edge label pills on top.
+    // Pass 2: rounded orthogonal edges + source port anchor dots.
+    for edge in &g.edges {
+        push_edge_path(out, prefix, edge);
+    }
+    // Pass 3: node cards with left semantic accent rail and wrapped text.
+    for node in &g.nodes {
+        push_node(out, node);
+    }
+    // Pass 4: obstacle-free edge label badges on top.
     for edge in &g.edges {
         push_edge_label(out, edge);
     }
@@ -92,25 +90,23 @@ fn push_single_svg(out: &mut String, prefix: &str, g: &PositionedGraph, cls: &st
 }
 
 fn push_edge_path(out: &mut String, prefix: &str, edge: &PositionedEdge) {
-    if edge.points.len() < 2 {
+    let mut pts = clean_polyline(&edge.points);
+    if pts.len() < 2 {
         return;
     }
     let st = status_slug(edge.status);
+    let p0 = pts[0];
     let dash_cls = if edge.dashed || edge.reversed {
         " is-dashed"
     } else {
         ""
     };
-    let mut d = String::new();
-    for (i, pt) in edge.points.iter().enumerate() {
-        let cmd = if i == 0 { "M" } else { "L" };
-        if !d.is_empty() {
-            d.push(' ');
-        }
-        d.push_str(&format!("{cmd} {:.1} {:.1}", pt.x, pt.y));
-    }
+    trim_polyline_end(&mut pts, ARROW_END_TRIM);
+    let d = rounded_orthogonal_path_d(&pts, CORNER_RADIUS);
     out.push_str(&format!(
-        "<path class=\"vg-edge vg-edge-{st}{dash_cls}\" d=\"{d}\" marker-end=\"url(#vg-arr-{prefix}-{st})\"/>"
+        "<path class=\"vg-edge vg-edge-{st}{dash_cls}\" d=\"{d}\" marker-end=\"url(#vg-arr-{prefix}-{st})\"/>\
+<circle class=\"vg-port-dot vg-dot-{st}\" cx=\"{:.1}\" cy=\"{:.1}\" r=\"2.2\"/>",
+        p0.x, p0.y
     ));
 }
 
@@ -169,10 +165,18 @@ fn push_node(out: &mut String, node: &PositionedNode) {
             0.0
         };
     let first_y = node.y + (node.h - content_h) / 2.0 + 8.25;
-    let text_x = node.x + 22.0;
+    let text_x = node.x + 13.0;
+    let rail_h = (node.h - 1.0).max(0.0);
     out.push_str(&format!(
-        "\"><rect class=\"vg-box\" x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" rx=\"2\"/><circle class=\"vg-svg-dot vg-dot-{st}\" cx=\"{:.1}\" cy=\"{:.1}\" r=\"3.5\"/><text class=\"vg-svg-title\" dominant-baseline=\"central\">",
-        node.x, node.y, node.w, node.h, node.x + 12.0, first_y
+        "\"><rect class=\"vg-box\" x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" rx=\"2\"/>\
+<rect class=\"vg-node-rail vg-rail-{st}\" x=\"{:.1}\" y=\"{:.1}\" width=\"3\" height=\"{rail_h:.1}\" rx=\"1\"/>\
+<text class=\"vg-svg-title\" dominant-baseline=\"central\">",
+        node.x,
+        node.y,
+        node.w,
+        node.h,
+        node.x + 0.5,
+        node.y + 0.5
     ));
     for (i, line) in node.label_lines.iter().enumerate() {
         let ly = first_y + i as f64 * 16.5;

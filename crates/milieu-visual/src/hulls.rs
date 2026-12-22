@@ -1,4 +1,4 @@
-//! Group activation, extent calculation, and coordinate normalization for `GraphlayEngine`.
+//! Group activation, extent calculation, and coordinate normalization for `ElkEngine`.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;

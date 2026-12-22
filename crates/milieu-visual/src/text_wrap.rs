@@ -82,8 +82,8 @@ pub(crate) fn measure_node_layout(
     dir: Direction,
 ) -> (Vec<String>, Vec<String>, f64, f64) {
     let (title_max, sub_max, min_w, max_w, pad_w) = match dir {
-        Direction::LeftToRight => (24usize, 26usize, 144.0, 224.0, 34.0),
-        Direction::TopToBottom => (17usize, 19usize, 118.0, 162.0, 28.0),
+        Direction::LeftToRight => (20usize, 22usize, 136.0, 196.0, 26.0),
+        Direction::TopToBottom => (17usize, 19usize, 118.0, 176.0, 24.0),
     };
     let title_lines = wrap_lines(label, title_max, 3);
     let sub_lines = subtitle.map_or_else(Vec::new, |s| wrap_lines(s, sub_max, 2));
@@ -112,18 +112,18 @@ pub(crate) fn measure_node_layout(
 #[must_use]
 pub(crate) fn measure_edge_label(label: &str, dir: Direction) -> (Vec<String>, f64, f64) {
     let max_chars = match dir {
-        Direction::LeftToRight => 18usize,
-        Direction::TopToBottom => 15usize,
+        Direction::LeftToRight => 14usize,
+        Direction::TopToBottom => 13usize,
     };
     let lines = wrap_lines(label, max_chars, 2);
     let longest = lines.iter().map(|l| l.chars().count()).max().unwrap_or(1) as f64;
-    let w = (longest * 6.8 + 12.0).max(32.0);
-    let h = lines.len().max(1) as f64 * 14.0 + 6.0;
+    let w = (longest * 6.5 + 10.0).max(28.0);
+    let h = lines.len().max(1) as f64 * 13.5 + 5.0;
     (lines, w, h)
 }
 
 /// Minimum container width required to fit a group's header pill cleanly.
 #[must_use]
 pub(crate) fn measure_group_title_width(label: &str) -> f64 {
-    (label.chars().count() as f64 * 6.8 + 24.0).max(96.0)
+    (label.chars().count() as f64 * 7.2 + 28.0).max(104.0)
 }

@@ -6,7 +6,7 @@ use core::fmt;
 
 use graph_ir::{Direction, VisualDocument, VisualSpec, encode_document, validate_document};
 
-use crate::graphlay_engine::GraphlayEngine;
+use crate::elk_engine::ElkEngine;
 use crate::html_tier1::{
     push_layers_html, push_matrix_html, push_pipeline_html, push_sequence_html,
 };
@@ -29,9 +29,9 @@ impl fmt::Display for VisualRenderError {
     }
 }
 
-/// Validates and renders a [`VisualDocument`] using the default [`GraphlayEngine`].
+/// Validates and renders a [`VisualDocument`] using the default [`ElkEngine`].
 pub fn render_visual_html(doc: &VisualDocument) -> Result<String, VisualRenderError> {
-    render_visual_html_with(doc, &GraphlayEngine)
+    render_visual_html_with(doc, &ElkEngine)
 }
 
 /// Validates and renders a [`VisualDocument`] with a caller-provided [`GraphLayoutEngine`].

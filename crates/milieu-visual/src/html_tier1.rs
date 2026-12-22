@@ -55,9 +55,10 @@ pub(crate) fn push_pipeline_html(out: &mut String, steps: &[StepNode], dir: Opti
             step.detail.as_deref(),
             step.file_ref.as_deref(),
         );
-        out.push_str("><div class=\"vg-node-hdr\"><span class=\"vg-dot vg-dot-");
-        out.push_str(st);
-        out.push_str("\"></span><span class=\"vg-node-title\">");
+        out.push_str(&format!(
+            "><div class=\"vg-node-hdr\"><span class=\"vg-step-idx meta mono num\">{:02}</span><span class=\"vg-dot vg-dot-{st}\"></span><span class=\"vg-node-title\">",
+            idx + 1
+        ));
         push_escaped(out, &step.label);
         out.push_str("</span></div>");
         if let Some(sub) = &step.subtitle {

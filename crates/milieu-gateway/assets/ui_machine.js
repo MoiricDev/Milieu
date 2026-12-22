@@ -14,6 +14,10 @@
     return status === 'active' || status === 'parked';
   }
 
+  function defaultSubmitLane(status) {
+    return isMidTurnStatus(status) ? 'steer' : 'immediate';
+  }
+
   function kvPctBucket(pct) {
     if (pct == null || Number.isNaN(Number(pct))) return 0;
     var n = Math.min(100, Math.max(0, Math.round(Number(pct))));
@@ -28,7 +32,7 @@
     var tel = cfg.telemetry || {};
     var rawTid = cfg.activeTurnId;
     var activeTurnId = (rawTid != null && rawTid !== '' && !Number.isNaN(Number(rawTid))) ? Number(rawTid) : null;
-    var lane = (cfg.lane === 'steer' || cfg.lane === 'followup') && isMidTurnStatus(turnStatus) ? cfg.lane : 'immediate';
+    var lane = defaultSubmitLane(turnStatus);
     return {
       view: view,
       wid: String(cfg.wid || '1'),
@@ -149,7 +153,6 @@
     if (action.type === 'TURN_SUBMIT_OK') {
       var prev = state.prevTurnStatus || 'idle';
       var nextStatus = action.lane === 'immediate' ? 'active' : prev;
-      var nextLane = isMidTurnStatus(nextStatus) ? (action.lane === 'followup' ? 'followup' : 'steer') : 'immediate';
       return copy(state, {
         turnOp: 'idle',
         prevTurnStatus: null,
@@ -157,7 +160,7 @@
         hasTurns: true,
         showStop: nextStatus === 'active',
         parked: nextStatus === 'parked',
-        lane: nextLane
+        lane: defaultSubmitLane(nextStatus)
       });
     }
     if (action.type === 'TURN_SUBMIT_ERR') {
@@ -170,7 +173,7 @@
         turnStatus: restored,
         showStop: restored === 'active',
         parked: restored === 'parked',
-        lane: isMidTurnStatus(restored) ? state.lane : 'immediate',
+        lane: defaultSubmitLane(restored),
         error: msg
       };
       if (low.indexOf('already active') !== -1) {
@@ -182,6 +185,7 @@
         patch.turnStatus = 'parked';
         patch.showStop = false;
         patch.parked = true;
+        patch.lane = 'steer';
       }
       return copy(state, patch);
     }
@@ -213,6 +217,7 @@
           hasTurns: true,
           showStop: false,
           parked: true,
+          lane: 'steer',
           undoArmed: false
         });
       }
@@ -332,11 +337,7 @@
       return copy(state, { theme: action.theme === 'warm-light' ? 'warm-light' : 'dark' });
     }
     if (action.type === 'SET_LANE') {
-      var want = (action.lane === 'steer' || action.lane === 'followup') ? action.lane : 'immediate';
-      if ((want === 'steer' || want === 'followup') && !isMidTurnStatus(state.turnStatus)) {
-        return copy(state, { lane: 'immediate' });
-      }
-      return copy(state, { lane: want });
+      return copy(state, { lane: defaultSubmitLane(state.turnStatus) });
     }
     if (action.type === 'CLEAR_ERROR') {
       return copy(state, { error: '' });
@@ -662,6 +663,7 @@
     formatModelLabel: formatModelLabel,
     normalizeProfileSlug: normalizeProfileSlug,
     kvPctBucket: kvPctBucket,
-    isMidTurnStatus: isMidTurnStatus
+    isMidTurnStatus: isMidTurnStatus,
+    defaultSubmitLane: defaultSubmitLane
   };
 });
