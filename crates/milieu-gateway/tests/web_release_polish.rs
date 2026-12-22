@@ -498,33 +498,34 @@ assert.strictEqual(st.turnStatus, 'idle');
 assert.strictEqual(st.turnOp, 'idle');
 assert.strictEqual(st.prevTurnStatus, null);
 
-// 2. Auto-steer default: idle/sealed/stopped -> 'immediate', active/parked -> 'steer', SET_LANE clamped.
+// 2. Auto-steer default: idle/sealed/stopped -> 'immediate', active/parked -> 'steer'; retired actions & fields removed.
 assert.strictEqual(SM.defaultSubmitLane('idle'), 'immediate');
 assert.strictEqual(SM.defaultSubmitLane('sealed'), 'immediate');
 assert.strictEqual(SM.defaultSubmitLane('stopped'), 'immediate');
 assert.strictEqual(SM.defaultSubmitLane('active'), 'steer');
 assert.strictEqual(SM.defaultSubmitLane('parked'), 'steer');
-let idleLane = SM.reduce(st, { type: 'SET_LANE', lane: 'steer' });
-assert.strictEqual(idleLane.lane, 'immediate');
-let fuIdle = SM.reduce(st, { type: 'SET_LANE', lane: 'followup' });
-assert.strictEqual(fuIdle.lane, 'immediate');
+assert.strictEqual(st.lane, undefined);
+assert.strictEqual(st.openDialog, undefined);
+assert.strictEqual(st.settingBusy, undefined);
+assert.strictEqual(st.inactiveActiveWid, undefined);
+assert.strictEqual(SM.reduce(st, { type: 'SET_LANE', lane: 'steer' }), st);
+assert.strictEqual(SM.reduce(st, { type: 'SESSION_SWITCH_START' }), st);
+assert.strictEqual(SM.reduce(st, { type: 'SESSION_SWITCH_OK', wid: '2' }), st);
+assert.strictEqual(SM.reduce(st, { type: 'DIALOG_OPEN', id: 'dlg-settings' }), st);
+assert.strictEqual(SM.reduce(st, { type: 'DIALOG_CLOSE', id: 'dlg-settings' }), st);
 let act = SM.reduce(st, { type: 'SSE_EVENT', event: { type: 'turn_started', turn_id: 77 } });
 assert.strictEqual(act.turnStatus, 'active');
 assert.strictEqual(act.activeTurnId, 77);
 assert.strictEqual(act.showStop, true);
-assert.strictEqual(act.lane, 'steer');
-assert.strictEqual(SM.reduce(act, { type: 'SET_LANE', lane: 'followup' }).lane, 'steer');
 let prk = SM.reduce(act, { type: 'SSE_EVENT', event: { type: 'turn_parked', turn_id: 77 } });
 assert.strictEqual(prk.turnStatus, 'parked');
 assert.strictEqual(prk.showStop, false);
-assert.strictEqual(prk.lane, 'steer');
 let done = SM.reduce(prk, { type: 'SSE_EVENT', event: { type: 'turn_done', status: 'sealed' } });
-assert.strictEqual(done.lane, 'immediate');
+assert.strictEqual(done.turnStatus, 'sealed');
 
 // 3. InactiveWorkItem state transition without reload war.
 let inact = SM.reduce(act, { type: 'SESSION_INACTIVE', activeWid: '9' });
 assert.strictEqual(inact.inactive, true);
-assert.strictEqual(inact.inactiveActiveWid, '9');
 let refocused = SM.reduce(inact, { type: 'SESSION_FOCUSED' });
 assert.strictEqual(refocused.inactive, false);
 
@@ -716,18 +717,18 @@ fn live_chunked_markdown_rejected_controls_and_mobile_topbar_oracles() {
     // 1. Cache-bust consistency across sw.js, web.rs, web_sections.rs, web_pair.rs.
     let sw = include_str!("../assets/sw.js");
     assert!(
-        sw.contains("milieu-workbench-v19") && !sw.contains("milieu-workbench-v18"),
-        "sw.js must bump cache to milieu-workbench-v19"
+        sw.contains("milieu-workbench-v20") && !sw.contains("milieu-workbench-v19"),
+        "sw.js must bump cache to milieu-workbench-v20"
     );
     let home_html = render_workspace_html(true, None, None);
     assert!(
-        home_html.contains("/ui_machine.js?v=19")
-            && home_html.contains("/app.js?v=19")
-            && home_html.contains("/app.css?v=19")
-            && home_html.contains("/tokens.css?v=19")
-            && home_html.contains("/theme.js?v=19")
-            && !home_html.contains("?v=18"),
-        "workbench HTML must serve ?v=19 assets with zero stale ?v=18 references"
+        home_html.contains("/ui_machine.js?v=20")
+            && home_html.contains("/app.js?v=20")
+            && home_html.contains("/app.css?v=20")
+            && home_html.contains("/tokens.css?v=20")
+            && home_html.contains("/theme.js?v=20")
+            && !home_html.contains("?v=19"),
+        "workbench HTML must serve ?v=20 assets with zero stale ?v=19 references"
     );
     assert!(
         home_html.contains("Profile &amp; Reasoning")
@@ -741,7 +742,7 @@ fn live_chunked_markdown_rejected_controls_and_mobile_topbar_oracles() {
             && home_html.contains("data-trace-route-list=\"1\""),
         "workbench HTML must expose profile note, active profile trace row, and Trace route attribution slot"
     );
-    assert_no_duplicate_ids(&home_html, "home-v12");
+    assert_no_duplicate_ids(&home_html, "home");
 
     // 1b. Legacy raw vendor model_id in a session snapshot MUST normalize to `runner` in `<html data-model-id=...>`.
     let legacy_html = render_workspace_html(
@@ -767,13 +768,16 @@ fn live_chunked_markdown_rejected_controls_and_mobile_topbar_oracles() {
         ".wb-top-right",
         "flex: 1 1 auto;",
         "flex-shrink: 0;",
-        ".wb-top-title",
         ".wb-mobile-title.wb-mobile-only",
         "text-overflow: ellipsis;",
         "white-space: nowrap;",
     ] {
         assert!(css.contains(needle), "app.css missing `{needle}`");
     }
+    assert!(
+        !css.contains(".wb-top-title") && !css.contains(".vg-svg-dot"),
+        "dead CSS selectors .wb-top-title and .vg-svg-dot must be removed"
+    );
     assert!(
         !css.contains("100vw"),
         "app.css must never use 100vw (causes horizontal overflow)"

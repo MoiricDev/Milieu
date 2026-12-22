@@ -1093,3 +1093,90 @@ fn tui_renders_system_profiles_and_route_evidence_within_border_budget() {
         }
     }
 }
+
+#[test]
+fn tui_composer_auto_steers_based_on_live_turn_state() {
+    let root = TempDirGuard::short("autosteer");
+    let sock_path = root.path().join("d.sock");
+    let daemon = ScriptedUdsDaemon::start(sock_path.clone());
+    daemon.state.lock().unwrap().sessions.push(SessionInfo {
+        work_item_id: 1,
+        name: String::from("default"),
+        model_id: String::from("local-mock"),
+        active: true,
+        turn_status: TurnLifecycleStatus::Idle,
+        created_ms: 1,
+        last_activity_ms: 2,
+        parked_seq: None,
+    });
+    let handle = spawn_in_process_bridge(BridgeConfig {
+        socket_path: sock_path,
+        state_dir: Some(root.path().join("state")),
+        client_kind: String::from("milieu-tui"),
+    })
+    .expect("spawn bridge");
+
+    let mut app = MilieuApp::new();
+    app.attach_bridge(handle);
+    let idle_grid = buffer_text(&render_buffer(&app, 80, 24));
+    assert!(
+        idle_grid.contains("prompt · ready"),
+        "idle composer must show prompt · ready:\n{idle_grid}"
+    );
+    app.handle_terminal_event(TerminalEvent::Paste(String::from("first")));
+    app.handle_terminal_event(key(KeyCode::Enter));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        let _ = app.pump_bridge_once().expect("pump");
+        if daemon
+            .state
+            .lock()
+            .unwrap()
+            .recorded_submissions
+            .iter()
+            .any(|s| matches!(s, SubmissionKind::NewTurn { text, .. } if text == "first"))
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+
+    app.apply_protocol_event(&ev(10, EventPayload::TurnStarted { turn_id: 7 }));
+    let active_grid = buffer_text(&render_buffer(&app, 80, 24));
+    assert!(
+        active_grid.contains("prompt · steer"),
+        "active composer must show prompt · steer:\n{active_grid}"
+    );
+    app.handle_terminal_event(TerminalEvent::Paste(String::from("nudge")));
+    app.handle_terminal_event(key(KeyCode::Enter));
+    let deadline2 = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline2 {
+        let _ = app.pump_bridge_once().expect("pump");
+        if daemon
+            .state
+            .lock()
+            .unwrap()
+            .recorded_submissions
+            .iter()
+            .any(|s| matches!(s, SubmissionKind::Steer { text } if text == "nudge"))
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    let st = daemon.state.lock().unwrap();
+    assert!(
+        st.recorded_submissions
+            .iter()
+            .any(|s| matches!(s, SubmissionKind::NewTurn { text, .. } if text == "first")),
+        "idle submit must emit NewTurn: {:?}",
+        st.recorded_submissions
+    );
+    assert!(
+        st.recorded_submissions
+            .iter()
+            .any(|s| matches!(s, SubmissionKind::Steer { text } if text == "nudge")),
+        "active submit must auto-steer: {:?}",
+        st.recorded_submissions
+    );
+}

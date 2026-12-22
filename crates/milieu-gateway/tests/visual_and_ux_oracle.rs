@@ -240,4 +240,8 @@ fn visual_modal_tools_and_zero_scroll_trap_css_invariants() {
         !css.contains(".lane-btn") && !css.contains(".wb-lanes"),
         "retired lane selector CSS must be removed"
     );
+    assert!(
+        !css.contains("data-vg-mode=\"tier1\"") && css.contains("data-vg-mode=\"conceptual\""),
+        "app.css must use evergreen data-vg-mode=\"conceptual\""
+    );
 }
