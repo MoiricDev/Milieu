@@ -16,11 +16,11 @@ pub(crate) fn push_head(html: &mut String, title: &str) {
         "<head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content\">\
 <meta name=\"theme-color\" content=\"#0F1012\">\
-<script src=\"/theme.js?v=18\"></script>\
-<link rel=\"manifest\" href=\"/manifest.webmanifest?v=18\">\
-<link rel=\"icon\" href=\"/icon.svg?v=18\" type=\"image/svg+xml\">\
-<link rel=\"stylesheet\" href=\"/tokens.css?v=18\">\
-<link rel=\"stylesheet\" href=\"/app.css?v=18\"><title>",
+<script src=\"/theme.js?v=19\"></script>\
+<link rel=\"manifest\" href=\"/manifest.webmanifest?v=19\">\
+<link rel=\"icon\" href=\"/icon.svg?v=19\" type=\"image/svg+xml\">\
+<link rel=\"stylesheet\" href=\"/tokens.css?v=19\">\
+<link rel=\"stylesheet\" href=\"/app.css?v=19\"><title>",
     );
     push_html_escaped(html, title);
     html.push_str("</title></head>");
@@ -187,7 +187,7 @@ pub(crate) fn push_mobile_nav_and_dialogs(
 <button type=\"button\" class=\"wb-bnav\" data-open-dialog=\"dlg-inspector\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"square\" aria-hidden=\"true\"><path d=\"M2 10h3l2-5 2 8 2-3h3\"/></svg><span>Trace</span></button>\
 <button type=\"button\" class=\"wb-bnav\" data-open-dialog=\"dlg-settings\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"square\" aria-hidden=\"true\"><circle cx=\"8\" cy=\"8\" r=\"2.5\"/><path d=\"M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2\"/></svg><span>Settings</span></button>\
 </nav>\
-<dialog id=\"dlg-sessions\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Sessions\"><div class=\"wb-sheet-hdr\"><span class=\"wb-sheet-title\">Sessions</span><div class=\"wb-sheet-actions\"><button type=\"button\" class=\"btn-ghost meta mono\" data-new-session=\"1\">+ New</button><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-sessions\" aria-label=\"Close\">✕</button></div></div><div id=\"wb-mobile-sessions\" class=\"wb-sheet-body\"><span class=\"meta\">No sessions yet.</span></div></dialog>\
+<dialog id=\"dlg-sessions\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Sessions\"><div class=\"wb-sheet-hdr\"><span class=\"wb-sheet-title\">Sessions</span><div class=\"wb-sheet-actions\"><button type=\"button\" class=\"btn-ghost meta mono\" data-new-session=\"1\">+ New</button><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-sessions\" aria-label=\"Close\">✕</button></div></div><div class=\"wb-rail-filter\"><input type=\"search\" class=\"input wb-sess-search\" data-sess-filter=\"1\" placeholder=\"Filter sessions…\" aria-label=\"Filter sessions\"><div class=\"wb-cat-chips\" role=\"group\" aria-label=\"Filter by kind\"><button type=\"button\" class=\"cat-chip mono is-active\" data-sess-cat=\"all\">All</button><button type=\"button\" class=\"cat-chip mono\" data-sess-cat=\"code\">Code</button><button type=\"button\" class=\"cat-chip mono\" data-sess-cat=\"research\">Res</button><button type=\"button\" class=\"cat-chip mono\" data-sess-cat=\"visual\">Viz</button></div></div><div id=\"wb-mobile-sessions\" class=\"wb-sheet-body\"><span class=\"meta\">No sessions yet.</span></div></dialog>\
 <dialog id=\"dlg-inspector\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Trace &amp; Evidence\"><div class=\"wb-sheet-hdr\"><span class=\"wb-sheet-title\">Trace &amp; Evidence</span><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-inspector\" aria-label=\"Close\">✕</button></div><div id=\"wb-mobile-trace\" class=\"wb-sheet-body\">\
 <div class=\"setting-sec\"><div class=\"setting-hdr meta\">Trace</div><div class=\"kv-list\">"
         ),

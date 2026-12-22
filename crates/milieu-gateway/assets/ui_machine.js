@@ -646,6 +646,139 @@
     return label;
   }
 
+  var NOISY_OPENERS = [
+    'can you please ', 'could you please ', 'would you please ',
+    'can you ', 'could you ', 'would you ', 'i want you to ',
+    'help me ', 'please ', "let's ", 'hey ', 'hi '
+  ];
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  function cleanSessionTitle(raw) {
+    var s = String(raw || '').split('\n')[0].trim().replace(/\s+/g, ' ');
+    if (!s) return '';
+    var low = s.toLowerCase();
+    for (var i = 0; i < NOISY_OPENERS.length; i += 1) {
+      if (low.indexOf(NOISY_OPENERS[i]) === 0) {
+        s = s.slice(NOISY_OPENERS[i].length).trim();
+        break;
+      }
+    }
+    if (!s) return '';
+    s = s.charAt(0).toUpperCase() + s.slice(1);
+    if (s.length > 44) {
+      var cut = s.lastIndexOf(' ', 44);
+      s = (cut >= 16 ? s.slice(0, cut) : s.slice(0, 44)).trim() + '…';
+    }
+    return s;
+  }
+
+  function sessionCategoryTag(cat) {
+    if (cat === 'visual') return 'VIZ';
+    if (cat === 'code') return 'CODE';
+    if (cat === 'research') return 'RES';
+    if (cat === 'empty') return 'IDLE';
+    return 'CHAT';
+  }
+
+  function classifySession(s) {
+    if (!s) return 'chat';
+    var known = String(s.category || '').toLowerCase();
+    if (known === 'visual' || known === 'code' || known === 'research' || known === 'empty' || known === 'chat') {
+      return known;
+    }
+    if (s.turn_count === 0 && (s.turn_status || 'idle') === 'idle') return 'empty';
+    var hay = (String(s.display_title || '') + ' ' + String(s.name || '')).toLowerCase();
+    if (/emit_visual|diagram|visual|chart|mermaid|graph/.test(hay)) return 'visual';
+    if (/\.rs|\.toml|\.js|\.css|cargo|crate|bug|fix|patch|refactor|compile|test|code|function|git/.test(hay)) return 'code';
+    if (/research|compare|paper|arxiv|latest|what do|folks say|benchmark|verify|source/.test(hay)) return 'research';
+    return 'chat';
+  }
+
+  function pad2(n) {
+    return n < 10 ? ('0' + n) : String(n);
+  }
+
+  function dayKey(d) {
+    return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+  }
+
+  function sessionDateBucket(tsMs, nowMs, turnStatus, isEmpty, isCurrent) {
+    if (turnStatus === 'active' || turnStatus === 'parked') return 'active';
+    if (isEmpty && !isCurrent) return 'empty';
+    if (!tsMs) return 'today';
+    var now = new Date(nowMs || Date.now());
+    var dt = new Date(tsMs);
+    var startNow = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    var startDt = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime();
+    var diffDays = Math.round((startNow - startDt) / 86400000);
+    if (diffDays <= 0) return 'today';
+    if (diffDays === 1) return 'yesterday';
+    if (diffDays <= 7) return 'week';
+    return 'earlier';
+  }
+
+  function formatSessionDate(tsMs, nowMs) {
+    var n = Number(tsMs || 0);
+    if (!n) return 'just now';
+    var now = new Date(nowMs || Date.now());
+    var dt = new Date(n);
+    var hm = pad2(dt.getHours()) + ':' + pad2(dt.getMinutes());
+    var secs = Math.floor((now.getTime() - n) / 1000);
+    var rel = secs < 60 ? 'just now' : (secs < 3600 ? (Math.floor(secs / 60) + 'm ago') : (Math.floor(secs / 3600) + 'h ago'));
+    var todayKey = dayKey(now);
+    var dtKey = dayKey(dt);
+    var yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    if (dtKey === todayKey) return hm + ' · ' + rel;
+    if (dtKey === dayKey(yest)) return 'Yesterday · ' + hm;
+    if (dt.getFullYear() === now.getFullYear()) return MONTHS[dt.getMonth()] + ' ' + dt.getDate() + ' · ' + hm;
+    return dt.getFullYear() + '-' + pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate());
+  }
+
+  function groupSessionsForRail(sessions, nowMs, currentWid, filterQuery, filterCat) {
+    var list = Array.isArray(sessions) ? sessions : [];
+    var q = String(filterQuery || '').trim().toLowerCase();
+    var wantCat = String(filterCat || 'all').trim().toLowerCase();
+    var curId = currentWid != null ? String(currentWid) : '';
+    var buckets = { active: [], today: [], yesterday: [], week: [], earlier: [] };
+    var emptyItems = [];
+    for (var i = 0; i < list.length; i += 1) {
+      var s = list[i];
+      if (!s) continue;
+      var wid = String(s.work_item_id || '1');
+      var cat = classifySession(s);
+      if (wantCat && wantCat !== 'all' && cat !== wantCat) continue;
+      var rawTitle = s.display_title || s.name || '';
+      var hay = (rawTitle + ' ' + String(s.name || '') + ' ' + cat + ' ' + String(s.turn_status || '') + ' ' + wid).toLowerCase();
+      if (q && hay.indexOf(q) === -1) continue;
+      var ts = Number(s.last_activity_ms || s.created_ms || 0);
+      var b = sessionDateBucket(ts, nowMs, s.turn_status || 'idle', cat === 'empty', Boolean(curId && wid === curId));
+      var entry = copy(s, { _cat: cat, _ts: ts });
+      if (b === 'empty') emptyItems.push(entry);
+      else buckets[b].push(entry);
+    }
+    function cmp(a, b) {
+      if (b._ts !== a._ts) return b._ts - a._ts;
+      return String(a.work_item_id || '').localeCompare(String(b.work_item_id || ''));
+    }
+    var defs = [
+      ['active', 'Active'],
+      ['today', 'Today'],
+      ['yesterday', 'Yesterday'],
+      ['week', 'Last 7 Days'],
+      ['earlier', 'Earlier']
+    ];
+    var groups = [];
+    for (var j = 0; j < defs.length; j += 1) {
+      var key = defs[j][0];
+      if (buckets[key].length) {
+        buckets[key].sort(cmp);
+        groups.push({ key: key, label: defs[j][1], items: buckets[key] });
+      }
+    }
+    emptyItems.sort(cmp);
+    return { groups: groups, emptyItems: emptyItems };
+  }
+
   return {
     createInitialState: createInitialState,
     reduceSessionOp: reduceSessionOp,
@@ -664,6 +797,12 @@
     normalizeProfileSlug: normalizeProfileSlug,
     kvPctBucket: kvPctBucket,
     isMidTurnStatus: isMidTurnStatus,
-    defaultSubmitLane: defaultSubmitLane
+    defaultSubmitLane: defaultSubmitLane,
+    cleanSessionTitle: cleanSessionTitle,
+    classifySession: classifySession,
+    sessionCategoryTag: sessionCategoryTag,
+    sessionDateBucket: sessionDateBucket,
+    formatSessionDate: formatSessionDate,
+    groupSessionsForRail: groupSessionsForRail
   };
 });

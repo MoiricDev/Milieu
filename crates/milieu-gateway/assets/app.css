@@ -327,7 +327,7 @@ code {
 .wb-grid {
   flex: 1;
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr) 320px;
+  grid-template-columns: 252px minmax(0, 1fr) 320px;
   min-height: 0;
   min-width: 0;
 }
@@ -375,11 +375,105 @@ code {
   min-height: 0;
   min-width: 0;
 }
+.wb-rail-filter {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.wb-sess-search {
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.wb-cat-chips {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.cat-chip {
+  padding: 2px 6px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 2px;
+  background: var(--bg-canvas);
+  color: var(--fg-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.cat-chip.is-active {
+  color: var(--accent-primary);
+  border-color: var(--accent-primary);
+  background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
+}
+.sess-group-hdr {
+  padding: 8px 8px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--fg-muted);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-hairline) 60%, transparent);
+  list-style: none;
+  cursor: default;
+}
+.sess-empty-fold {
+  margin-top: 4px;
+  border-top: 1px solid var(--border-hairline);
+}
+.sess-empty-fold summary {
+  cursor: pointer;
+}
+.sess-empty-fold summary::-webkit-details-marker {
+  display: none;
+}
+.sess-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.sess-cat {
+  font-size: 11px;
+  padding: 0 4px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 2px;
+  flex-shrink: 0;
+  line-height: 1.4;
+}
+.sess-cat-visual {
+  color: var(--accent-primary);
+  border-color: color-mix(in srgb, var(--accent-primary) 45%, var(--border-hairline));
+}
+.sess-cat-code {
+  color: var(--state-ok);
+  border-color: color-mix(in srgb, var(--state-ok) 45%, var(--border-hairline));
+}
+.sess-cat-research {
+  color: var(--state-warn);
+  border-color: color-mix(in srgb, var(--state-warn) 45%, var(--border-hairline));
+}
+.sess-cat-chat,
+.sess-cat-empty {
+  color: var(--fg-muted);
+}
+.sess-meta {
+  margin-top: 2px;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .wb-rail-list {
   padding: 4px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 .sess-row {
   width: 100%;
@@ -1098,6 +1192,8 @@ dialog.wb-sheet::backdrop {
     gap: 6px;
   }
   .sess-row, .tool-summary, .palette-item, .run-row { min-height: 44px; }
+  .wb-sess-search { min-height: 44px; }
+  .cat-chip { min-height: 32px; padding: 4px 10px; }
   .wb-sheet-hdr .btn-ghost,
   .wb-global-banner .btn-ghost,
   #wb-steer-anchor .btn-ghost {

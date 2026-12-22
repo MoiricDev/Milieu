@@ -15,7 +15,7 @@ use elkrs::graph::properties::{EnumSet, PropertyHolder};
 use graph_ir::Direction;
 
 pub(crate) const GROUP_HEADER_HEIGHT: f64 = 24.0;
-pub(crate) const GROUP_TOP_PAD: f64 = 34.0;
+pub(crate) const GROUP_TOP_PAD: f64 = 40.0;
 
 pub(crate) fn configure_root(g: &mut ElkGraph, direction: Direction) -> f64 {
     let (elk_dir, aspect, pad, nn, nn_l, en, en_l, ee, ee_l, comp, canvas_pad) = match direction {

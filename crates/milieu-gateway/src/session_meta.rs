@@ -10,7 +10,7 @@ use hexcore_protocol::{
 };
 
 use crate::daemon::{DaemonHub, next_request_id};
-use crate::web_meta::{extract_first_prompt_title, is_timestamp_session_name};
+use crate::web_sessions::extract_session_summary;
 
 const MAX_CACHED_SESSIONS: usize = 64;
 const MAX_EVIDENCE_PER_SESSION: usize = 32;
@@ -26,8 +26,17 @@ pub(crate) struct EvidenceItem {
 }
 
 #[derive(Debug, Clone, Default)]
+pub(crate) struct CachedSessionSummary {
+    pub(crate) title: Option<String>,
+    pub(crate) category: Option<String>,
+    pub(crate) turn_count: Option<u32>,
+}
+
+#[derive(Debug, Clone, Default)]
 pub(crate) struct CachedSessionMeta {
     pub(crate) title: Option<String>,
+    pub(crate) category: Option<String>,
+    pub(crate) turn_count: Option<u32>,
     pub(crate) title_probed: bool,
     pub(crate) model_id: Option<String>,
     pub(crate) reasoning: Option<String>,
@@ -77,27 +86,41 @@ impl SessionMetaStore {
         guard.entries.get(&wid).cloned()
     }
 
-    pub(crate) fn all_titles(&self) -> BTreeMap<u128, String> {
+    pub(crate) fn all_summaries(&self) -> BTreeMap<u128, CachedSessionSummary> {
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         guard
             .entries
             .iter()
-            .filter_map(|(k, v)| v.title.as_ref().map(|t| (*k, t.clone())))
+            .map(|(k, v)| {
+                (
+                    *k,
+                    CachedSessionSummary {
+                        title: v.title.clone(),
+                        category: v.category.clone(),
+                        turn_count: v.turn_count,
+                    },
+                )
+            })
             .collect()
     }
 
-    pub(crate) fn is_title_probed(&self, wid: u128) -> bool {
+    pub(crate) fn is_summary_probed(&self, wid: u128) -> bool {
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        guard
-            .entries
-            .get(&wid)
-            .is_some_and(|m| m.title_probed || m.title.is_some())
+        guard.entries.get(&wid).is_some_and(|m| m.title_probed)
     }
 
-    pub(crate) fn mark_title_probed(&self, wid: u128, title: Option<String>) {
+    pub(crate) fn record_snapshot_summary(
+        &self,
+        wid: u128,
+        title: Option<String>,
+        category: &str,
+        turn_count: u32,
+    ) {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let entry = guard.entry_mut(wid);
         entry.title_probed = true;
+        entry.category = Some(category.to_owned());
+        entry.turn_count = Some(turn_count);
         if entry.title.is_none()
             && let Some(t) = title.filter(|s| !s.trim().is_empty())
         {
@@ -283,22 +306,31 @@ pub(crate) fn disambiguate_slug(base: &str, existing: &[SessionInfo]) -> String 
     format!("s-{}", next_request_id())
 }
 
-pub(crate) fn probe_home_session_titles(daemon: &DaemonHub, sessions: &[SessionInfo]) {
+pub(crate) fn probe_session_summaries(daemon: &DaemonHub, sessions: &[SessionInfo]) {
     for s in sessions
         .iter()
-        .filter(|s| {
-            is_timestamp_session_name(&s.name) && !daemon.meta().is_title_probed(s.work_item_id)
-        })
-        .take(8)
+        .filter(|s| !daemon.meta().is_summary_probed(s.work_item_id))
+        .take(24)
     {
-        let title = match daemon.send_primary(RequestOp::Snapshot {
+        let summary = match daemon.send_primary(RequestOp::Snapshot {
             work_item_id: s.work_item_id,
         }) {
             Ok((raw, env)) if matches!(env.body, ResponseBody::Ok(_)) => Json::parse(&raw)
                 .ok()
-                .and_then(|doc| extract_first_prompt_title(&doc)),
+                .map(|doc| extract_session_summary(&doc)),
             _ => None,
         };
-        daemon.meta().mark_title_probed(s.work_item_id, title);
+        if let Some(sum) = summary {
+            daemon.meta().record_snapshot_summary(
+                s.work_item_id,
+                sum.title,
+                sum.category,
+                sum.turn_count,
+            );
+        } else {
+            daemon
+                .meta()
+                .record_snapshot_summary(s.work_item_id, None, "chat", 0);
+        }
     }
 }

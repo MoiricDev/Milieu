@@ -48,10 +48,10 @@ fn push_single_svg(out: &mut String, prefix: &str, g: &PositionedGraph, cls: &st
     };
     let w = g.width.ceil();
     let h = g.height.ceil();
-    out.push_str(&format!(
-        "<svg class=\"{cls}\" xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {w:.0} {h:.0}\" data-vg-w=\"{w:.0}\" data-vg-h=\"{h:.0}\" data-vg-dir=\"{dir_attr}\" role=\"img\"><defs>\
-<pattern id=\"vg-grid-{prefix}\" width=\"16\" height=\"16\" patternUnits=\"userSpaceOnUse\"><circle class=\"vg-grid-dot\" cx=\"8\" cy=\"8\" r=\"0.75\"/></pattern>"
-    ));
+    let edge_hdr = format!(
+        "<svg class=\"{cls}\" xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {w:.0} {h:.0}\" data-vg-w=\"{w:.0}\" data-vg-h=\"{h:.0}\" data-vg-dir=\"{dir_attr}\" role=\"img\"><defs><pattern id=\"vg-grid-{prefix}\" width=\"16\" height=\"16\" patternUnits=\"userSpaceOnUse\"><circle class=\"vg-grid-dot\" cx=\"8\" cy=\"8\" r=\"0.75\"/></pattern>"
+    );
+    out.push_str(&edge_hdr);
     for st in ["neutral", "ok", "warn", "err", "planned", "active"] {
         out.push_str(&format!(
             "<marker id=\"vg-arr-{prefix}-{st}\" viewBox=\"0 0 10 10\" refX=\"2.2\" refY=\"5\" markerWidth=\"9\" markerHeight=\"9\" markerUnits=\"userSpaceOnUse\" orient=\"auto\"><path class=\"vg-arrow-head vg-head-{st}\" d=\"M 0 1.5 L 9.5 5 L 0 8.5 L 2.2 5 z\"/></marker>"
@@ -61,18 +61,13 @@ fn push_single_svg(out: &mut String, prefix: &str, g: &PositionedGraph, cls: &st
         "</defs><rect class=\"vg-canvas-grid\" x=\"0\" y=\"0\" width=\"{w:.0}\" height=\"{h:.0}\" fill=\"url(#vg-grid-{prefix})\"/>"
     ));
 
-    // Pass 1: architectural compound groups with dedicated header strip.
+    // Pass 1: compound group body frames behind edges.
     for grp in &g.groups {
         let st = status_slug(grp.status);
-        let inner_w = (grp.w - 1.0).max(0.0);
-        let (x, y, w, h) = (grp.x, grp.y, grp.w, grp.h);
-        let hdr_y = y + GROUP_HEADER_HEIGHT;
         out.push_str(&format!(
-            "<g class=\"vg-group vg-st-{st}\"><rect class=\"vg-group-box\" x=\"{x:.1}\" y=\"{y:.1}\" width=\"{w:.1}\" height=\"{h:.1}\" rx=\"2\"/><rect class=\"vg-group-hdr-bg\" x=\"{:.1}\" y=\"{:.1}\" width=\"{inner_w:.1}\" height=\"23.5\" rx=\"1.5\"/><line class=\"vg-group-sep\" x1=\"{x:.1}\" y1=\"{hdr_y:.1}\" x2=\"{:.1}\" y2=\"{hdr_y:.1}\"/><rect class=\"vg-group-tick vg-rail-{st}\" x=\"{:.1}\" y=\"{:.1}\" width=\"2\" height=\"10\" rx=\"1\"/><text class=\"vg-group-label\" x=\"{:.1}\" y=\"{:.1}\" dominant-baseline=\"central\">",
-            x + 0.5, y + 0.5, x + w, x + 8.0, y + 7.0, x + 15.0, y + GROUP_HEADER_HEIGHT / 2.0,
+            "<g class=\"vg-group vg-st-{st}\"><rect class=\"vg-group-box\" x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" rx=\"2\"/></g>",
+            grp.x, grp.y, grp.w, grp.h,
         ));
-        push_escaped(out, &grp.label);
-        out.push_str("</text></g>");
     }
     // Pass 2: rounded orthogonal edges + source port anchor dots.
     for edge in &g.edges {
@@ -82,7 +77,20 @@ fn push_single_svg(out: &mut String, prefix: &str, g: &PositionedGraph, cls: &st
     for node in &g.nodes {
         push_node(out, node);
     }
-    // Pass 4: obstacle-free edge label badges on top.
+    // Pass 4: opaque compound group headers above edges so vertical shafts never strike text.
+    for grp in &g.groups {
+        let st = status_slug(grp.status);
+        let inner_w = (grp.w - 1.0).max(0.0);
+        let (x, y, w) = (grp.x, grp.y, grp.w);
+        let hdr_y = y + GROUP_HEADER_HEIGHT;
+        out.push_str(&format!(
+            "<g class=\"vg-group-hdr vg-st-{st}\"><rect class=\"vg-group-hdr-bg\" x=\"{:.1}\" y=\"{:.1}\" width=\"{inner_w:.1}\" height=\"23.5\" rx=\"1.5\"/><line class=\"vg-group-sep\" x1=\"{x:.1}\" y1=\"{hdr_y:.1}\" x2=\"{:.1}\" y2=\"{hdr_y:.1}\"/><rect class=\"vg-group-tick vg-rail-{st}\" x=\"{:.1}\" y=\"{:.1}\" width=\"2\" height=\"10\" rx=\"1\"/><text class=\"vg-group-label\" x=\"{:.1}\" y=\"{:.1}\" dominant-baseline=\"central\">",
+            x + 0.5, y + 0.5, x + w, x + 8.0, y + 7.0, x + 15.0, y + GROUP_HEADER_HEIGHT / 2.0,
+        ));
+        push_escaped(out, &grp.label);
+        out.push_str("</text></g>");
+    }
+    // Pass 5: obstacle-free edge label badges on top.
     for edge in &g.edges {
         push_edge_label(out, edge);
     }
@@ -104,8 +112,7 @@ fn push_edge_path(out: &mut String, prefix: &str, edge: &PositionedEdge) {
     trim_polyline_end(&mut pts, ARROW_END_TRIM);
     let d = rounded_orthogonal_path_d(&pts, CORNER_RADIUS);
     out.push_str(&format!(
-        "<path class=\"vg-edge vg-edge-{st}{dash_cls}\" d=\"{d}\" marker-end=\"url(#vg-arr-{prefix}-{st})\"/>\
-<circle class=\"vg-port-dot vg-dot-{st}\" cx=\"{:.1}\" cy=\"{:.1}\" r=\"2.2\"/>",
+        "<path class=\"vg-edge vg-edge-{st}{dash_cls}\" d=\"{d}\" marker-end=\"url(#vg-arr-{prefix}-{st})\"/><circle class=\"vg-port-dot vg-dot-{st}\" cx=\"{:.1}\" cy=\"{:.1}\" r=\"2.2\"/>",
         p0.x, p0.y
     ));
 }
@@ -168,15 +175,8 @@ fn push_node(out: &mut String, node: &PositionedNode) {
     let text_x = node.x + 13.0;
     let rail_h = (node.h - 1.0).max(0.0);
     out.push_str(&format!(
-        "\"><rect class=\"vg-box\" x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" rx=\"2\"/>\
-<rect class=\"vg-node-rail vg-rail-{st}\" x=\"{:.1}\" y=\"{:.1}\" width=\"3\" height=\"{rail_h:.1}\" rx=\"1\"/>\
-<text class=\"vg-svg-title\" dominant-baseline=\"central\">",
-        node.x,
-        node.y,
-        node.w,
-        node.h,
-        node.x + 0.5,
-        node.y + 0.5
+        "\"><rect class=\"vg-box\" x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" rx=\"2\"/><rect class=\"vg-node-rail vg-rail-{st}\" x=\"{:.1}\" y=\"{:.1}\" width=\"3\" height=\"{rail_h:.1}\" rx=\"1\"/><text class=\"vg-svg-title\" dominant-baseline=\"central\">",
+        node.x, node.y, node.w, node.h, node.x + 0.5, node.y + 0.5
     ));
     for (i, line) in node.label_lines.iter().enumerate() {
         let ly = first_y + i as f64 * 16.5;
