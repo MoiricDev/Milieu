@@ -429,15 +429,19 @@ fn elk_produces_non_overlapping_dag_and_cyclic_layouts_with_hulls() {
     assert!(html.contains("vg-port-dot"));
     assert!(html.contains("data-vg-export-svg=\"1\""));
     assert!(html.contains("is-dashed"));
-    // Structural SVG layering: ALL edges must render BEFORE group header labels so shafts never strike text.
-    let last_edge = html.rfind("<path class=\"vg-edge").expect("edge path");
-    let first_hdr = html
-        .find("<text class=\"vg-group-label")
-        .expect("group label");
-    assert!(
-        last_edge < first_hdr,
-        "SVG edges must paint before group header labels (last_edge={last_edge}, first_hdr={first_hdr})"
-    );
+    // Structural SVG layering: inside EACH <svg>, ALL edges must render BEFORE group header labels.
+    for svg in html.split("<svg ").skip(1) {
+        let end = svg.find("</svg>").expect("svg close");
+        let chunk = &svg[..end];
+        let last_edge = chunk.rfind("<path class=\"vg-edge").expect("edge path");
+        let first_hdr = chunk
+            .find("<text class=\"vg-group-label")
+            .expect("group label");
+        assert!(
+            last_edge < first_hdr,
+            "SVG edges must paint before group header labels (last_edge={last_edge}, first_hdr={first_hdr})"
+        );
+    }
 }
 
 #[test]
