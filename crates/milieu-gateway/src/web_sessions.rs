@@ -109,14 +109,14 @@ pub(crate) fn push_grouped_session_rows(
             .and_then(Json::as_str)
             .unwrap_or("idle");
         let raw_model = s.field("model_id").and_then(Json::as_str).unwrap_or("");
-        let ts_ms = match s
+        let mut ts_ms = 0u64;
+        if let Some(v) = s
             .field("last_activity_ms")
             .or_else(|| s.field("created_ms"))
             .and_then(Json::as_u64)
         {
-            Some(v) => v,
-            None => 0,
-        };
+            ts_ms = v;
+        }
         let sum = id.parse::<u128>().ok().and_then(|w| summaries.get(&w));
         let is_active = active_wid.is_some_and(|w| w.to_string() == id);
         let cat = match sum.and_then(|x| x.category.as_deref()) {

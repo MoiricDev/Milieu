@@ -112,6 +112,10 @@ fn has_word(hay: &str, needle: &str) -> bool {
     false
 }
 
+fn match_any_keyword(hay: &str, keys: &[&str]) -> bool {
+    keys.iter().any(|k| hay.contains(k))
+}
+
 pub(crate) fn classify_from_text(
     text: &str,
     name: &str,
@@ -122,32 +126,27 @@ pub(crate) fn classify_from_text(
         return "empty";
     }
     let hay = format!("{text} {name}").to_ascii_lowercase();
-    if [
+    let viz = [
         "emit_visual",
         "diagram",
         "visual",
         "chart",
         "mermaid",
         "graph",
-    ]
-    .iter()
-    .any(|k| hay.contains(k))
-    {
+    ];
+    if match_any_keyword(&hay, &viz) {
         return "visual";
     }
-    if [".rs", ".toml", ".js", ".css"]
-        .iter()
-        .any(|k| hay.contains(k))
-        || [
-            "cargo", "crate", "bug", "fix", "patch", "refactor", "compile", "test", "code",
-            "function", "git",
-        ]
-        .iter()
-        .any(|k| has_word(&hay, k))
+    let code_words = [
+        "cargo", "crate", "bug", "fix", "patch", "refactor", "compile", "test", "code", "function",
+        "git",
+    ];
+    if match_any_keyword(&hay, &[".rs", ".toml", ".js", ".css"])
+        || code_words.iter().any(|k| has_word(&hay, k))
     {
         return "code";
     }
-    if [
+    let res = [
         "research",
         "compare",
         "paper",
@@ -158,10 +157,8 @@ pub(crate) fn classify_from_text(
         "benchmark",
         "verify",
         "source",
-    ]
-    .iter()
-    .any(|k| hay.contains(k))
-    {
+    ];
+    if match_any_keyword(&hay, &res) {
         return "research";
     }
     "chat"
@@ -188,23 +185,18 @@ pub(crate) fn extract_session_summary(snap: &Json) -> SessionSnapshotSummary {
                 }
                 Some("tool_call_proposed") => {
                     if let Some(tn) = rec.field("tool_name").and_then(Json::as_str) {
-                        if tn == "emit_visual" {
-                            saw_visual = true;
-                        } else if CODE_TOOLS.contains(&tn) {
-                            saw_code = true;
-                        } else if RESEARCH_TOOLS.contains(&tn) {
-                            saw_research = true;
-                        }
+                        saw_visual |= tn == "emit_visual";
+                        saw_code |= CODE_TOOLS.contains(&tn);
+                        saw_research |= RESEARCH_TOOLS.contains(&tn);
                     }
                 }
-                Some("evidence_published") => {
+                Some("evidence_published")
                     if rec
                         .field("title")
                         .and_then(Json::as_str)
-                        .is_some_and(|t| t.starts_with("visual · "))
-                    {
-                        saw_visual = true;
-                    }
+                        .is_some_and(|t| t.starts_with("visual · ")) =>
+                {
+                    saw_visual = true;
                 }
                 Some("assistant_message")
                     if rec
