@@ -112,10 +112,10 @@ pub(crate) fn measure_node_layout(
 #[must_use]
 pub(crate) fn measure_edge_label(label: &str, dir: Direction) -> (Vec<String>, f64, f64) {
     let max_chars = match dir {
-        Direction::LeftToRight => 14usize,
-        Direction::TopToBottom => 13usize,
+        Direction::LeftToRight => 15usize,
+        Direction::TopToBottom => 16usize,
     };
-    let lines = wrap_lines(label, max_chars, 2);
+    let lines = wrap_lines(label, max_chars, 3);
     let longest = lines.iter().map(|l| l.chars().count()).max().unwrap_or(1) as f64;
     let w = (longest * 6.5 + 10.0).max(28.0);
     let h = lines.len().max(1) as f64 * 13.5 + 5.0;

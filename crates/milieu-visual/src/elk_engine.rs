@@ -47,7 +47,7 @@ impl GraphLayoutEngine for ElkEngine {
         let mut g = ElkGraph::new();
         let canvas_pad = configure_root(&mut g, direction);
         let active = active_group_ids(nodes, groups);
-        let (grp_entries, grp_nid_by_id) = build_groups(&mut g, groups, &active);
+        let (grp_entries, grp_nid_by_id) = build_groups(&mut g, groups, &active, direction);
 
         let mut leaf_meta: Vec<(NodeId, Vec<String>, Vec<String>)> =
             Vec::with_capacity(nodes.len());

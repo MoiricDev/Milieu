@@ -94,7 +94,12 @@ pub(crate) fn configure_root(g: &mut ElkGraph, direction: Direction) -> f64 {
     canvas_pad
 }
 
-pub(crate) fn configure_group_node(g: &mut ElkGraph, grp_nid: NodeId, min_w: f64) {
+pub(crate) fn configure_group_node(
+    g: &mut ElkGraph,
+    grp_nid: NodeId,
+    min_w: f64,
+    direction: Direction,
+) {
     let node = g.node_mut(grp_nid);
     node.set_property(
         &copts::HIERARCHY_HANDLING,
@@ -108,7 +113,11 @@ pub(crate) fn configure_group_node(g: &mut ElkGraph, grp_nid: NodeId, min_w: f64
         &copts::NODE_SIZE_CONSTRAINTS,
         EnumSet::of(&[SizeConstraint::MINIMUM_SIZE]),
     );
-    node.set_property(&copts::NODE_SIZE_MINIMUM, KVector::new(min_w, 64.0));
+    let min_size = match direction {
+        Direction::LeftToRight => KVector::new(min_w, 64.0),
+        Direction::TopToBottom => KVector::new(64.0, min_w),
+    };
+    node.set_property(&copts::NODE_SIZE_MINIMUM, min_size);
 }
 
 pub(crate) fn abs_origin(g: &ElkGraph, mut nid: NodeId) -> (f64, f64) {
