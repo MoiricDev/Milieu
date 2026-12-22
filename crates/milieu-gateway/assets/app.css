@@ -1355,6 +1355,10 @@ dialog.wb-sheet::backdrop {
   display: flex;
   align-items: center;
   justify-content: center;
+  align-self: center;
+  width: 16px;
+  height: 16px;
+  line-height: 1;
   color: var(--fg-muted);
   font-size: 13px;
   flex-shrink: 0;
