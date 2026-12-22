@@ -63,6 +63,8 @@
   var activeAnchor = '';
   var lastSessions = [];
   var lastModels = [];
+  var sessFilterQuery = '';
+  var sessFilterCat = 'all';
   var modelsLoaded = false;
   var modelsLoadFailed = false;
   var lastConfirmedSettings = {
@@ -1159,23 +1161,66 @@
 
   function humanizeSessionName(s) {
     var wid = String(s.work_item_id || '1');
-    if (sessionTitlesById[wid]) return sessionTitlesById[wid];
+    if (s.display_title) return SM.cleanSessionTitle ? SM.cleanSessionTitle(s.display_title) : s.display_title;
+    if (sessionTitlesById[wid]) return SM.cleanSessionTitle ? SM.cleanSessionTitle(sessionTitlesById[wid]) : sessionTitlesById[wid];
     var name = String(s.name || '').trim();
     if (!name || name === 'default') return 'Default Session';
-    if (/^session-\d{9,}/.test(name)) return 'Session · #' + shortId(wid);
+    if (/^session-\d{9,}/.test(name)) {
+      return (s._cat === 'empty' ? 'Untitled · #' : 'Session · #') + shortId(wid);
+    }
     var spaced = name.replace(/[-_]+/g, ' ').trim();
+    if (SM.cleanSessionTitle) return SM.cleanSessionTitle(spaced) || ('Session · #' + shortId(wid));
     return spaced ? (spaced.charAt(0).toUpperCase() + spaced.slice(1)) : ('Session · #' + shortId(wid));
   }
 
-  function formatRelativeMs(tsMs) {
-    var n = Number(tsMs || 0);
-    var now = Date.now();
-    if (!n || now <= n) return 'just now';
-    var secs = Math.floor((now - n) / 1000);
-    if (secs < 60) return 'just now';
-    if (secs < 3600) return Math.floor(secs / 60) + 'm ago';
-    if (secs < 86400) return Math.floor(secs / 3600) + 'h ago';
-    return Math.floor(secs / 86400) + 'd ago';
+  function buildSessionRowEl(s, activeHighlight, nowMs) {
+    var wid = String(s.work_item_id);
+    var cat = s._cat || (SM.classifySession ? SM.classifySession(s) : 'chat');
+    var title = humanizeSessionName(s);
+    var link = document.createElement('a');
+    link.href = '/?work_item_id=' + encodeURIComponent(wid);
+    link.setAttribute('data-sess-wid', wid);
+    link.setAttribute('data-sess-title', title);
+    link.setAttribute('data-sess-cat', cat);
+    link.setAttribute('data-sess-ts', String(s._ts || 0));
+    var isAct = activeHighlight && state.view !== 'home' && wid === state.wid;
+    link.className = 'sess-row' + (isAct ? ' is-active' : '');
+    var st = s.turn_status || 'idle';
+    var ledCls = (st === 'parked' || st === 'interrupted' || st === 'error') ? 'led-warn' : (st === 'active' ? 'led-ok' : 'led-muted');
+    var info = document.createElement('span');
+    info.className = 'sess-info';
+    var top = document.createElement('span');
+    top.className = 'sess-top';
+    var badge = document.createElement('span');
+    badge.className = 'sess-cat mono sess-cat-' + cat;
+    badge.textContent = SM.sessionCategoryTag ? SM.sessionCategoryTag(cat) : 'CHAT';
+    var nm = document.createElement('span');
+    nm.className = 'sess-name';
+    nm.textContent = title;
+    top.appendChild(badge); top.appendChild(nm);
+    var mt = document.createElement('span');
+    mt.className = 'sess-meta meta mono num';
+    var dateTxt = SM.formatSessionDate ? SM.formatSessionDate(s._ts || s.last_activity_ms || s.created_ms, nowMs) : 'just now';
+    var prof = s.profile || (SM.normalizeProfileSlug ? SM.normalizeProfileSlug(s.model_id) : 'runner');
+    var metaParts = [dateTxt];
+    if (s.turn_count && Number(s.turn_count) > 0) metaParts.push(String(s.turn_count) + 't');
+    metaParts.push(st);
+    if (prof && prof !== 'runner') metaParts.push(prof);
+    mt.textContent = metaParts.join(' · ');
+    info.appendChild(top); info.appendChild(mt);
+    var led = document.createElement('span');
+    led.className = 'led ' + ledCls;
+    link.appendChild(info); link.appendChild(led);
+    return link;
+  }
+
+  function renderSessionGroupHdr(label, count, tagName) {
+    var hdr = document.createElement(tagName || 'div');
+    hdr.className = 'sess-group-hdr meta mono';
+    var l = document.createElement('span'); l.textContent = label;
+    var c = document.createElement('span'); c.className = 'num'; c.textContent = String(count);
+    hdr.appendChild(l); hdr.appendChild(c);
+    return hdr;
   }
 
   function syncSettingSelects() {
@@ -1195,10 +1240,11 @@
         renderModels();
       }
     }
+    var nowMs = Date.now();
     [
-      { id: 'wb-sessions-list', empty: 'No sessions yet.', active: true },
-      { id: 'wb-mobile-sessions', empty: 'No sessions yet.', active: true },
-      { id: 'wb-home-sessions', empty: 'No sessions yet.', active: false }
+      { id: 'wb-sessions-list', empty: 'No sessions yet.', active: true, filter: true },
+      { id: 'wb-mobile-sessions', empty: 'No sessions yet.', active: true, filter: true },
+      { id: 'wb-home-sessions', empty: 'No sessions yet.', active: false, filter: false }
     ].forEach(function (t) {
       var el = document.getElementById(t.id);
       if (!el) return;
@@ -1210,30 +1256,27 @@
         el.appendChild(note);
         return;
       }
-      lastSessions.forEach(function (s) {
-        var wid = String(s.work_item_id);
-        var title = humanizeSessionName(s);
-        var link = document.createElement('a');
-        link.href = '/?work_item_id=' + encodeURIComponent(wid);
-        link.setAttribute('data-sess-wid', wid);
-        link.setAttribute('data-sess-title', title);
-        var isAct = t.active && state.view !== 'home' && wid === state.wid;
-        link.className = 'sess-row' + (isAct ? ' is-active' : '');
-        var ledCls = s.turn_status === 'parked' ? 'led-warn' : (s.turn_status === 'active' ? 'led-ok' : 'led-muted');
-        var info = document.createElement('span');
-        info.className = 'sess-info';
-        var nm = document.createElement('span');
-        nm.className = 'sess-name';
-        nm.textContent = title;
-        var mt = document.createElement('span');
-        mt.className = 'meta mono num';
-        mt.textContent = formatRelativeMs(s.last_activity_ms || s.created_ms) + ' · ' + (s.turn_status || 'idle');
-        info.appendChild(nm); info.appendChild(mt);
-        var led = document.createElement('span');
-        led.className = 'led ' + ledCls;
-        link.appendChild(info); link.appendChild(led);
-        el.appendChild(link);
+      var grouped = SM.groupSessionsForRail
+        ? SM.groupSessionsForRail(lastSessions, nowMs, t.active && state.view !== 'home' ? state.wid : '', t.filter ? sessFilterQuery : '', t.filter ? sessFilterCat : 'all')
+        : { groups: [{ key: 'all', label: 'Sessions', items: lastSessions }], emptyItems: [] };
+      if (!grouped.groups.length && !grouped.emptyItems.length) {
+        var none = document.createElement('span');
+        none.className = 'meta wb-empty-note';
+        none.textContent = 'No matching sessions.';
+        el.appendChild(none);
+        return;
+      }
+      grouped.groups.forEach(function (grp) {
+        el.appendChild(renderSessionGroupHdr(grp.label, grp.items.length, 'div'));
+        grp.items.forEach(function (s) { el.appendChild(buildSessionRowEl(s, t.active, nowMs)); });
       });
+      if (grouped.emptyItems.length) {
+        var det = document.createElement('details');
+        det.className = 'sess-empty-fold';
+        det.appendChild(renderSessionGroupHdr('Empty', grouped.emptyItems.length, 'summary'));
+        grouped.emptyItems.forEach(function (s) { det.appendChild(buildSessionRowEl(s, t.active, nowMs)); });
+        el.appendChild(det);
+      }
     });
   }
 
@@ -1493,6 +1536,16 @@
     });
   }
 
+  document.addEventListener('input', function (e) {
+    var t = e.target;
+    if (!t || !t.hasAttribute || !t.hasAttribute('data-sess-filter')) return;
+    sessFilterQuery = String(t.value || '');
+    document.querySelectorAll('[data-sess-filter]').forEach(function (inp) {
+      if (inp !== t) inp.value = sessFilterQuery;
+    });
+    renderSessions(false);
+  });
+
   document.addEventListener('change', function (e) {
     var t = e.target;
     if (!t) return;
@@ -1508,7 +1561,13 @@
     var t = e.target.closest('button, [data-steer-anchor], [data-vg-detail]');
     if (!t) return;
     if (handleVisualClick(t)) return;
-    if (t.hasAttribute('data-theme-toggle')) {
+    if (t.hasAttribute('data-sess-cat')) {
+      sessFilterCat = t.getAttribute('data-sess-cat') || 'all';
+      document.querySelectorAll('[data-sess-cat]').forEach(function (b) {
+        b.classList.toggle('is-active', (b.getAttribute('data-sess-cat') || 'all') === sessFilterCat);
+      });
+      renderSessions(false);
+    } else if (t.hasAttribute('data-theme-toggle')) {
       dispatch({ type: 'SET_THEME', theme: state.theme === 'dark' ? 'warm-light' : 'dark' });
     } else if (t.hasAttribute('data-theme-set')) {
       dispatch({ type: 'SET_THEME', theme: t.getAttribute('data-theme-set') });

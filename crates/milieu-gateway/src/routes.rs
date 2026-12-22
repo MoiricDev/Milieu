@@ -13,7 +13,7 @@ use crate::daemon::DaemonHub;
 use crate::http::{HttpRequest, decode_form_value, query_param, write_response};
 use crate::pair_routes::{handle_pair, handle_pair_post};
 use crate::policy::AllowPolicy;
-use crate::session_meta::probe_home_session_titles;
+use crate::session_meta::probe_session_summaries;
 use crate::session_routes::{
     ensure_active_session, fetch_sessions, handle_list_models, handle_new_session, handle_submit,
     handle_switch_session,
@@ -21,8 +21,8 @@ use crate::session_routes::{
 use crate::sse::handle_sse_stream;
 use crate::telemetry::GatewayTelemetry;
 use crate::web::{lookup_static_asset, render_home_html};
-use crate::web_meta::extract_first_prompt_title;
 use crate::web_pair::render_pair_gate_html;
+use crate::web_sessions::{extract_session_summary, handle_list_sessions};
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn dispatch_request(
@@ -93,10 +93,7 @@ pub(crate) fn dispatch_request(
                 log_http(telemetry, req, "401", start);
                 return Ok(());
             }
-            (
-                "api",
-                proxy_primary_op(stream, daemon, RequestOp::ListSessions),
-            )
+            ("api", handle_list_sessions(stream, daemon))
         }
         ("GET", "/api/v1/models") => {
             if !require_session(stream, req, auth)? {
@@ -220,6 +217,7 @@ fn handle_workspace_html(
         Some(wid) => {
             if let Some((_, ref list)) = fetched {
                 ensure_active_session(daemon, wid, list);
+                probe_session_summaries(daemon, list);
             }
             let snap = match daemon.send_primary(RequestOp::Snapshot { work_item_id: wid }) {
                 Ok((raw, env)) if matches!(env.body, ResponseBody::Ok(_)) => Some(raw),
@@ -228,27 +226,28 @@ fn handle_workspace_html(
             if let Some(ref raw) = snap
                 && let Ok(doc) = Json::parse(raw)
             {
+                let sum = extract_session_summary(&doc);
                 daemon
                     .meta()
-                    .mark_title_probed(wid, extract_first_prompt_title(&doc));
+                    .record_snapshot_summary(wid, sum.title, sum.category, sum.turn_count);
             }
             (snap, Some(wid))
         }
         None => {
             if let Some((_, ref list)) = fetched {
-                probe_home_session_titles(daemon, list);
+                probe_session_summaries(daemon, list);
             }
             (None, None)
         }
     };
     let cached = active_wid.and_then(|wid| daemon.meta().get(wid));
-    let titles = daemon.meta().all_titles();
+    let summaries = daemon.meta().all_summaries();
     let html = render_home_html(
         snap_raw.as_deref(),
         sessions_raw,
         active_wid,
         cached.as_ref(),
-        &titles,
+        &summaries,
     );
     write_response(
         stream,

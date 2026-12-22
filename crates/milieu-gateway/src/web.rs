@@ -5,13 +5,12 @@ use std::collections::BTreeMap;
 use hexcore_protocol::json::Json;
 
 use crate::diff_deck::{push_html_escaped, wfmt};
-use crate::session_meta::CachedSessionMeta;
+use crate::session_meta::{CachedSessionMeta, CachedSessionSummary};
 use crate::web_inspector::push_inspector;
-use crate::web_meta::{
-    extract_render_meta, format_relative_ms, humanize_session_name, now_epoch_ms,
-};
+use crate::web_meta::extract_render_meta;
 use crate::web_pair::render_pair_gate_html;
 use crate::web_sections::{push_head, push_mobile_nav_and_dialogs, push_stage, push_topbar};
+use crate::web_sessions::{push_grouped_session_rows, push_sessions_rail};
 
 pub(crate) struct StaticAsset {
     pub(crate) content_type: &'static str,
@@ -67,13 +66,13 @@ pub fn render_workspace_html(
     if !authenticated {
         return render_pair_gate_html(None, None);
     }
-    let empty_titles = BTreeMap::new();
+    let empty_summaries = BTreeMap::new();
     render_home_html(
         snapshot_json,
         None,
         active_work_item_id,
         None,
-        &empty_titles,
+        &empty_summaries,
     )
 }
 
@@ -82,7 +81,7 @@ pub(crate) fn render_home_html(
     sessions_json: Option<&str>,
     active_work_item_id: Option<u128>,
     cached_meta: Option<&CachedSessionMeta>,
-    titles: &BTreeMap<u128, String>,
+    summaries: &BTreeMap<u128, CachedSessionSummary>,
 ) -> String {
     let parsed_snap = snapshot_json.and_then(|raw| Json::parse(raw).ok());
     let snap = parsed_snap.as_ref();
@@ -161,16 +160,16 @@ pub(crate) fn render_home_html(
     push_topbar(&mut html, wid, turn_status, is_home, &meta);
     html.push_str("<div id=\"wb-error-banner\" class=\"banner banner-err wb-global-banner\" hidden><span id=\"wb-error-txt\" class=\"mono meta\"></span><button type=\"button\" class=\"btn-ghost\" data-clear-error=\"1\" aria-label=\"Dismiss error\">✕</button></div>");
     html.push_str("<div class=\"wb-grid\">");
-    push_sessions_rail(&mut html, wid, sessions, is_home, titles);
+    push_sessions_rail(&mut html, wid, sessions, is_home, summaries);
     if is_home {
-        push_home_stage(&mut html, sessions, titles);
+        push_home_stage(&mut html, sessions, summaries);
     } else {
         push_stage(&mut html, snap, wid, cursor_seq, turn_status);
     }
     push_inspector(&mut html, wid, cursor_seq, turn_status, is_home, &meta);
     html.push_str("</div>");
     push_mobile_nav_and_dialogs(&mut html, wid, cursor_seq, turn_status, is_home, &meta);
-    html.push_str("<script src=\"/ui_machine.js?v=18\" defer></script><script src=\"/app.js?v=18\" defer></script></div></body></html>");
+    html.push_str("<script src=\"/ui_machine.js?v=19\" defer></script><script src=\"/app.js?v=19\" defer></script></div></body></html>");
     html
 }
 
@@ -191,92 +190,11 @@ pub(crate) fn short_id(raw: &str) -> String {
     }
 }
 
-fn push_session_rows(
+fn push_home_stage(
     html: &mut String,
     sessions: Option<&[Json]>,
-    active_wid: Option<u128>,
-    titles: &BTreeMap<u128, String>,
+    summaries: &BTreeMap<u128, CachedSessionSummary>,
 ) {
-    let Some(list) = sessions.filter(|l| !l.is_empty()) else {
-        html.push_str("<span class=\"meta wb-empty-note\">No sessions yet.</span>");
-        return;
-    };
-    let now_ms = now_epoch_ms();
-    for s in list {
-        let id = s
-            .field("work_item_id")
-            .and_then(Json::as_str)
-            .unwrap_or("1");
-        let name = s.field("name").and_then(Json::as_str).unwrap_or("session");
-        let status = s
-            .field("turn_status")
-            .and_then(Json::as_str)
-            .unwrap_or("idle");
-        let mut ts_ms = 0u64;
-        if let Some(v) = s
-            .field("last_activity_ms")
-            .or_else(|| s.field("created_ms"))
-            .and_then(Json::as_u64)
-        {
-            ts_ms = v;
-        }
-        let cached_title = id
-            .parse::<u128>()
-            .ok()
-            .and_then(|w| titles.get(&w).map(String::as_str));
-        let display_title = humanize_session_name(name, id, cached_title);
-        let rel_time = format_relative_ms(ts_ms, now_ms);
-        let is_active = active_wid.is_some_and(|w| w.to_string() == id);
-        let active_cls = if is_active { " is-active" } else { "" };
-        let led_cls = match status {
-            "parked" => "led-warn",
-            "active" => "led-ok",
-            _ => "led-muted",
-        };
-        html.push_str("<a class=\"sess-row");
-        html.push_str(active_cls);
-        html.push_str("\" href=\"/?work_item_id=");
-        push_html_escaped(html, id);
-        html.push_str("\" data-sess-wid=\"");
-        push_html_escaped(html, id);
-        html.push_str("\" data-sess-title=\"");
-        push_html_escaped(html, &display_title);
-        html.push_str("\"><span class=\"sess-info\"><span class=\"sess-name\">");
-        push_html_escaped(html, &display_title);
-        html.push_str("</span><span class=\"meta mono num\">");
-        push_html_escaped(html, &rel_time);
-        html.push_str(" · ");
-        push_html_escaped(html, status);
-        wfmt(
-            html,
-            format_args!("</span></span><span class=\"led {led_cls}\"></span></a>"),
-        );
-    }
-}
-
-fn push_sessions_rail(
-    html: &mut String,
-    wid: u128,
-    sessions: Option<&[Json]>,
-    is_home: bool,
-    titles: &BTreeMap<u128, String>,
-) {
-    let count = sessions.map_or(0, |l| l.len());
-    let active = if is_home { None } else { Some(wid) };
-    wfmt(
-        html,
-        format_args!(
-            "<aside class=\"wb-rail\" aria-label=\"Sessions\">\
-<div class=\"wb-pane-hdr\"><span class=\"meta\">Sessions <span id=\"wb-sess-count\" class=\"mono num\">{count}</span></span>\
-<button type=\"button\" class=\"btn-ghost meta mono\" data-new-session=\"1\" aria-label=\"New session\">+ New</button></div>\
-<div id=\"wb-sessions-list\" class=\"wb-scroll wb-rail-list\">"
-        ),
-    );
-    push_session_rows(html, sessions, active, titles);
-    html.push_str("</div></aside>");
-}
-
-fn push_home_stage(html: &mut String, sessions: Option<&[Json]>, titles: &BTreeMap<u128, String>) {
     html.push_str(
         "<main class=\"wb-stage\">\
 <div class=\"wb-pane-hdr wb-desktop-only\"><span class=\"wb-stage-title\">Home</span><span class=\"badge badge-ok mono\">Connected</span></div>\
@@ -294,6 +212,6 @@ fn push_home_stage(html: &mut String, sessions: Option<&[Json]>, titles: &BTreeM
 <div class=\"wb-home-sec\"><div class=\"wb-home-label meta\">Recent Sessions</div>\
 <div id=\"wb-home-sessions\" class=\"wb-home-list\">",
     );
-    push_session_rows(html, sessions, None, titles);
+    push_grouped_session_rows(html, sessions, None, summaries);
     html.push_str("</div></div></div></div></main>");
 }
