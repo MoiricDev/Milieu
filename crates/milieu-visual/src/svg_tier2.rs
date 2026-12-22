@@ -8,7 +8,7 @@ use graph_ir::{Direction, GraphEdge, GraphGroup, GraphNode};
 use crate::graph_outline::push_graph_outline_html;
 use crate::layout::{PositionedEdge, PositionedGraph, PositionedNode, push_escaped, status_slug};
 
-const DENSE_MOBILE_WIDTH_THRESHOLD: f64 = 460.0;
+const DENSE_MOBILE_WIDTH_THRESHOLD: f64 = 400.0;
 
 /// Emits dual `<svg class="vg-svg vg-lr|vg-tb">` fragments plus a responsive HTML outline.
 pub(crate) fn push_dual_graph_svg(

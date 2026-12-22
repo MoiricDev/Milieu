@@ -7,8 +7,8 @@ use alloc::vec::Vec;
 
 use graph_ir::{Direction, GraphEdge, GraphGroup, GraphNode};
 use graphlay::{
-    Direction as LayDir, Edge as LayEdge, EdgeId, GraphBuilder, LayoutOptions, Node as LayNode,
-    NodeId, RoutingStyle, Size, layout as lay_layout,
+    Direction as LayDir, Edge as LayEdge, EdgeId, GraphBuilder, LabelReservation, LayoutOptions,
+    Node as LayNode, NodeId, RoutingStyle, Size, layout as lay_layout,
 };
 
 use crate::hulls::{active_group_ids, normalize_positions};
@@ -31,8 +31,8 @@ impl GraphLayoutEngine for GraphlayEngine {
         direction: Direction,
     ) -> Result<PositionedGraph, String> {
         let (layer_gap, node_gap, comp_pad, comp_hdr, canvas_pad) = match direction {
-            Direction::LeftToRight => (72.0, 30.0, 14.0, 24.0, 20.0),
-            Direction::TopToBottom => (48.0, 16.0, 8.0, 20.0, 10.0),
+            Direction::LeftToRight => (76.0, 32.0, 14.0, 26.0, 20.0),
+            Direction::TopToBottom => (72.0, 18.0, 10.0, 26.0, 12.0),
         };
         let active = active_group_ids(nodes, groups);
         let mut builder = GraphBuilder::new();
@@ -108,6 +108,8 @@ impl GraphLayoutEngine for GraphlayEngine {
             Direction::TopToBottom => LayDir::TopBottom,
         };
         opts.routing.style = RoutingStyle::Orthogonal;
+        opts.labels.reservation = LabelReservation::Always;
+        opts.spacing.edge_label_margin = 26.0;
         opts.spacing.layer_gap = layer_gap;
         opts.spacing.node_gap = node_gap;
         opts.spacing.compound_padding = comp_pad;
