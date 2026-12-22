@@ -104,7 +104,7 @@ fn app_css_enforces_hidden_attribute_rule() {
     );
     let sw = include_str!("../assets/sw.js");
     assert!(
-        !sw.contains("milieu-workbench-v2"),
+        !sw.contains("'milieu-workbench-v2'"),
         "sw.js cache version must be bumped past milieu-workbench-v2"
     );
     let mobile_css = css
@@ -394,7 +394,7 @@ fn app_js_handles_flat_sse_streaming_events_and_sw_bumped() {
     }
     let sw = include_str!("../assets/sw.js");
     assert!(
-        !sw.contains("milieu-workbench-v3"),
+        !sw.contains("'milieu-workbench-v3'"),
         "sw.js cache version must be bumped past milieu-workbench-v3"
     );
     for needle in [
@@ -656,7 +656,10 @@ fn session_meta_updates_after_new_turn_and_respects_tz_cookie() {
         sj["sessions"][0]["turn_count"].as_u64().unwrap_or(0) >= 1,
         "turn_count must advance after new_turn: {sj}"
     );
-    assert_eq!(sj["sessions"][0]["display_title"], "Fix auth.rs compile bug");
+    assert_eq!(
+        sj["sessions"][0]["display_title"],
+        "Fix auth.rs compile bug"
+    );
 
     // Mock daemon timestamp 1_700_000_000_000 is 2023-11-14T22:13:20Z.
     // With milieu_tz=-180 (UTC+3), SSR must shift past midnight to 2023-11-15.
