@@ -15,6 +15,7 @@ pub(crate) fn build_groups<'a>(
     g: &mut ElkGraph,
     groups: &'a [GraphGroup],
     active: &BTreeSet<&str>,
+    direction: Direction,
 ) -> (Vec<(&'a GraphGroup, NodeId)>, BTreeMap<&'a str, NodeId>) {
     let mut entries: Vec<(&'a GraphGroup, NodeId)> = Vec::new();
     let mut map: BTreeMap<&'a str, NodeId> = BTreeMap::new();
@@ -35,7 +36,7 @@ pub(crate) fn build_groups<'a>(
                 },
                 _ => g.root,
             };
-            let nid = create_group_node(g, parent_nid, &grp.label);
+            let nid = create_group_node(g, parent_nid, &grp.label, direction);
             map.insert(grp.id.as_str(), nid);
             entries.push((grp, nid));
             progressed = true;
@@ -46,7 +47,7 @@ pub(crate) fn build_groups<'a>(
     }
     for grp in &pending {
         if !map.contains_key(grp.id.as_str()) {
-            let nid = create_group_node(g, g.root, &grp.label);
+            let nid = create_group_node(g, g.root, &grp.label, direction);
             map.insert(grp.id.as_str(), nid);
             entries.push((grp, nid));
         }
@@ -54,10 +55,15 @@ pub(crate) fn build_groups<'a>(
     (entries, map)
 }
 
-fn create_group_node(g: &mut ElkGraph, parent_nid: NodeId, label: &str) -> NodeId {
+fn create_group_node(
+    g: &mut ElkGraph,
+    parent_nid: NodeId,
+    label: &str,
+    direction: Direction,
+) -> NodeId {
     let min_w = measure_group_title_width(label);
     let nid = g.create_node(Some(parent_nid));
-    configure_group_node(g, nid, min_w);
+    configure_group_node(g, nid, min_w, direction);
     nid
 }
 
