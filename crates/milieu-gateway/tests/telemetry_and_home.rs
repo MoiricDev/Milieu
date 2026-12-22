@@ -489,7 +489,7 @@ fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
     assert_eq!(swj["ok"], true);
     assert_eq!(swj["work_item_id"], "1");
 
-    // Both Home and Session HTML expose global error banner, Settings dialog, controls, and ?v=11.
+    // Both Home and Session HTML expose global error banner, Settings dialog, controls, and ?v=20.
     for path in ["/", "/?work_item_id=1"] {
         let resp = send_http(
             addr,
@@ -514,14 +514,14 @@ fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
             "Profile &amp; Reasoning",
             "aria-label=\"Profile\"",
             "data-trace-field=\"profile\"",
-            "/theme.js?v=19",
-            "?v=19",
+            "/theme.js?v=20",
+            "?v=20",
         ] {
             assert!(html.contains(needle), "{path} missing `{needle}`");
         }
         assert!(
-            !html.contains("?v=11") && !html.contains("?v=10"),
-            "{path} must not reference stale ?v=11/?v=10 assets"
+            !html.contains("?v=19") && !html.contains("?v=11") && !html.contains("?v=10"),
+            "{path} must not reference stale asset versions"
         );
         assert!(
             !html.contains("Model &amp; Reasoning"),
@@ -557,14 +557,14 @@ fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
     );
     assert_eq!(sm.status, 200);
     let sm_js = sm.body_str();
-    for sym in ["reduceSessionOp", "reduceTurnState", "reduceDialogState"] {
+    for sym in ["reduceSessionOp", "reduceTurnState", "reduceViewState"] {
         assert!(sm_js.contains(sym), "ui_machine.js missing `{sym}`");
     }
 
     let sw = include_str!("../assets/sw.js");
     assert!(
-        sw.contains("milieu-workbench-v19") && !sw.contains("milieu-workbench-v18"),
-        "sw.js cache version must be milieu-workbench-v19"
+        sw.contains("milieu-workbench-v20") && !sw.contains("milieu-workbench-v19"),
+        "sw.js cache version must be milieu-workbench-v20"
     );
     assert!(
         sw.contains("/ui_machine.js")
@@ -594,5 +594,81 @@ fn render_workspace_html_deduplicates_in_flight_matching_last_assistant_message(
     assert!(
         sm_js.contains("already active") && sm_js.contains("parked"),
         "ui_machine.js TURN_SUBMIT_ERR must preserve active/parked state instead of clobbering to error"
+    );
+}
+
+#[test]
+fn session_meta_updates_after_new_turn_and_respects_tz_cookie() {
+    let root = TempDirGuard::short("tz");
+    let d_sock = root.path().join("d.sock");
+    let _daemon = MockHexCoreDaemon::start(d_sock.clone(), false);
+    let ctrl_sock = root.path().join("rt/gateway.sock");
+    let state_dir = root.path().join("state");
+
+    let mut cfg = GatewayConfig::new(d_sock, ctrl_sock.clone(), state_dir);
+    cfg.bind_addr = String::from("127.0.0.1:0");
+    let gw = spawn_gateway(cfg).expect("spawn gateway");
+    let addr = gw.bound_addr();
+
+    let pair = mint_pair_via_control(&ctrl_sock, None).expect("mint pair");
+    let paired = send_http(
+        addr,
+        &format!(
+            "GET /pair?ticket={} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+            pair.ticket
+        ),
+    );
+    let cookie = extract_session_cookie(&paired);
+
+    // Prime SessionMetaStore while session #1 is empty/idle.
+    let first = send_http(
+        addr,
+        &format!(
+            "GET /api/v1/sessions HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert_eq!(first.status, 200);
+    let fj: serde_json::Value = serde_json::from_str(&first.body_str()).expect("first sessions");
+    assert_eq!(fj["sessions"][0]["category"], "empty");
+
+    // Submit a code prompt on session #1; cached summary must update instead of staying frozen.
+    let sub_body = r#"{"work_item_id":"1","kind":{"type":"new_turn","text":"can you fix auth.rs compile bug"}}"#;
+    let sub = send_http(
+        addr,
+        &format!(
+            "POST /api/v1/submit HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1:{}\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{sub_body}",
+            addr.port(),
+            sub_body.len()
+        ),
+    );
+    assert_eq!(sub.status, 200, "{}", sub.body_str());
+
+    let second = send_http(
+        addr,
+        &format!(
+            "GET /api/v1/sessions HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert_eq!(second.status, 200);
+    let sj: serde_json::Value = serde_json::from_str(&second.body_str()).expect("second sessions");
+    assert_eq!(sj["sessions"][0]["category"], "code");
+    assert!(
+        sj["sessions"][0]["turn_count"].as_u64().unwrap_or(0) >= 1,
+        "turn_count must advance after new_turn: {sj}"
+    );
+    assert_eq!(sj["sessions"][0]["display_title"], "Fix auth.rs compile bug");
+
+    // Mock daemon timestamp 1_700_000_000_000 is 2023-11-14T22:13:20Z.
+    // With milieu_tz=-180 (UTC+3), SSR must shift past midnight to 2023-11-15.
+    let shifted = send_http(
+        addr,
+        &format!(
+            "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}; milieu_tz=-180\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert_eq!(shifted.status, 200);
+    assert!(
+        shifted.body_str().contains("2023-11-15"),
+        "SSR must honor milieu_tz cookie for date formatting"
     );
 }

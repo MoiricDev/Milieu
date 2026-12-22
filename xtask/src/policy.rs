@@ -52,12 +52,19 @@ fn run_check_repo_hygiene(root: &Path) -> Result<String, String> {
     }
 
     let mut scripts = Vec::new();
+    let mut versioned = Vec::new();
     let mut scanned = 0usize;
-    find_forbidden_scripts(root, root, &mut scripts, &mut scanned)?;
+    find_forbidden_files(root, root, &mut scripts, &mut versioned, &mut scanned)?;
     if !scripts.is_empty() {
         errors.push(format!(
             "forbidden .py/.sh scripts found (use pure-Rust xtask): {}",
             scripts.join(", ")
+        ));
+    }
+    if !versioned.is_empty() {
+        errors.push(format!(
+            "versioned/tiered source filenames found (use evergreen names): {}",
+            versioned.join(", ")
         ));
     }
 
@@ -65,14 +72,28 @@ fn run_check_repo_hygiene(root: &Path) -> Result<String, String> {
         return Err(errors.join("; "));
     }
     Ok(format!(
-        "AGENTS.md ({agents_lines}/{AGENTS_MD_MAX_LINES} lines), CLAUDE.md pointer, release overflow-checks, 0 scripts across {scanned} files"
+        "AGENTS.md ({agents_lines}/{AGENTS_MD_MAX_LINES} lines), CLAUDE.md pointer, release overflow-checks, 0 scripts, 0 versioned names across {scanned} files"
     ))
 }
 
-fn find_forbidden_scripts(
+fn has_versioned_stem(stem: &str) -> bool {
+    let lower = stem.to_ascii_lowercase();
+    for marker in ["_v", "-v", "_tier", "-tier"] {
+        if let Some(pos) = lower.rfind(marker) {
+            let suffix = &lower[pos + marker.len()..];
+            if !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn find_forbidden_files(
     root: &Path,
     dir: &Path,
-    found: &mut Vec<String>,
+    scripts: &mut Vec<String>,
+    versioned: &mut Vec<String>,
     scanned: &mut usize,
 ) -> Result<(), String> {
     let entries = fs::read_dir(dir).map_err(|e| format!("read_dir {}: {e}", dir.display()))?;
@@ -90,23 +111,31 @@ fn find_forbidden_scripts(
         }
         let path = entry.path();
         if ft.is_dir() {
-            find_forbidden_scripts(root, &path, found, scanned)?;
+            find_forbidden_files(root, &path, scripts, versioned, scanned)?;
             continue;
         }
         *scanned += 1;
-        if matches!(
-            path.extension().and_then(|e| e.to_str()),
-            Some("py" | "sh" | "bash")
-        ) {
-            let rel = path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            found.push(rel);
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let ext = path.extension().and_then(|e| e.to_str());
+        if matches!(ext, Some("py" | "sh" | "bash")) {
+            scripts.push(rel.clone());
+        }
+        if matches!(ext, Some("rs" | "js" | "css" | "md"))
+            && (rel.starts_with("crates/") || rel.starts_with("xtask/"))
+            && path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(has_versioned_stem)
+        {
+            versioned.push(rel);
         }
     }
-    found.sort();
+    scripts.sort();
+    versioned.sort();
     Ok(())
 }
 

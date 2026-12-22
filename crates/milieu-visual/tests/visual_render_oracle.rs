@@ -201,7 +201,7 @@ fn assert_elk_geometry_invariants(g: &milieu_visual::PositionedGraph, nodes: &[G
 }
 
 #[test]
-fn renders_all_four_tier1_specs_csp_clean_and_accessible() {
+fn renders_all_four_conceptual_specs_csp_clean_and_accessible() {
     let pipe = VisualDocument {
         title: String::from("Turn Flow"),
         caption: Some(String::from("Live turn progression")),
@@ -327,7 +327,7 @@ fn renders_all_four_tier1_specs_csp_clean_and_accessible() {
 }
 
 #[test]
-fn elk_produces_non_overlapping_dag_and_cyclic_layouts_with_hulls() {
+fn elk_produces_non_overlapping_dag_and_cyclic_layouts_with_groups() {
     let nodes = vec![
         GraphNode {
             id: String::from("n1"),

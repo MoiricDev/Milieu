@@ -117,3 +117,33 @@ fn ui_discipline_rejects_raw_hex_shadows_radii_inline_styles_and_tui_rgb() {
     assert!(res.detail.contains("Color::Rgb("), "{}", res.detail);
     assert!(res.detail.contains("Borders::ALL"), "{}", res.detail);
 }
+
+#[test]
+fn repo_hygiene_rejects_versioned_or_tiered_source_filenames() {
+    let root = temp_dir("evergreen");
+    fs::write(root.join("AGENTS.md"), "# Agents\n").expect("AGENTS.md");
+    fs::write(root.join("CLAUDE.md"), "@AGENTS.md\n").expect("CLAUDE.md");
+    fs::write(
+        root.join("Cargo.toml"),
+        "[profile.release]\noverflow-checks = true\n",
+    )
+    .expect("Cargo.toml");
+    fs::create_dir_all(root.join("crates/foo/src")).expect("mkdir src");
+    fs::create_dir_all(root.join("crates/foo/assets")).expect("mkdir assets");
+    fs::write(root.join("crates/foo/src/svg_graph.rs"), "").expect("svg_graph");
+    fs::write(root.join("crates/foo/src/html_conceptual.rs"), "").expect("html_conceptual");
+    assert_eq!(
+        crate::policy::check_repo_hygiene(&root).status,
+        CheckStatus::Passed
+    );
+
+    fs::write(root.join("crates/foo/src/svg_tier2.rs"), "").expect("svg_tier2");
+    fs::write(root.join("crates/foo/src/handler_v2.rs"), "").expect("handler_v2");
+    fs::write(root.join("crates/foo/assets/app-v1.js"), "").expect("app-v1");
+    let res = crate::policy::check_repo_hygiene(&root);
+    let _ = fs::remove_dir_all(&root);
+    assert_eq!(res.status, CheckStatus::Failed, "{}", res.detail);
+    assert!(res.detail.contains("svg_tier2.rs"), "{}", res.detail);
+    assert!(res.detail.contains("handler_v2.rs"), "{}", res.detail);
+    assert!(res.detail.contains("app-v1.js"), "{}", res.detail);
+}
