@@ -125,6 +125,23 @@ fn assert_elk_geometry_invariants(g: &milieu_visual::PositionedGraph, nodes: &[G
             g.direction
         );
     }
+    for grp in &g.groups {
+        let max_bottom = nodes
+            .iter()
+            .filter(|n| n.group.as_deref() == Some(grp.id.as_str()))
+            .filter_map(|n| g.nodes.iter().find(|pn| pn.id == n.id))
+            .map(|pn| pn.y + pn.h)
+            .fold(f64::NEG_INFINITY, f64::max);
+        if max_bottom.is_finite() {
+            let bottom_gap = (grp.y + grp.h) - max_bottom;
+            assert!(
+                bottom_gap <= 48.0,
+                "group `{}` has excessive bottom void {bottom_gap:.1}px in {:?}",
+                grp.id,
+                g.direction
+            );
+        }
+    }
     for e in &g.edges {
         let src = g.nodes.iter().find(|x| x.id == e.from).expect("src node");
         let dst = g.nodes.iter().find(|x| x.id == e.to).expect("dst node");
