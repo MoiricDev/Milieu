@@ -225,7 +225,12 @@ fn visual_modal_tools_and_zero_scroll_trap_css_invariants() {
         "height: 100dvh;",
         "overflow-y: hidden;",
         "width: 16px;\n  height: 16px;",
+        ".lane-btn::after",
     ] {
         assert!(css.contains(needle), "app.css missing `{needle}`");
     }
+    assert!(
+        !css.contains(".lane-btn { min-width: 44px; min-height: 44px;"),
+        "mobile .lane-btn must stay visually compact instead of a 44px brick"
+    );
 }
