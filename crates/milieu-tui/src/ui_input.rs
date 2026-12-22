@@ -7,7 +7,7 @@ use crossterm::event::{Event as TerminalEvent, KeyCode, KeyEvent, KeyModifiers};
 use crate::bridge_driver::BridgeCommand;
 use crate::runs::RunsKeyOutcome;
 use crate::stream_pane::stream_max_scroll;
-use crate::ui_state::{ActiveView, ComposerLane, FocusPane, InspectorTab, MilieuApp};
+use crate::ui_state::{ActiveView, FocusPane, InspectorTab, MilieuApp};
 
 /// Returns `true` when `ev` should detach/quit `milieu tui` cleanly without aborting turns.
 ///
@@ -182,7 +182,7 @@ impl MilieuApp {
             (KeyCode::Enter, KeyModifiers::ALT) => self.submit_composer(true),
             (KeyCode::Enter, KeyModifiers::SHIFT) => self.insert_composer_char('\n'),
             (KeyCode::Enter, KeyModifiers::NONE) => {
-                let steer = self.ui_state.is_provisional || self.lane == ComposerLane::Steer;
+                let steer = self.ui_state.is_provisional || self.ui_state.active_turn_id.is_some();
                 self.submit_composer(steer);
             }
             (KeyCode::Backspace, _) => self.backspace_composer(),

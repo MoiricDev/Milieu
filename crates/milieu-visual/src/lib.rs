@@ -1,9 +1,9 @@
-//! Two-tier pure-Rust visual renderer for `graph-ir` documents.
+//! Pure-Rust visual renderer for `graph-ir` documents.
 //!
-//! Tier 1 (`Pipeline`, `Layers`, `Matrix`, `Sequence`) emits semantic HTML/CSS
-//! that reflows natively under `@container` queries. Tier 2 (`Graph`) delegates
+//! Conceptual specs (`Pipeline`, `Layers`, `Matrix`, `Sequence`) emit semantic HTML/CSS
+//! that reflows natively under `@container` queries. `Graph` specs delegate
 //! coordinate placement and orthogonal edge routing to a swappable
-//! [`GraphLayoutEngine`] (defaulting to [`ElkEngine`]) and emits dual
+//! [`GraphLayoutEngine`] (defaulting to [`ElkEngine`]) and emit dual
 //! token-classed `LR`/`TB` SVGs with zero inline `style=` or raw hex colors.
 
 #![forbid(unsafe_code)]
@@ -13,14 +13,14 @@ extern crate alloc;
 mod elk_config;
 mod elk_engine;
 mod elk_extract;
+mod graph_bounds;
 mod graph_outline;
-mod html_tier1;
-mod hulls;
+mod html_conceptual;
 mod layout;
 mod render;
 mod runtime_visuals;
+mod svg_graph;
 mod svg_path;
-mod svg_tier2;
 mod text_wrap;
 
 pub use elk_engine::ElkEngine;

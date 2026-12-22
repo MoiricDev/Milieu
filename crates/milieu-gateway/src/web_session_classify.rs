@@ -8,21 +8,8 @@ use crate::web_meta::{
     extract_first_prompt_title, is_timestamp_session_name, split_handoff_preamble,
 };
 
-const CODE_TOOLS: &[&str] = &[
-    "read_file",
-    "read_batch",
-    "patch_apply",
-    "write_file",
-    "edit_file",
-    "run_command",
-    "cargo_verify",
-    "grep_search",
-    "list_dir",
-    "find_files",
-    "ast_outline",
-    "diff_status",
-];
-const RESEARCH_TOOLS: &[&str] = &["web_verify_fact", "web_fetch", "realms_query"];
+const CODE_TOOLS: &str = " read_file read_batch patch_apply write_file edit_file run_command cargo_verify grep_search list_dir find_files ast_outline diff_status ";
+const RESEARCH_TOOLS: &str = " web_verify_fact web_fetch realms_query ";
 const NOISY_OPENERS: &[&str] = &[
     "can you please ",
     "could you please ",
@@ -40,6 +27,14 @@ const NOISY_OPENERS: &[&str] = &[
 const MONTHS: &[&str] = &[
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
+
+fn is_code_tool(t: &str) -> bool {
+    !t.is_empty() && !t.contains(' ') && CODE_TOOLS.contains(&format!(" {t} "))
+}
+
+fn is_research_tool(t: &str) -> bool {
+    !t.is_empty() && !t.contains(' ') && RESEARCH_TOOLS.contains(&format!(" {t} "))
+}
 
 pub(crate) struct SessionSnapshotSummary {
     pub(crate) title: Option<String>,
@@ -112,10 +107,6 @@ fn has_word(hay: &str, needle: &str) -> bool {
     false
 }
 
-fn match_any_keyword(hay: &str, keys: &[&str]) -> bool {
-    keys.iter().any(|k| hay.contains(k))
-}
-
 pub(crate) fn classify_from_text(
     text: &str,
     name: &str,
@@ -126,42 +117,40 @@ pub(crate) fn classify_from_text(
         return "empty";
     }
     let hay = format!("{text} {name}").to_ascii_lowercase();
-    let viz = [
-        "emit_visual",
-        "diagram",
-        "visual",
-        "chart",
-        "mermaid",
-        "graph",
-    ];
-    if match_any_keyword(&hay, &viz) {
+    if "emit_visual|diagram|visual|chart|mermaid|graph"
+        .split('|')
+        .any(|k| hay.contains(k))
+    {
         return "visual";
     }
-    let code_words = [
-        "cargo", "crate", "bug", "fix", "patch", "refactor", "compile", "test", "code", "function",
-        "git",
-    ];
-    if match_any_keyword(&hay, &[".rs", ".toml", ".js", ".css"])
-        || code_words.iter().any(|k| has_word(&hay, k))
+    let code_words = "cargo crate bug fix patch refactor compile test code function git".split(' ');
+    if ".rs|.toml|.js|.css".split('|').any(|k| hay.contains(k))
+        || code_words.into_iter().any(|k| has_word(&hay, k))
     {
         return "code";
     }
-    let res = [
-        "research",
-        "compare",
-        "paper",
-        "arxiv",
-        "latest",
-        "what do",
-        "folks say",
-        "benchmark",
-        "verify",
-        "source",
-    ];
-    if match_any_keyword(&hay, &res) {
+    if "research|compare|paper|arxiv|latest|what do|folks say|benchmark|verify|source"
+        .split('|')
+        .any(|k| hay.contains(k))
+    {
         return "research";
     }
     "chat"
+}
+
+pub(crate) fn upgrade_category_for_tool(
+    current: Option<&str>,
+    tool_name: &str,
+) -> Option<&'static str> {
+    if tool_name == "emit_visual" {
+        Some("visual")
+    } else if is_code_tool(tool_name) && current != Some("visual") {
+        Some("code")
+    } else if is_research_tool(tool_name) && !matches!(current, Some("visual" | "code")) {
+        Some("research")
+    } else {
+        None
+    }
 }
 
 pub(crate) fn extract_session_summary(snap: &Json) -> SessionSnapshotSummary {
@@ -186,8 +175,8 @@ pub(crate) fn extract_session_summary(snap: &Json) -> SessionSnapshotSummary {
                 Some("tool_call_proposed") => {
                     if let Some(tn) = rec.field("tool_name").and_then(Json::as_str) {
                         saw_visual |= tn == "emit_visual";
-                        saw_code |= CODE_TOOLS.contains(&tn);
-                        saw_research |= RESEARCH_TOOLS.contains(&tn);
+                        saw_code |= is_code_tool(tn);
+                        saw_research |= is_research_tool(tn);
                     }
                 }
                 Some("evidence_published")
@@ -257,14 +246,22 @@ pub(crate) fn epoch_ms_to_ymd_hm(ts_ms: u64) -> (i32, u32, u32, u32, u32) {
     (year, m as u32, d as u32, hour, min)
 }
 
-pub(crate) fn format_session_date(ts_ms: u64, now_ms: u64) -> String {
+/// Shifts UTC epoch milliseconds by JS `getTimezoneOffset()` minutes (`UTC - local`).
+pub(crate) fn shift_local_ms(ts_ms: u64, tz_offset_min: i32) -> u64 {
+    let clamped = i128::from(tz_offset_min.clamp(-840, 840));
+    (i128::from(ts_ms) - clamped * 60_000).max(0) as u64
+}
+
+pub(crate) fn format_session_date(ts_ms: u64, now_ms: u64, tz_offset_min: i32) -> String {
     if ts_ms == 0 {
         return String::from("just now");
     }
-    let (y, m, d, hh, mm) = epoch_ms_to_ymd_hm(ts_ms);
-    let (ny, _, _, _, _) = epoch_ms_to_ymd_hm(now_ms);
-    let today_day = now_ms / 86_400_000;
-    let row_day = ts_ms / 86_400_000;
+    let local_ts = shift_local_ms(ts_ms, tz_offset_min);
+    let local_now = shift_local_ms(now_ms, tz_offset_min);
+    let (y, m, d, hh, mm) = epoch_ms_to_ymd_hm(local_ts);
+    let (ny, _, _, _, _) = epoch_ms_to_ymd_hm(local_now);
+    let today_day = local_now / 86_400_000;
+    let row_day = local_ts / 86_400_000;
     let rel = if now_ms <= ts_ms {
         String::from("just now")
     } else {
@@ -295,6 +292,7 @@ pub(crate) fn format_session_date(ts_ms: u64, now_ms: u64) -> String {
 pub(crate) fn date_bucket(
     ts_ms: u64,
     now_ms: u64,
+    tz_offset_min: i32,
     status: &str,
     cat: &str,
     is_current: bool,
@@ -308,7 +306,8 @@ pub(crate) fn date_bucket(
     if ts_ms == 0 {
         return "today";
     }
-    let diff = (now_ms / 86_400_000).saturating_sub(ts_ms / 86_400_000);
+    let diff = (shift_local_ms(now_ms, tz_offset_min) / 86_400_000)
+        .saturating_sub(shift_local_ms(ts_ms, tz_offset_min) / 86_400_000);
     if diff == 0 {
         "today"
     } else if diff == 1 {

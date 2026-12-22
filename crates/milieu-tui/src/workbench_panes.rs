@@ -236,7 +236,7 @@ pub(crate) fn render_inspector_pane(frame: &mut Frame<'_>, app: &MilieuApp, area
 
 pub(crate) fn render_palette_overlay(frame: &mut Frame<'_>, app: &MilieuApp, area: Rect) {
     let t = &app.theme;
-    let h = 7u16.min(area.height);
+    let h = 6u16.min(area.height);
     let rect = Rect::new(area.x, area.y, area.width, h);
     frame.render_widget(Clear, rect);
     let lines = vec![
@@ -250,10 +250,6 @@ pub(crate) fn render_palette_overlay(frame: &mut Frame<'_>, app: &MilieuApp, are
         )),
         Line::from(Span::styled(
             "   runs    open read-only runs & sessions",
-            t.muted(t.bg_elevated),
-        )),
-        Line::from(Span::styled(
-            "   steer   switch composer lane to steer",
             t.muted(t.bg_elevated),
         )),
         Line::from(Span::styled(

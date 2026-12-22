@@ -3,7 +3,7 @@
 use crossterm::event::{KeyCode, KeyEvent};
 
 use crate::bridge_driver::BridgeCommand;
-use crate::ui_state::{ComposerLane, MilieuApp, TimelineEntry};
+use crate::ui_state::{MilieuApp, TimelineEntry};
 
 impl MilieuApp {
     pub(crate) fn handle_palette_key(&mut self, key: KeyEvent) {
@@ -36,10 +36,6 @@ impl MilieuApp {
             self.pending_commands.push(BridgeCommand::ListSessions);
         } else if q.contains("abort") {
             self.request_explicit_abort();
-        } else if q.contains("steer") {
-            self.lane = ComposerLane::Steer;
-        } else if q.contains("immediate") {
-            self.lane = ComposerLane::Immediate;
         } else if !q.is_empty() {
             self.insert_composer_str(q);
         }

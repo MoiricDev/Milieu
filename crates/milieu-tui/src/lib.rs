@@ -31,8 +31,7 @@ pub use runs::{RunsViewState, WorkItemView, WorkflowRunView, WorkflowStepView};
 pub use theme::{ThemeMode, TuiTheme};
 pub use ui_input::should_detach_on_event;
 pub use ui_state::{
-    ActiveView, ArchivedBlock, ComposerLane, EvidenceItemView, FocusPane, InspectorTab, MilieuApp,
-    MilieuUiState,
+    ActiveView, ArchivedBlock, EvidenceItemView, FocusPane, InspectorTab, MilieuApp, MilieuUiState,
 };
 
 #[doc(hidden)]

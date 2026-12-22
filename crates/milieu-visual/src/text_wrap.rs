@@ -1,4 +1,4 @@
-//! Pure `alloc` word wrapping and bounding-box measurement helpers for Tier-2 SVG graphs.
+//! Pure `alloc` word wrapping and bounding-box measurement helpers for SVG graphs.
 
 use alloc::string::String;
 use alloc::vec::Vec;

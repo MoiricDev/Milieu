@@ -40,24 +40,6 @@ pub enum InspectorTab {
     Runs,
 }
 
-/// Outbound composer submission lane.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ComposerLane {
-    #[default]
-    Immediate,
-    Steer,
-}
-
-impl ComposerLane {
-    #[must_use]
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Immediate => "immediate",
-            Self::Steer => "steer",
-        }
-    }
-}
-
 /// Collapsed-by-default archived compaction entry in the timeline.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArchivedBlock {
@@ -149,7 +131,6 @@ pub struct MilieuApp {
     pub(crate) status_notice_at: Option<Instant>,
     pub(crate) focus_pane: FocusPane,
     pub(crate) inspector_tab: InspectorTab,
-    pub(crate) lane: ComposerLane,
     pub(crate) show_sessions_drawer: bool,
     pub(crate) show_inspector_drawer: bool,
     pub(crate) show_palette: bool,
@@ -198,7 +179,6 @@ impl MilieuApp {
             status_notice_at: None,
             focus_pane: FocusPane::Stream,
             inspector_tab: InspectorTab::Trace,
-            lane: ComposerLane::Immediate,
             show_sessions_drawer: false,
             show_inspector_drawer: false,
             show_palette: false,

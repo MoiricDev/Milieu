@@ -1,4 +1,4 @@
-//! Responsive HTML/CSS outline companion renderer for Tier-2 `Graph` visuals.
+//! Responsive HTML/CSS outline companion renderer for `Graph` visuals.
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;

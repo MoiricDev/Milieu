@@ -20,6 +20,7 @@ pub(crate) struct HttpRequest {
     pub(crate) origin: Option<String>,
     pub(crate) sec_fetch_site: Option<String>,
     pub(crate) session_cookie: Option<String>,
+    pub(crate) tz_offset_min: i32,
     pub(crate) last_event_id: Option<u64>,
     pub(crate) https_proto: bool,
     pub(crate) accept_html: bool,
@@ -108,6 +109,7 @@ pub(crate) fn read_http_request(
     let mut origin: Option<String> = None;
     let mut sec_fetch_site: Option<String> = None;
     let mut session_cookie: Option<String> = None;
+    let mut tz_offset_min: i32 = 0;
     let mut last_event_id: Option<u64> = None;
     let mut https_proto = false;
     let mut accept_html = false;
@@ -150,8 +152,13 @@ pub(crate) fn read_http_request(
             "sec-fetch-site" => sec_fetch_site = Some(val.to_owned()),
             "cookie" => {
                 for part in val.split(';') {
-                    if let Some(tok) = part.trim().strip_prefix("milieu_session=") {
+                    let trimmed = part.trim();
+                    if let Some(tok) = trimmed.strip_prefix("milieu_session=") {
                         session_cookie = Some(tok.trim().to_owned());
+                    } else if let Some(raw_tz) = trimmed.strip_prefix("milieu_tz=")
+                        && let Ok(parsed) = raw_tz.trim().parse::<i32>()
+                    {
+                        tz_offset_min = parsed.clamp(-840, 840);
                     }
                 }
             }
@@ -199,6 +206,7 @@ pub(crate) fn read_http_request(
         origin,
         sec_fetch_site,
         session_cookie,
+        tz_offset_min,
         last_event_id,
         https_proto,
         accept_html,

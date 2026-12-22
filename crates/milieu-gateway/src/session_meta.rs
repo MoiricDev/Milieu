@@ -10,7 +10,9 @@ use hexcore_protocol::{
 };
 
 use crate::daemon::{DaemonHub, next_request_id};
-use crate::web_sessions::extract_session_summary;
+use crate::web_session_classify::{
+    classify_from_text, clean_session_title, extract_session_summary, upgrade_category_for_tool,
+};
 
 const MAX_CACHED_SESSIONS: usize = 64;
 const MAX_EVIDENCE_PER_SESSION: usize = 32;
@@ -87,19 +89,16 @@ impl SessionMetaStore {
     }
 
     pub(crate) fn all_summaries(&self) -> BTreeMap<u128, CachedSessionSummary> {
-        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        guard
-            .entries
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.entries
             .iter()
             .map(|(k, v)| {
-                (
-                    *k,
-                    CachedSessionSummary {
-                        title: v.title.clone(),
-                        category: v.category.clone(),
-                        turn_count: v.turn_count,
-                    },
-                )
+                let s = CachedSessionSummary {
+                    title: v.title.clone(),
+                    category: v.category.clone(),
+                    turn_count: v.turn_count,
+                };
+                (*k, s)
             })
             .collect()
     }
@@ -129,13 +128,12 @@ impl SessionMetaStore {
     }
 
     pub(crate) fn record_prompt_title(&self, wid: u128, prompt: &str) {
-        let cleaned = prompt_title_snippet(prompt);
+        let cleaned = clean_session_title(prompt);
         if cleaned.is_empty() {
             return;
         }
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let entry = guard.entry_mut(wid);
-        entry.title_probed = true;
         if entry.title.is_none() {
             entry.title = Some(cleaned);
         }
@@ -144,7 +142,18 @@ impl SessionMetaStore {
     pub(crate) fn record_submission(&self, sub: &Submission) {
         match &sub.kind {
             SubmissionKind::NewTurn { text, .. } => {
-                self.record_prompt_title(sub.work_item_id, text);
+                let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                let entry = guard.entry_mut(sub.work_item_id);
+                let cleaned = clean_session_title(text);
+                if entry.title.is_none() && !cleaned.is_empty() {
+                    entry.title = Some(cleaned);
+                }
+                let next_count = entry.turn_count.map_or(1, |c| c.saturating_add(1));
+                entry.turn_count = Some(next_count);
+                if matches!(entry.category.as_deref(), None | Some("empty" | "chat")) {
+                    entry.category =
+                        Some(classify_from_text(text, "", Some(next_count), "active").to_owned());
+                }
             }
             SubmissionKind::Control { command } => {
                 let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -171,6 +180,13 @@ impl SessionMetaStore {
                     entry.cost_uusd = Some(*cost);
                 }
             }
+            EventPayload::ToolCallCard { tool_name, .. } => {
+                let entry = guard.entry_mut(wid);
+                if let Some(next) = upgrade_category_for_tool(entry.category.as_deref(), tool_name)
+                {
+                    entry.category = Some(next.to_owned());
+                }
+            }
             EventPayload::EvidencePublished {
                 turn_id,
                 title,
@@ -180,6 +196,9 @@ impl SessionMetaStore {
                 exit,
             } => {
                 let entry = guard.entry_mut(wid);
+                if title.starts_with("visual · ") {
+                    entry.category = Some(String::from("visual"));
+                }
                 let exit_label = exit.as_ref().map(|ex| match ex {
                     EvidenceExit::Code(c) => format!("exit {c}"),
                     EvidenceExit::Signal(s) => format!("sig {s}"),
@@ -218,12 +237,8 @@ impl SessionMetaStore {
 
 fn apply_control_to_meta(entry: &mut CachedSessionMeta, cmd: &ControlCommand) {
     match cmd {
-        ControlCommand::SwitchModel { model_id } => {
-            entry.model_id = Some(model_id.clone());
-        }
-        ControlCommand::SetReasoning { effort } => {
-            entry.reasoning = Some(effort.clone());
-        }
+        ControlCommand::SwitchModel { model_id } => entry.model_id = Some(model_id.clone()),
+        ControlCommand::SetReasoning { effort } => entry.reasoning = Some(effort.clone()),
         ControlCommand::SetPosture { posture, .. } => {
             entry.posture = Some(posture.as_str().to_owned());
         }
@@ -250,15 +265,10 @@ pub(crate) fn prompt_title_snippet(raw: &str) -> String {
 }
 
 pub(crate) fn sanitize_session_slug(raw: &str) -> String {
+    let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
     let slug: String = raw
         .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
-                c
-            } else {
-                '_'
-            }
-        })
+        .map(|c| if ok(c) { c } else { '_' })
         .take(48)
         .collect();
     if slug.is_empty() {
@@ -327,10 +337,6 @@ pub(crate) fn probe_session_summaries(daemon: &DaemonHub, sessions: &[SessionInf
                 sum.category,
                 sum.turn_count,
             );
-        } else {
-            daemon
-                .meta()
-                .record_snapshot_summary(s.work_item_id, None, "chat", 0);
         }
     }
 }

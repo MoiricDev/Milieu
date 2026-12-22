@@ -1,4 +1,4 @@
-//! Tier-1 semantic HTML/CSS renderers (`Pipeline`, `Layers`, `Matrix`, `Sequence`).
+//! Conceptual semantic HTML/CSS renderers (`Pipeline`, `Layers`, `Matrix`, `Sequence`).
 
 use alloc::format;
 use alloc::string::String;

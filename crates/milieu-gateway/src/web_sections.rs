@@ -16,11 +16,11 @@ pub(crate) fn push_head(html: &mut String, title: &str) {
         "<head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content\">\
 <meta name=\"theme-color\" content=\"#0F1012\">\
-<script src=\"/theme.js?v=19\"></script>\
-<link rel=\"manifest\" href=\"/manifest.webmanifest?v=19\">\
-<link rel=\"icon\" href=\"/icon.svg?v=19\" type=\"image/svg+xml\">\
-<link rel=\"stylesheet\" href=\"/tokens.css?v=19\">\
-<link rel=\"stylesheet\" href=\"/app.css?v=19\"><title>",
+<script src=\"/theme.js?v=20\"></script>\
+<link rel=\"manifest\" href=\"/manifest.webmanifest?v=20\">\
+<link rel=\"icon\" href=\"/icon.svg?v=20\" type=\"image/svg+xml\">\
+<link rel=\"stylesheet\" href=\"/tokens.css?v=20\">\
+<link rel=\"stylesheet\" href=\"/app.css?v=20\"><title>",
     );
     push_html_escaped(html, title);
     html.push_str("</title></head>");
