@@ -6,7 +6,7 @@ model_agnostic = true
 
 [crates.milieu-visual]
 allowed_workspace_deps = []
-allowed_external_deps = ["graph-ir", "graphlay"]
+allowed_external_deps = ["graph-ir", "elkrs"]
 
 [deny]
 async-runtime = ["tokio", "async-std", "smol", "futures-executor", "actix-rt"]

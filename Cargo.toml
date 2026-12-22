@@ -30,7 +30,7 @@ unsafe_code = "deny"
 
 [workspace.dependencies]
 graph-ir = { git = "https://github.com/MoiricDev/HexCore.git", rev = "2d6891d8b80856910d44850ac710a96a9a230139" }
-graphlay = { version = "0.5.0", default-features = false }
+elkrs = "0.1.1"
 hexcore-protocol = { git = "https://github.com/MoiricDev/HexCore.git", rev = "2d6891d8b80856910d44850ac710a96a9a230139" }
 milieu-core = { path = "crates/milieu-core" }
 milieu-visual = { path = "crates/milieu-visual" }
