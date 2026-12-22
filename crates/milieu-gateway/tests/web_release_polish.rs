@@ -383,11 +383,11 @@ fn ssr_parity_hydration_handoff_tools_thought_steer_compaction_and_evidence() {
 
 #[test]
 fn ux_surfaces_home_composer_empty_session_and_pair_theme() {
-    // Unauthenticated /pair includes early /theme.js?v=17 to avoid Paper FOUC.
+    // Unauthenticated /pair includes early /theme.js?v=18 to avoid Paper FOUC.
     let pair_html = render_workspace_html(false, None, None);
     assert!(
-        pair_html.contains("/theme.js?v=17") && !pair_html.contains("?v=16"),
-        "/pair gate must load /theme.js?v=17 for theme sync"
+        pair_html.contains("/theme.js?v=18") && !pair_html.contains("?v=17"),
+        "/pair gate must load /theme.js?v=18 for theme sync"
     );
     assert!(!pair_html.contains("style=\""));
 
@@ -410,7 +410,7 @@ fn ux_surfaces_home_composer_empty_session_and_pair_theme() {
         "Home must not render fake drag pills"
     );
 
-    // Empty 0-turn session disables Compact Context, Undo Turn, steer, follow-up, and Send button.
+    // Empty 0-turn session disables Compact Context, Undo Turn, and Send button with zero lane selectors.
     let empty_snap =
         r#"{"snapshot_seq":0,"work_item_id":"3","turn_status":"idle","visible_records":[]}"#;
     let empty_html = render_workspace_html(true, Some(empty_snap), Some(3));
@@ -419,9 +419,7 @@ fn ux_surfaces_home_composer_empty_session_and_pair_theme() {
         "data-stage-view=\"stream\"",
         "data-stage-view=\"diff\"",
         "id=\"wb-mobile-title\"",
-        "data-lane=\"steer\" disabled",
-        "data-lane=\"followup\" disabled",
-        "id=\"wb-send-btn\" class=\"btn btn-accent\" disabled",
+        "id=\"wb-send-btn\" class=\"btn btn-accent\" disabled aria-label=\"Send\">Send</button>",
         "No verified citations in this session yet.",
         "No tool runs in this session yet.",
         "data-compact-zone2=\"50\" disabled",
@@ -432,6 +430,24 @@ fn ux_surfaces_home_composer_empty_session_and_pair_theme() {
             "empty session missing `{needle}`"
         );
     }
+    assert!(
+        !empty_html.contains("data-lane=") && !empty_html.contains("lane-btn"),
+        "composer must not render manual lane selector buttons"
+    );
+
+    let active_snap =
+        r#"{"snapshot_seq":4,"work_item_id":"3","turn_status":"active","visible_records":[]}"#;
+    let active_html = render_workspace_html(true, Some(active_snap), Some(3));
+    assert!(
+        active_html.contains(
+            "id=\"wb-stop-btn\" class=\"btn btn-err\" aria-label=\"Stop active turn\">Stop</button>"
+        ),
+        "active turn must show Stop button"
+    );
+    assert!(
+        active_html.contains("id=\"wb-send-btn\" class=\"btn btn-accent\" disabled aria-label=\"Steer active turn\">Steer</button>"),
+        "active turn must default composer button to Steer"
+    );
 
     // CSS contracts: full-width inspector selects, Paper backdrop scrim, >=44px mobile targets.
     let css = include_str!("../assets/app.css");
@@ -482,7 +498,12 @@ assert.strictEqual(st.turnStatus, 'idle');
 assert.strictEqual(st.turnOp, 'idle');
 assert.strictEqual(st.prevTurnStatus, null);
 
-// 2. Steer / follow-up lanes forbidden while idle/sealed, permitted while active/parked.
+// 2. Auto-steer default: idle/sealed/stopped -> 'immediate', active/parked -> 'steer', SET_LANE clamped.
+assert.strictEqual(SM.defaultSubmitLane('idle'), 'immediate');
+assert.strictEqual(SM.defaultSubmitLane('sealed'), 'immediate');
+assert.strictEqual(SM.defaultSubmitLane('stopped'), 'immediate');
+assert.strictEqual(SM.defaultSubmitLane('active'), 'steer');
+assert.strictEqual(SM.defaultSubmitLane('parked'), 'steer');
 let idleLane = SM.reduce(st, { type: 'SET_LANE', lane: 'steer' });
 assert.strictEqual(idleLane.lane, 'immediate');
 let fuIdle = SM.reduce(st, { type: 'SET_LANE', lane: 'followup' });
@@ -491,7 +512,14 @@ let act = SM.reduce(st, { type: 'SSE_EVENT', event: { type: 'turn_started', turn
 assert.strictEqual(act.turnStatus, 'active');
 assert.strictEqual(act.activeTurnId, 77);
 assert.strictEqual(act.showStop, true);
-assert.strictEqual(SM.reduce(act, { type: 'SET_LANE', lane: 'followup' }).lane, 'followup');
+assert.strictEqual(act.lane, 'steer');
+assert.strictEqual(SM.reduce(act, { type: 'SET_LANE', lane: 'followup' }).lane, 'steer');
+let prk = SM.reduce(act, { type: 'SSE_EVENT', event: { type: 'turn_parked', turn_id: 77 } });
+assert.strictEqual(prk.turnStatus, 'parked');
+assert.strictEqual(prk.showStop, false);
+assert.strictEqual(prk.lane, 'steer');
+let done = SM.reduce(prk, { type: 'SSE_EVENT', event: { type: 'turn_done', status: 'sealed' } });
+assert.strictEqual(done.lane, 'immediate');
 
 // 3. InactiveWorkItem state transition without reload war.
 let inact = SM.reduce(act, { type: 'SESSION_INACTIVE', activeWid: '9' });
@@ -652,18 +680,18 @@ fn live_chunked_markdown_rejected_controls_and_mobile_topbar_oracles() {
     // 1. Cache-bust consistency across sw.js, web.rs, web_sections.rs, web_pair.rs.
     let sw = include_str!("../assets/sw.js");
     assert!(
-        sw.contains("milieu-workbench-v17") && !sw.contains("milieu-workbench-v16"),
-        "sw.js must bump cache to milieu-workbench-v17"
+        sw.contains("milieu-workbench-v18") && !sw.contains("milieu-workbench-v17"),
+        "sw.js must bump cache to milieu-workbench-v18"
     );
     let home_html = render_workspace_html(true, None, None);
     assert!(
-        home_html.contains("/ui_machine.js?v=17")
-            && home_html.contains("/app.js?v=17")
-            && home_html.contains("/app.css?v=17")
-            && home_html.contains("/tokens.css?v=17")
-            && home_html.contains("/theme.js?v=17")
-            && !home_html.contains("?v=16"),
-        "workbench HTML must serve ?v=17 assets with zero stale ?v=16 references"
+        home_html.contains("/ui_machine.js?v=18")
+            && home_html.contains("/app.js?v=18")
+            && home_html.contains("/app.css?v=18")
+            && home_html.contains("/tokens.css?v=18")
+            && home_html.contains("/theme.js?v=18")
+            && !home_html.contains("?v=17"),
+        "workbench HTML must serve ?v=18 assets with zero stale ?v=17 references"
     );
     assert!(
         home_html.contains("Profile &amp; Reasoning")

@@ -514,8 +514,8 @@ fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
             "Profile &amp; Reasoning",
             "aria-label=\"Profile\"",
             "data-trace-field=\"profile\"",
-            "/theme.js?v=17",
-            "?v=17",
+            "/theme.js?v=18",
+            "?v=18",
         ] {
             assert!(html.contains(needle), "{path} missing `{needle}`");
         }
@@ -531,15 +531,15 @@ fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
             !html.contains("/pocket.js"),
             "{path} must not reference purged /pocket.js"
         );
+        assert!(
+            !html.contains("data-lane="),
+            "{path} must not render manual data-lane selectors"
+        );
         let dlg_settings = html
             .split("id=\"dlg-settings\"")
             .nth(1)
             .and_then(|s| s.split("</dialog>").next())
             .expect("dlg-settings HTML");
-        assert!(
-            !dlg_settings.contains("data-lane="),
-            "dlg-settings must not duplicate composer Lane selector"
-        );
         assert!(
             !dlg_settings.contains("Tokens contract"),
             "dlg-settings must not duplicate Inspector Evidence Runtime & Security block"
@@ -563,8 +563,8 @@ fn models_atomic_sessions_settings_ui_and_state_machine_contract() {
 
     let sw = include_str!("../assets/sw.js");
     assert!(
-        sw.contains("milieu-workbench-v17") && !sw.contains("milieu-workbench-v16"),
-        "sw.js cache version must be milieu-workbench-v17"
+        sw.contains("milieu-workbench-v18") && !sw.contains("milieu-workbench-v17"),
+        "sw.js cache version must be milieu-workbench-v18"
     );
     assert!(
         sw.contains("/ui_machine.js")

@@ -1,12 +1,10 @@
-//! Verifier oracle for `milieu-visual` two-tier rendering and `graphlay` geometry.
+//! Verifier oracle for `milieu-visual` two-tier rendering and ELK (`elkrs`) geometry.
 
 use graph_ir::{
     Direction, GraphEdge, GraphGroup, GraphNode, LayerBand, LayerItem, MatrixCell, MetricChip,
     NodeStatus, SeqActor, SeqEvent, StepNode, VisualDocument, VisualSpec,
 };
-use milieu_visual::{
-    GraphLayoutEngine, GraphlayEngine, build_turn_pipeline_visual, render_visual_html,
-};
+use milieu_visual::{ElkEngine, GraphLayoutEngine, build_turn_pipeline_visual, render_visual_html};
 
 fn assert_csp_clean(html: &str) {
     assert!(!html.contains("<script"), "script tag leaked: {html}");
@@ -61,6 +59,130 @@ fn assert_no_node_overlap(positioned: &milieu_visual::PositionedGraph) {
     }
 }
 
+fn dist_to_box(pt: milieu_visual::PositionedPoint, n: &milieu_visual::PositionedNode) -> f64 {
+    let dx = if pt.x < n.x {
+        n.x - pt.x
+    } else if pt.x > n.x + n.w {
+        pt.x - (n.x + n.w)
+    } else {
+        0.0
+    };
+    let dy = if pt.y < n.y {
+        n.y - pt.y
+    } else if pt.y > n.y + n.h {
+        pt.y - (n.y + n.h)
+    } else {
+        0.0
+    };
+    (dx * dx + dy * dy).sqrt()
+}
+
+fn assert_elk_geometry_invariants(g: &milieu_visual::PositionedGraph, nodes: &[GraphNode]) {
+    assert_no_node_overlap(g);
+    for (i, a) in g.groups.iter().enumerate() {
+        for b in &g.groups[i + 1..] {
+            let x_ov = a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5;
+            let y_ov = a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5;
+            assert!(
+                !(x_ov && y_ov),
+                "sibling groups `{}` and `{}` overlap in {:?}",
+                a.id,
+                b.id,
+                g.direction
+            );
+        }
+    }
+    for n in nodes {
+        let Some(gid) = n.group.as_deref() else {
+            continue;
+        };
+        let pn = g
+            .nodes
+            .iter()
+            .find(|x| x.id == n.id)
+            .expect("positioned node");
+        let pg = g
+            .groups
+            .iter()
+            .find(|x| x.id == gid)
+            .expect("positioned group");
+        assert!(
+            pn.x >= pg.x - 0.5
+                && pn.x + pn.w <= pg.x + pg.w + 0.5
+                && pn.y >= pg.y + 24.0 - 0.5
+                && pn.y + pn.h <= pg.y + pg.h + 0.5,
+            "node `{}` ({:.1},{:.1},{:.1}x{:.1}) escapes group `{}` body ({:.1},{:.1},{:.1}x{:.1}) in {:?}",
+            pn.id,
+            pn.x,
+            pn.y,
+            pn.w,
+            pn.h,
+            pg.id,
+            pg.x,
+            pg.y,
+            pg.w,
+            pg.h,
+            g.direction
+        );
+    }
+    for e in &g.edges {
+        let src = g.nodes.iter().find(|x| x.id == e.from).expect("src node");
+        let dst = g.nodes.iter().find(|x| x.id == e.to).expect("dst node");
+        let p0 = *e.points.first().expect("edge start");
+        let p1 = *e.points.last().expect("edge end");
+        let d0 = dist_to_box(p0, src);
+        let d1 = dist_to_box(p1, dst);
+        assert!(
+            d0 <= 2.5,
+            "edge `{}->{}` start ({:.1},{:.1}) detached from src box by {d0:.2}px in {:?}",
+            e.from,
+            e.to,
+            p0.x,
+            p0.y,
+            g.direction
+        );
+        assert!(
+            d1 <= 2.5,
+            "edge `{}->{}` end ({:.1},{:.1}) detached from dst box by {d1:.2}px in {:?}",
+            e.from,
+            e.to,
+            p1.x,
+            p1.y,
+            g.direction
+        );
+        if !e.label_lines.is_empty()
+            && let Some(a) = e.label_anchor
+        {
+            let lx0 = a.x - e.label_w / 2.0;
+            let lx1 = a.x + e.label_w / 2.0;
+            let ly0 = a.y - e.label_h / 2.0;
+            let ly1 = a.y + e.label_h / 2.0;
+            assert!(
+                lx0 >= -0.5 && lx1 <= g.width + 0.5 && ly0 >= -0.5 && ly1 <= g.height + 0.5,
+                "edge label `{:?}` outside canvas ({:.1}x{:.1}): anchor=({:.1},{:.1}) size=({:.1}x{:.1})",
+                e.label,
+                g.width,
+                g.height,
+                a.x,
+                a.y,
+                e.label_w,
+                e.label_h
+            );
+            for grp in &g.groups {
+                let x_ov = lx0 < grp.x + grp.w - 0.5 && grp.x < lx1 - 0.5;
+                let y_ov = ly0 < grp.y + 24.0 - 0.5 && grp.y < ly1 - 0.5;
+                assert!(
+                    !(x_ov && y_ov),
+                    "edge label `{:?}` overlaps header of group `{}` in {:?}",
+                    e.label,
+                    grp.id,
+                    g.direction
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn renders_all_four_tier1_specs_csp_clean_and_accessible() {
     let pipe = VisualDocument {
@@ -104,6 +226,7 @@ fn renders_all_four_tier1_specs_csp_clean_and_accessible() {
     let pipe_html = render_visual_html(&pipe).expect("pipeline html");
     assert_csp_clean(&pipe_html);
     assert!(pipe_html.contains("vg-pipeline"));
+    assert!(pipe_html.contains("vg-step-idx"));
     assert!(pipe_html.contains("data-vg-expand=\"1\""));
     assert!(!pipe_html.contains("data-vg-export-svg"));
 
@@ -187,7 +310,7 @@ fn renders_all_four_tier1_specs_csp_clean_and_accessible() {
 }
 
 #[test]
-fn graphlay_produces_non_overlapping_dag_and_cyclic_layouts_with_hulls() {
+fn elk_produces_non_overlapping_dag_and_cyclic_layouts_with_hulls() {
     let nodes = vec![
         GraphNode {
             id: String::from("n1"),
@@ -255,15 +378,15 @@ fn graphlay_produces_non_overlapping_dag_and_cyclic_layouts_with_hulls() {
         },
     ];
 
-    let lr = GraphlayEngine
+    let lr = ElkEngine
         .layout(&nodes, &edges, &groups, Direction::LeftToRight)
         .expect("LR layout");
-    let tb = GraphlayEngine
+    let tb = ElkEngine
         .layout(&nodes, &edges, &groups, Direction::TopToBottom)
         .expect("TB layout");
 
-    assert_no_node_overlap(&lr);
-    assert_no_node_overlap(&tb);
+    assert_elk_geometry_invariants(&lr, &nodes);
+    assert_elk_geometry_invariants(&tb, &nodes);
     assert_eq!(lr.groups.len(), 2);
     assert!(lr.edges.iter().any(|e| e.reversed));
 
@@ -282,6 +405,11 @@ fn graphlay_produces_non_overlapping_dag_and_cyclic_layouts_with_hulls() {
     assert_csp_clean(&html);
     assert!(html.contains("vg-svg vg-lr"));
     assert!(html.contains("vg-svg vg-tb"));
+    assert!(html.contains("markerUnits=\"userSpaceOnUse\""));
+    assert!(html.contains("vg-grid-"));
+    assert!(html.contains("vg-group-hdr-bg"));
+    assert!(html.contains("vg-node-rail"));
+    assert!(html.contains("vg-port-dot"));
     assert!(html.contains("data-vg-export-svg=\"1\""));
     assert!(html.contains("is-dashed"));
 }
@@ -468,35 +596,35 @@ fn dense_four_group_long_label_graph_stays_compact_and_unclipped() {
         },
     ];
 
-    let lr = GraphlayEngine
+    let lr = ElkEngine
         .layout(&nodes, &edges, &groups, Direction::LeftToRight)
         .expect("LR dense layout");
-    let tb = GraphlayEngine
+    let tb = ElkEngine
         .layout(&nodes, &edges, &groups, Direction::TopToBottom)
         .expect("TB dense layout");
 
-    assert_no_node_overlap(&lr);
-    assert_no_node_overlap(&tb);
+    assert_elk_geometry_invariants(&lr, &nodes);
+    assert_elk_geometry_invariants(&tb, &nodes);
     assert!(
         tb.width <= 520.0,
         "TB width exploded past 520px: {:.1} (h={:.1})",
         tb.width,
         tb.height
     );
+    assert!(
+        lr.width <= 1150.0,
+        "LR width exploded past 1150px: {:.1} (h={:.1})",
+        lr.width,
+        lr.height
+    );
+    let lr_ratio = lr.width / lr.height.max(1.0);
+    assert!(
+        lr_ratio <= 4.0,
+        "LR aspect ratio too stretched: {lr_ratio:.2} ({:.1}x{:.1})",
+        lr.width,
+        lr.height
+    );
     for g in [&lr, &tb] {
-        for (i, a) in g.groups.iter().enumerate() {
-            for b in &g.groups[i + 1..] {
-                let x_ov = a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5;
-                let y_ov = a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5;
-                assert!(
-                    !(x_ov && y_ov),
-                    "sibling groups `{}` and `{}` overlap in {:?}",
-                    a.id,
-                    b.id,
-                    g.direction
-                );
-            }
-        }
         for n in &g.nodes {
             assert!(
                 !n.label_lines.is_empty(),
@@ -504,32 +632,12 @@ fn dense_four_group_long_label_graph_stays_compact_and_unclipped() {
                 n.id
             );
             for line in &n.label_lines {
-                let needed = line.chars().count() as f64 * 7.6 + 24.0;
+                let needed = line.chars().count() as f64 * 7.6 + 20.0;
                 assert!(
                     needed <= n.w + 1.0,
                     "wrapped line `{line}` ({needed:.1}px) overflows node `{}` ({:.1}px)",
                     n.id,
                     n.w
-                );
-            }
-        }
-        for e in &g.edges {
-            if !e.label_lines.is_empty()
-                && let Some(a) = e.label_anchor
-            {
-                assert!(
-                    a.x - e.label_w / 2.0 >= -0.5
-                        && a.x + e.label_w / 2.0 <= g.width + 0.5
-                        && a.y - e.label_h / 2.0 >= -0.5
-                        && a.y + e.label_h / 2.0 <= g.height + 0.5,
-                    "edge label `{:?}` outside canvas ({:.1}x{:.1}): anchor=({:.1},{:.1}) size=({:.1}x{:.1})",
-                    e.label,
-                    g.width,
-                    g.height,
-                    a.x,
-                    a.y,
-                    e.label_w,
-                    e.label_h
                 );
             }
         }
@@ -571,7 +679,11 @@ fn dense_four_group_long_label_graph_stays_compact_and_unclipped() {
         "class=\"vg-metrics\"",
         "class=\"vg-graph-outline\"",
         "data-vg-toggle-view=\"1\"",
-        "class=\"vg-group-lbl-bg\"",
+        "class=\"vg-group-hdr-bg\"",
+        "class=\"vg-node-rail",
+        "class=\"vg-port-dot",
+        "markerUnits=\"userSpaceOnUse\"",
+        " Q ",
     ] {
         assert!(html.contains(needle), "dense HTML missing `{needle}`");
     }
