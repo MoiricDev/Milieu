@@ -15,7 +15,7 @@ use graph_ir::{Direction, GraphEdge, GraphGroup, GraphNode};
 
 use crate::elk_config::{abs_origin, configure_root};
 use crate::elk_extract::{build_groups, extract_edge};
-use crate::hulls::{active_group_ids, normalize_positions};
+use crate::graph_bounds::{active_group_ids, normalize_positions};
 use crate::layout::{
     GraphLayoutEngine, PositionedEdge, PositionedGraph, PositionedGroup, PositionedNode,
 };

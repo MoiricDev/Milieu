@@ -7,11 +7,11 @@ use core::fmt;
 use graph_ir::{Direction, VisualDocument, VisualSpec, encode_document, validate_document};
 
 use crate::elk_engine::ElkEngine;
-use crate::html_tier1::{
+use crate::html_conceptual::{
     push_layers_html, push_matrix_html, push_pipeline_html, push_sequence_html,
 };
 use crate::layout::{GraphLayoutEngine, fnv1a_hex, push_escaped, status_slug};
-use crate::svg_tier2::push_dual_graph_svg;
+use crate::svg_graph::push_dual_graph_svg;
 
 /// Errors returned when validating or laying out a [`VisualDocument`].
 #[derive(Debug, Clone, PartialEq, Eq)]

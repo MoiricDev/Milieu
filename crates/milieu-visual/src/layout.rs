@@ -1,4 +1,4 @@
-//! Pluggable layout trait and positioned geometry types for Tier-2 `Graph` rendering.
+//! Pluggable layout trait and positioned geometry types for `Graph` rendering.
 
 use alloc::string::String;
 use alloc::vec::Vec;

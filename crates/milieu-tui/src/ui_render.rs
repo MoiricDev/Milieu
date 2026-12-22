@@ -168,7 +168,12 @@ fn render_composer_divider(
             chars[usize::from(j2)] = '┴';
         }
     }
-    let tag = format!(" prompt · {} ", app.lane.label());
+    let mode = if app.ui_state.is_provisional || app.ui_state.active_turn_id.is_some() {
+        "steer"
+    } else {
+        "ready"
+    };
+    let tag = format!(" prompt · {mode} ");
     let start = if junctions.is_some() { 24usize } else { 2usize };
     if start + tag.len() < w {
         for (i, ch) in tag.chars().enumerate() {

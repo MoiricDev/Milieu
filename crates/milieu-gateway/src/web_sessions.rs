@@ -42,14 +42,14 @@ fn push_session_filter_bar(html: &mut String) {
     );
 }
 
-fn push_one_row(html: &mut String, row: &RailRow<'_>, now_ms: u64) {
+fn push_one_row(html: &mut String, row: &RailRow<'_>, now_ms: u64, tz_offset_min: i32) {
     let active_cls = if row.is_active { " is-active" } else { "" };
     let led_cls = match row.status {
         "parked" | "interrupted" | "error" => "led-warn",
         "active" => "led-ok",
         _ => "led-muted",
     };
-    let date_lbl = format_session_date(row.ts_ms, now_ms);
+    let date_lbl = format_session_date(row.ts_ms, now_ms, tz_offset_min);
     let tag = category_tag(row.cat);
     html.push_str("<a class=\"sess-row");
     html.push_str(active_cls);
@@ -91,6 +91,7 @@ pub(crate) fn push_grouped_session_rows(
     sessions: Option<&[Json]>,
     active_wid: Option<u128>,
     summaries: &BTreeMap<u128, CachedSessionSummary>,
+    tz_offset_min: i32,
 ) {
     let Some(list) = sessions.filter(|l| !l.is_empty()) else {
         html.push_str("<span class=\"meta wb-empty-note\">No sessions yet.</span>");
@@ -133,7 +134,7 @@ pub(crate) fn push_grouped_session_rows(
             ),
         };
         let title = display_title_for(name, id, sum.and_then(|x| x.title.as_deref()), cat);
-        let bucket = date_bucket(ts_ms, now_ms, status, cat, is_active);
+        let bucket = date_bucket(ts_ms, now_ms, tz_offset_min, status, cat, is_active);
         rows.push(RailRow {
             id,
             title,
@@ -166,7 +167,7 @@ pub(crate) fn push_grouped_session_rows(
             ),
         );
         for row in group {
-            push_one_row(html, row, now_ms);
+            push_one_row(html, row, now_ms, tz_offset_min);
         }
     }
     let empties: Vec<&RailRow<'_>> = rows.iter().filter(|r| r.bucket == "empty").collect();
@@ -179,7 +180,7 @@ pub(crate) fn push_grouped_session_rows(
             ),
         );
         for row in empties {
-            push_one_row(html, row, now_ms);
+            push_one_row(html, row, now_ms, tz_offset_min);
         }
         html.push_str("</details>");
     }
@@ -191,6 +192,7 @@ pub(crate) fn push_sessions_rail(
     sessions: Option<&[Json]>,
     is_home: bool,
     summaries: &BTreeMap<u128, CachedSessionSummary>,
+    tz_offset_min: i32,
 ) {
     let count = sessions.map_or(0, |l| l.len());
     let active = if is_home { None } else { Some(wid) };
@@ -204,7 +206,7 @@ pub(crate) fn push_sessions_rail(
     );
     push_session_filter_bar(html);
     html.push_str("<div id=\"wb-sessions-list\" class=\"wb-scroll wb-rail-list\">");
-    push_grouped_session_rows(html, sessions, active, summaries);
+    push_grouped_session_rows(html, sessions, active, summaries, tz_offset_min);
     html.push_str("</div></aside>");
 }
 

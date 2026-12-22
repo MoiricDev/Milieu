@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use graph_ir::{Direction, NodeStatus, StepNode, VisualDocument, VisualSpec};
 
-/// Builds a concise Tier-1 `Pipeline` visual summarizing live turn stages for `Trace`.
+/// Builds a concise conceptual `Pipeline` visual summarizing live turn stages for `Trace`.
 #[must_use]
 pub fn build_turn_pipeline_visual(
     profile_slug: &str,

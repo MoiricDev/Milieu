@@ -1,4 +1,4 @@
-//! CSP-safe dual-orientation (`LR`/`TB`) token-classed SVG and outline renderer for Tier-2 `Graph`.
+//! CSP-safe dual-orientation (`LR`/`TB`) token-classed SVG and outline renderer for `Graph`.
 
 use alloc::format;
 use alloc::string::String;

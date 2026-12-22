@@ -248,6 +248,7 @@ fn handle_workspace_html(
         active_wid,
         cached.as_ref(),
         &summaries,
+        req.tz_offset_min,
     );
     write_response(
         stream,

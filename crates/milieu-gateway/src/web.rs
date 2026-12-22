@@ -73,6 +73,7 @@ pub fn render_workspace_html(
         active_work_item_id,
         None,
         &empty_summaries,
+        0,
     )
 }
 
@@ -82,6 +83,7 @@ pub(crate) fn render_home_html(
     active_work_item_id: Option<u128>,
     cached_meta: Option<&CachedSessionMeta>,
     summaries: &BTreeMap<u128, CachedSessionSummary>,
+    tz_offset_min: i32,
 ) -> String {
     let parsed_snap = snapshot_json.and_then(|raw| Json::parse(raw).ok());
     let snap = parsed_snap.as_ref();
@@ -160,16 +162,16 @@ pub(crate) fn render_home_html(
     push_topbar(&mut html, wid, turn_status, is_home, &meta);
     html.push_str("<div id=\"wb-error-banner\" class=\"banner banner-err wb-global-banner\" hidden><span id=\"wb-error-txt\" class=\"mono meta\"></span><button type=\"button\" class=\"btn-ghost\" data-clear-error=\"1\" aria-label=\"Dismiss error\">✕</button></div>");
     html.push_str("<div class=\"wb-grid\">");
-    push_sessions_rail(&mut html, wid, sessions, is_home, summaries);
+    push_sessions_rail(&mut html, wid, sessions, is_home, summaries, tz_offset_min);
     if is_home {
-        push_home_stage(&mut html, sessions, summaries);
+        push_home_stage(&mut html, sessions, summaries, tz_offset_min);
     } else {
         push_stage(&mut html, snap, wid, cursor_seq, turn_status);
     }
     push_inspector(&mut html, wid, cursor_seq, turn_status, is_home, &meta);
     html.push_str("</div>");
     push_mobile_nav_and_dialogs(&mut html, wid, cursor_seq, turn_status, is_home, &meta);
-    html.push_str("<script src=\"/ui_machine.js?v=19\" defer></script><script src=\"/app.js?v=19\" defer></script></div></body></html>");
+    html.push_str("<script src=\"/ui_machine.js?v=20\" defer></script><script src=\"/app.js?v=20\" defer></script></div></body></html>");
     html
 }
 
@@ -194,6 +196,7 @@ fn push_home_stage(
     html: &mut String,
     sessions: Option<&[Json]>,
     summaries: &BTreeMap<u128, CachedSessionSummary>,
+    tz_offset_min: i32,
 ) {
     html.push_str(
         "<main class=\"wb-stage\">\
@@ -212,6 +215,6 @@ fn push_home_stage(
 <div class=\"wb-home-sec\"><div class=\"wb-home-label meta\">Recent Sessions</div>\
 <div id=\"wb-home-sessions\" class=\"wb-home-list\">",
     );
-    push_grouped_session_rows(html, sessions, None, summaries);
+    push_grouped_session_rows(html, sessions, None, summaries, tz_offset_min);
     html.push_str("</div></div></div></div></main>");
 }

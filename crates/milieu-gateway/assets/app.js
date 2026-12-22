@@ -1433,7 +1433,6 @@
     }
     if (id === 'dlg-sessions') loadSessions();
     if (id === 'dlg-settings') loadModels();
-    dispatch({ type: 'DIALOG_OPEN', id: id });
     dlg.showModal();
     if (id === 'dlg-palette' && paletteIn) paletteIn.focus();
   }
@@ -1448,7 +1447,6 @@
   function executePaletteItem(item) {
     var d = document.getElementById('dlg-palette');
     if (d && d.close) d.close();
-    dispatch({ type: 'DIALOG_CLOSE', id: 'dlg-palette' });
     if (item && item.run) item.run();
   }
 
@@ -1644,7 +1642,6 @@
       var clId = t.getAttribute('data-close-dialog');
       var cdlg = document.getElementById(clId);
       if (cdlg && cdlg.close) cdlg.close();
-      dispatch({ type: 'DIALOG_CLOSE', id: clId });
     } else if (t.hasAttribute('data-clear-anchor')) {
       activeAnchor = '';
       if (anchorBar) anchorBar.hidden = true;
@@ -1819,15 +1816,9 @@
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       var dlg = document.getElementById('dlg-palette');
-      if (dlg && dlg.open) { dlg.close(); dispatch({ type: 'DIALOG_CLOSE', id: 'dlg-palette' }); }
+      if (dlg && dlg.open) { dlg.close(); }
       else openSingleDialog('dlg-palette');
     }
-  });
-
-  document.querySelectorAll('dialog.wb-sheet').forEach(function (dialog) {
-    dialog.addEventListener('close', function () {
-      dispatch({ type: 'DIALOG_CLOSE', id: dialog.id });
-    });
   });
 
   if (!('closedBy' in HTMLDialogElement.prototype)) {
@@ -2348,7 +2339,7 @@
         if (typeof requestAnimationFrame === 'function') requestAnimationFrame(mountFn);
         else mountFn();
       } else {
-        body.setAttribute('data-vg-mode', 'tier1');
+        body.setAttribute('data-vg-mode', 'conceptual');
         modalVis.stageEl = null;
         modalVis.activeSvg = null;
         modalVis.lrSvg = null;

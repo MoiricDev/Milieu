@@ -291,8 +291,7 @@ code {
   text-decoration: none;
   flex-shrink: 0;
 }
-.wb-mobile-title,
-.wb-top-title {
+.wb-mobile-title {
   font-size: 13px;
   font-weight: 500;
   color: var(--fg-primary);
@@ -1483,12 +1482,12 @@ dialog.wb-sheet::backdrop {
   background: var(--fg-muted);
   flex-shrink: 0;
 }
-.vg-dot-ok, .vg-svg-dot.vg-dot-ok { background: var(--state-ok); fill: var(--state-ok); }
-.vg-dot-active, .vg-svg-dot.vg-dot-active { background: var(--accent-primary); fill: var(--accent-primary); }
-.vg-dot-warn, .vg-svg-dot.vg-dot-warn { background: var(--state-warn); fill: var(--state-warn); }
-.vg-dot-err, .vg-svg-dot.vg-dot-err { background: var(--state-err); fill: var(--state-err); }
-.vg-dot-planned, .vg-svg-dot.vg-dot-planned { background: var(--fg-muted); fill: var(--fg-muted); }
-.vg-dot-neutral, .vg-svg-dot.vg-dot-neutral { background: var(--fg-muted); fill: var(--fg-muted); }
+.vg-dot-ok { background: var(--state-ok); fill: var(--state-ok); }
+.vg-dot-active { background: var(--accent-primary); fill: var(--accent-primary); }
+.vg-dot-warn { background: var(--state-warn); fill: var(--state-warn); }
+.vg-dot-err { background: var(--state-err); fill: var(--state-err); }
+.vg-dot-planned { background: var(--fg-muted); fill: var(--fg-muted); }
+.vg-dot-neutral { background: var(--fg-muted); fill: var(--fg-muted); }
 .vg-st-ok { border-left-color: var(--state-ok); }
 .vg-st-active { border-left-color: var(--accent-primary); }
 .vg-st-warn { border-left-color: var(--state-warn); }
@@ -1789,7 +1788,7 @@ dialog.wb-sheet.wb-sheet-visual {
   touch-action: none;
   gap: 0;
 }
-.wb-visual-modal-body[data-vg-mode="tier1"] {
+.wb-visual-modal-body[data-vg-mode="conceptual"] {
   padding: 12px;
   overflow-y: auto;
   overflow-x: hidden;

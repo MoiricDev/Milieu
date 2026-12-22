@@ -32,15 +32,12 @@
     var tel = cfg.telemetry || {};
     var rawTid = cfg.activeTurnId;
     var activeTurnId = (rawTid != null && rawTid !== '' && !Number.isNaN(Number(rawTid))) ? Number(rawTid) : null;
-    var lane = defaultSubmitLane(turnStatus);
     return {
       view: view,
       wid: String(cfg.wid || '1'),
       theme: cfg.theme === 'warm-light' ? 'warm-light' : 'dark',
-      lane: lane,
       connState: view === 'home' ? 'idle' : 'connecting',
       inactive: false,
-      inactiveActiveWid: null,
       sessionOp: 'idle',
       turnOp: 'idle',
       turnStatus: turnStatus,
@@ -49,10 +46,8 @@
       hasTurns: Boolean(cfg.hasTurns),
       showStop: turnStatus === 'active',
       parked: turnStatus === 'parked',
-      openDialog: null,
       stageView: 'stream',
       mobileTab: view === 'home' ? 'home' : 'stream',
-      settingBusy: false,
       settingNotice: '',
       posturePending: null,
       confirmedNobars: false,
@@ -86,10 +81,8 @@
         showStop: false,
         parked: false,
         inactive: false,
-        inactiveActiveWid: null,
         stageView: 'stream',
         mobileTab: 'stream',
-        openDialog: null,
         error: ''
       });
     }
@@ -97,21 +90,6 @@
       return copy(state, {
         sessionOp: 'idle',
         error: String(action.message || 'Failed to create session')
-      });
-    }
-    if (action.type === 'SESSION_SWITCH_START') {
-      if (state.sessionOp !== 'idle') return state;
-      return copy(state, { sessionOp: 'switching', error: '' });
-    }
-    if (action.type === 'SESSION_SWITCH_OK') {
-      return copy(state, {
-        sessionOp: 'idle',
-        view: 'session',
-        wid: String(action.wid || state.wid),
-        inactive: false,
-        inactiveActiveWid: null,
-        openDialog: null,
-        error: ''
       });
     }
     if (action.type === 'SESSION_SWITCH_ERR') {
@@ -123,14 +101,12 @@
     if (action.type === 'SESSION_INACTIVE') {
       return copy(state, {
         inactive: true,
-        inactiveActiveWid: action.activeWid != null ? String(action.activeWid) : null,
         connState: 'inactive'
       });
     }
     if (action.type === 'SESSION_FOCUSED') {
       return copy(state, {
         inactive: false,
-        inactiveActiveWid: null,
         connState: 'connecting'
       });
     }
@@ -159,8 +135,7 @@
         turnStatus: nextStatus,
         hasTurns: true,
         showStop: nextStatus === 'active',
-        parked: nextStatus === 'parked',
-        lane: defaultSubmitLane(nextStatus)
+        parked: nextStatus === 'parked'
       });
     }
     if (action.type === 'TURN_SUBMIT_ERR') {
@@ -173,19 +148,16 @@
         turnStatus: restored,
         showStop: restored === 'active',
         parked: restored === 'parked',
-        lane: defaultSubmitLane(restored),
         error: msg
       };
       if (low.indexOf('already active') !== -1) {
         patch.turnStatus = 'active';
         patch.showStop = true;
         patch.parked = false;
-        patch.lane = 'steer';
       } else if (low.indexOf('parked') !== -1) {
         patch.turnStatus = 'parked';
         patch.showStop = false;
         patch.parked = true;
-        patch.lane = 'steer';
       }
       return copy(state, patch);
     }
@@ -204,7 +176,6 @@
           hasTurns: true,
           showStop: true,
           parked: false,
-          lane: 'steer',
           undoArmed: false,
           error: ''
         });
@@ -217,7 +188,6 @@
           hasTurns: true,
           showStop: false,
           parked: true,
-          lane: 'steer',
           undoArmed: false
         });
       }
@@ -228,8 +198,7 @@
           activeTurnId: null,
           hasTurns: true,
           showStop: false,
-          parked: false,
-          lane: 'immediate'
+          parked: false
         });
       }
       if (kind === 'turn_stopped') {
@@ -239,8 +208,7 @@
           activeTurnId: null,
           hasTurns: true,
           showStop: false,
-          parked: false,
-          lane: 'immediate'
+          parked: false
         });
       }
       if (kind === 'runtime_telemetry') {
@@ -256,28 +224,18 @@
     return state;
   }
 
-  function reduceDialogState(state, action) {
-    if (action.type === 'DIALOG_OPEN') {
-      return copy(state, { openDialog: String(action.id || '') || null });
-    }
-    if (action.type === 'DIALOG_CLOSE') {
-      if (!action.id || state.openDialog === action.id) {
-        return copy(state, { openDialog: null });
-      }
-      return state;
-    }
+  function reduceViewState(state, action) {
     if (action.type === 'STAGE_VIEW_SELECT') {
       if (state.view === 'home') return state;
       var sv = action.view === 'diff' ? 'diff' : 'stream';
-      return copy(state, { stageView: sv, mobileTab: sv, openDialog: null });
+      return copy(state, { stageView: sv, mobileTab: sv });
     }
     if (action.type === 'MOBILE_TAB_SELECT') {
       var tab = action.tab || 'stream';
       if (state.view === 'home' && tab === 'diff') return state;
       return copy(state, {
         mobileTab: tab,
-        stageView: tab === 'diff' ? 'diff' : 'stream',
-        openDialog: null
+        stageView: tab === 'diff' ? 'diff' : 'stream'
       });
     }
     return state;
@@ -299,14 +257,12 @@
     if (action.type === 'SETTING_APPLY_START') {
       if (action.setting === 'posture' && action.value === 'no-bars' && !state.confirmedNobars) {
         return copy(state, {
-          settingBusy: false,
           posturePending: 'no-bars',
           undoArmed: false,
           settingNotice: 'Check confirmation box to enable no-bars mode.'
         });
       }
       return copy(state, {
-        settingBusy: true,
         posturePending: null,
         undoArmed: false,
         settingNotice: 'Saving…',
@@ -315,7 +271,6 @@
     }
     if (action.type === 'SETTING_APPLY_OK') {
       var patch = {
-        settingBusy: false,
         undoArmed: false,
         settingNotice: String(action.notice || 'Saved'),
         error: ''
@@ -327,7 +282,7 @@
     }
     if (action.type === 'SETTING_APPLY_ERR') {
       var msg = String(action.message || 'Setting update failed');
-      var errPatch = { settingBusy: false, undoArmed: false, settingNotice: msg, error: msg };
+      var errPatch = { undoArmed: false, settingNotice: msg, error: msg };
       if (action.modelId != null) errPatch.modelId = String(action.modelId);
       if (action.reasoning != null) errPatch.reasoning = String(action.reasoning);
       if (action.posture != null) errPatch.posture = String(action.posture);
@@ -335,9 +290,6 @@
     }
     if (action.type === 'SET_THEME') {
       return copy(state, { theme: action.theme === 'warm-light' ? 'warm-light' : 'dark' });
-    }
-    if (action.type === 'SET_LANE') {
-      return copy(state, { lane: defaultSubmitLane(state.turnStatus) });
     }
     if (action.type === 'CLEAR_ERROR') {
       return copy(state, { error: '' });
@@ -351,7 +303,7 @@
     if (next !== state) return next;
     next = reduceTurnState(state, action);
     if (next !== state) return next;
-    next = reduceDialogState(state, action);
+    next = reduceViewState(state, action);
     if (next !== state) return next;
     return reduceSettingsState(state, action);
   }
@@ -781,10 +733,6 @@
 
   return {
     createInitialState: createInitialState,
-    reduceSessionOp: reduceSessionOp,
-    reduceTurnState: reduceTurnState,
-    reduceDialogState: reduceDialogState,
-    reduceSettingsState: reduceSettingsState,
     reduce: reduce,
     retractDeltas: retractDeltas,
     parseInlineMd: parseInlineMd,
@@ -801,7 +749,6 @@
     cleanSessionTitle: cleanSessionTitle,
     classifySession: classifySession,
     sessionCategoryTag: sessionCategoryTag,
-    sessionDateBucket: sessionDateBucket,
     formatSessionDate: formatSessionDate,
     groupSessionsForRail: groupSessionsForRail
   };
