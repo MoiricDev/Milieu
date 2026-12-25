@@ -60,11 +60,13 @@ pub struct EvidenceItemView {
     pub exit_label: Option<String>,
 }
 
-/// Normalizes a daemon profile/model slug to a canonical System Profile (`runner`, `tandem`, `arbiter`).
+/// Normalizes a daemon profile/model slug to a canonical System Profile (`sovereign`, `runner`, `tandem`, `arbiter`).
 #[must_use]
 pub(crate) fn normalize_profile_slug(raw: &str) -> &'static str {
     let t = raw.trim();
-    if t.eq_ignore_ascii_case("tandem") {
+    if t.eq_ignore_ascii_case("sovereign") {
+        "sovereign"
+    } else if t.eq_ignore_ascii_case("tandem") {
         "tandem"
     } else if t.eq_ignore_ascii_case("arbiter") {
         "arbiter"

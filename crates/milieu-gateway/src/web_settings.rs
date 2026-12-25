@@ -8,7 +8,9 @@ const POSTURE_OPTS: &[&str] = &["ask-edits", "read-only", "auto-workspace", "no-
 
 pub(crate) fn normalize_profile_slug(raw: &str) -> &'static str {
     let t = raw.trim();
-    if t.eq_ignore_ascii_case("tandem") {
+    if t.eq_ignore_ascii_case("sovereign") {
+        "sovereign"
+    } else if t.eq_ignore_ascii_case("tandem") {
         "tandem"
     } else if t.eq_ignore_ascii_case("arbiter") {
         "arbiter"
@@ -19,6 +21,7 @@ pub(crate) fn normalize_profile_slug(raw: &str) -> &'static str {
 
 pub(crate) fn profile_display_label(slug: &str) -> &'static str {
     match normalize_profile_slug(slug) {
+        "sovereign" => "Sovereign · Local Zero-Egress Funnel",
         "tandem" => "Tandem · Pooled Runner + Synthesis",
         "arbiter" => "Arbiter · Cross-Family Verification",
         _ => "Runner · Fast Sticky Execution",
