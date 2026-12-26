@@ -1446,8 +1446,7 @@
             livePerfTurns.pop();
             renderPerfPanelFromTurns();
           }
-          var encWid = typeof encodeURIComponent === 'function' ? encodeURIComponent(state.wid) : state.wid;
-          fetch('/api/v1/snapshot?work_item_id=' + encWid).catch(function () {});
+          if (state.view !== 'home') window.location.reload();
         }
         syncSettingSelects();
         loadSessions(true);
@@ -1469,7 +1468,7 @@
     if (sessionTitlesById[wid]) return SM.cleanSessionTitle ? SM.cleanSessionTitle(sessionTitlesById[wid]) : sessionTitlesById[wid];
     var name = String(s.name || '').trim();
     if (!name || name === 'default') return 'Default Session';
-    if (/^session-\d{9,}/.test(name)) {
+    if (/^session-\d{6,}(?:-\d+)*$/.test(name)) {
       return (s._cat === 'empty' ? 'Untitled · #' : 'Session · #') + shortId(wid);
     }
     var spaced = name.replace(/[-_]+/g, ' ').trim();
