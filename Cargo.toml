@@ -29,9 +29,9 @@ description = "First-party human-agent workbench (Ratatui TUI, UDS bridge, loopb
 unsafe_code = "deny"
 
 [workspace.dependencies]
-graph-ir = { git = "https://github.com/MoiricDev/HexCore.git", rev = "708a02fca427ed47299f599b79707ac549a7eabc" }
+graph-ir = { git = "https://github.com/MoiricDev/HexCore.git", rev = "f3dce558f2a702310ed2408a1240f48f9555bbd3" }
 elkrs = "0.1.1"
-hexcore-protocol = { git = "https://github.com/MoiricDev/HexCore.git", rev = "708a02fca427ed47299f599b79707ac549a7eabc" }
+hexcore-protocol = { git = "https://github.com/MoiricDev/HexCore.git", rev = "f3dce558f2a702310ed2408a1240f48f9555bbd3" }
 milieu-core = { path = "crates/milieu-core" }
 milieu-visual = { path = "crates/milieu-visual" }
 milieu-bridge = { path = "crates/milieu-bridge" }
