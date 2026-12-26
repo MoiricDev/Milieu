@@ -7,6 +7,7 @@ mod approval_render;
 mod bridge_driver;
 mod composer;
 pub mod markdown;
+mod perf_pane;
 mod runs;
 mod stream_pane;
 pub mod theme;

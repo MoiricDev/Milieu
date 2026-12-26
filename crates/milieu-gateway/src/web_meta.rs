@@ -28,6 +28,7 @@ pub(crate) struct SessionRenderMeta {
     pub(crate) cost_uusd: Option<u64>,
     pub(crate) evidence: Vec<EvidenceItem>,
     pub(crate) runs: Vec<ToolRunSummary>,
+    pub(crate) perf: crate::web_perf::SessionPerfReport,
 }
 
 pub(crate) fn extract_first_prompt_title(snap: &Json) -> Option<String> {
@@ -133,6 +134,7 @@ pub(crate) fn extract_render_meta(
         }
     }
     let runs = collect_snapshot_runs(records);
+    let perf = crate::web_perf::build_session_perf(&evidence, records);
 
     SessionRenderMeta {
         title,
@@ -146,6 +148,7 @@ pub(crate) fn extract_render_meta(
         cost_uusd,
         evidence,
         runs,
+        perf,
     }
 }
 

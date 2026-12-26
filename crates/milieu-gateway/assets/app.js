@@ -112,6 +112,132 @@
   var initTitle = root.getAttribute('data-session-title');
   if (state.view !== 'home' && initTitle) sessionTitlesById[state.wid] = initTitle;
 
+  var perfPanelVisible = true;
+  try {
+    perfPanelVisible = localStorage.getItem('milieu.perf_panel') !== 'hide';
+  } catch (_) {}
+
+  function applyPerfPanelPref() {
+    document.querySelectorAll('[data-perf-tab="1"]').forEach(function (el) { el.hidden = !perfPanelVisible; });
+    document.querySelectorAll('[data-perf-panel="1"]').forEach(function (el) {
+      if (!perfPanelVisible) el.hidden = true;
+    });
+    document.querySelectorAll('[data-perf-panel-set]').forEach(function (b) {
+      var on = (b.getAttribute('data-perf-panel-set') === 'show') === perfPanelVisible;
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    if (!perfPanelVisible) {
+      var activeDesk = document.querySelector('[data-itab="perf"].is-active');
+      if (activeDesk) {
+        var tr = document.querySelector('[data-itab="trace"]');
+        if (tr) tr.click();
+      }
+      var activeSheet = document.querySelector('[data-sheet-itab="perf"].is-active');
+      if (activeSheet) {
+        var str = document.querySelector('[data-sheet-itab="trace"]');
+        if (str) str.click();
+      }
+    }
+  }
+
+  function makePerfRow(lbl, val) {
+    var row = document.createElement('div');
+    row.className = 'kv-row';
+    var l = document.createElement('span');
+    l.className = 'meta';
+    l.textContent = lbl;
+    var v = document.createElement('span');
+    v.className = 'mono num';
+    v.textContent = val;
+    row.appendChild(l);
+    row.appendChild(v);
+    return row;
+  }
+
+  var livePerfTurns = [];
+  function renderLivePerfTurn(summaryJson) {
+    var parsed = null;
+    try { parsed = JSON.parse(String(summaryJson || '')); } catch (_) { return; }
+    if (!parsed || typeof parsed !== 'object') return;
+    livePerfTurns.push(parsed);
+    var tIn = 0, tCached = 0, tOut = 0, tReas = 0, tVis = 0, tWall = 0, tCost = 0, tCalls = 0, tErr = 0, tBytes = 0;
+    var toolMap = {};
+    livePerfTurns.forEach(function (j) {
+      var tk = j.tokens || {};
+      var tm = j.timing || {};
+      var tl = j.tools || {};
+      tIn += Number(tk.input || 0);
+      tCached += Number(tk.cached_read || 0);
+      tOut += Number(tk.output || 0);
+      tReas += Number(tk.reasoning || 0);
+      tVis += Number(tk.visible_output || 0);
+      tWall += Number(tm.wall_ms || 0);
+      tCost += Number(j.cost_uusd || 0);
+      tCalls += Number(tl.calls || 0);
+      tErr += Number(tl.errors || 0);
+      tBytes += Number(tl.payload_bytes || 0);
+      (tl.by_tool || []).forEach(function (bt) {
+        var nm = String(bt.name || 'tool');
+        if (!toolMap[nm]) toolMap[nm] = { name: nm, calls: 0, errs: 0, bytes: 0 };
+        toolMap[nm].calls += Number(bt.calls || 0);
+        toolMap[nm].errs += Number(bt.errs || 0);
+        toolMap[nm].bytes += Number(bt.bytes || 0);
+      });
+    });
+    var kv = tIn > 0 ? Math.min(100, Math.floor((tCached * 100) / tIn)) : 0;
+    var kvB = SM.kvPctBucket(kv);
+    var last = livePerfTurns[livePerfTurns.length - 1];
+    var z2 = last.tokens && last.tokens.zone2_ctx_pct != null ? Number(last.tokens.zone2_ctx_pct) : 0;
+    var z2B = SM.kvPctBucket(z2);
+    var tps = tWall > 0 ? Math.floor((tOut * 1000) / tWall) : 0;
+    var oh = ((tReas + Math.floor(tBytes / 4)) / Math.max(1, tVis)).toFixed(1);
+    document.querySelectorAll('[data-perf-panel="1"]').forEach(function (panel) {
+      var target = panel.querySelector('.perf-root') || panel;
+      target.textContent = '';
+      var s1 = document.createElement('div'); s1.className = 'perf-sec';
+      var h1 = document.createElement('div'); h1.className = 'perf-hdr meta'; h1.textContent = 'Token Economics';
+      s1.appendChild(h1);
+      s1.appendChild(makePerfRow('Input', tIn + ' (' + tCached + ' cached / ' + (tIn - tCached) + ' new)'));
+      s1.appendChild(makePerfRow('KV cache hit', kv + '%'));
+      var b1 = document.createElement('div'); b1.className = 'kv-bar';
+      var f1 = document.createElement('i'); f1.className = 'kv-bar-fill'; f1.setAttribute('data-pct', String(kvB));
+      b1.appendChild(f1); s1.appendChild(b1);
+      s1.appendChild(makePerfRow('Output', tOut + ' (' + tReas + ' reas / ' + tVis + ' vis)'));
+      s1.appendChild(makePerfRow('Overhead', oh + 'x'));
+      s1.appendChild(makePerfRow('Zone-2 ctx', z2 + '%'));
+      var b2 = document.createElement('div'); b2.className = 'kv-bar';
+      var f2 = document.createElement('i'); f2.className = 'kv-bar-fill'; f2.setAttribute('data-pct', String(z2B));
+      b2.appendChild(f2); s1.appendChild(b2);
+      s1.appendChild(makePerfRow('Throughput', tps + ' tok/s · ' + (tWall / 1000).toFixed(1) + 's'));
+      s1.appendChild(makePerfRow('Cost', formatCostUusd(tCost)));
+      target.appendChild(s1);
+      var s2 = document.createElement('div'); s2.className = 'perf-sec';
+      var h2 = document.createElement('div'); h2.className = 'perf-hdr meta'; h2.textContent = 'Models & Serving Origin';
+      s2.appendChild(h2);
+      s2.appendChild(makePerfRow('Profile', String(last.profile || 'runner') + ' · ' + String(last.reasoning_effort || 'auto')));
+      s2.appendChild(makePerfRow('Origin', String(last.provider || '') + ' · ' + String(last.custody || '')));
+      (last.lanes || []).forEach(function (ln) {
+        var lr = document.createElement('div'); lr.className = 'perf-lane';
+        var lm = document.createElement('span'); lm.className = 'mono'; lm.textContent = String(ln.lane || '') + ' · ' + String(ln.model || '');
+        var downgraded = ln.requested_tier && ln.effective_tier && ln.requested_tier !== ln.effective_tier;
+        var lb = document.createElement('span'); lb.className = downgraded ? 'badge badge-warn mono' : 'badge badge-ok mono';
+        lb.textContent = downgraded ? (ln.requested_tier + ' -> ' + ln.effective_tier) : String(ln.effective_tier || ln.tier || '');
+        lr.appendChild(lm); lr.appendChild(lb); s2.appendChild(lr);
+      });
+      target.appendChild(s2);
+      var s3 = document.createElement('div'); s3.className = 'perf-sec';
+      var h3 = document.createElement('div'); h3.className = 'perf-hdr meta'; h3.textContent = 'Grounding & Tools';
+      s3.appendChild(h3);
+      s3.appendChild(makePerfRow('Tool totals', tCalls + ' calls · ' + tErr + ' err · ' + (tBytes / 1024).toFixed(1) + ' KB'));
+      Object.keys(toolMap).sort(function (a, b) { return toolMap[b].bytes - toolMap[a].bytes; }).forEach(function (k) {
+        var row = toolMap[k];
+        s3.appendChild(makePerfRow(row.name, row.calls + 'c · ' + row.errs + 'e · ' + (row.bytes / 1024).toFixed(1) + 'KB'));
+      });
+      target.appendChild(s3);
+    });
+  }
+
   function dispatch(action) {
     state = SM.reduce(state, action);
     syncChrome();
@@ -1090,6 +1216,10 @@
       if (p.exit && p.exit.code != null) exLbl = 'exit ' + p.exit.code;
       else if (p.exit && p.exit.signal != null) exLbl = 'sig ' + p.exit.signal;
       var evTitle = String(p.title || 'Evidence');
+      if (evTitle === 'perf · turn') {
+        renderLivePerfTurn(p.summary || '');
+        return;
+      }
       sessionEvidence.push({
         title: evTitle,
         summary: p.summary || '',
@@ -1458,8 +1588,22 @@
       { label: '/home', hint: 'view', run: function () { window.location.href = '/'; } },
       { label: '/settings', hint: 'dialog', run: function () { openSingleDialog('dlg-settings'); } },
       { label: '/trace', hint: 'inspector', run: function () { openSingleDialog('dlg-inspector'); } },
+      { label: '/perf-toggle', hint: 'settings', run: function () {
+        perfPanelVisible = !perfPanelVisible;
+        try { localStorage.setItem('milieu.perf_panel', perfPanelVisible ? 'show' : 'hide'); } catch (_) {}
+        applyPerfPanelPref();
+      } },
       { label: '/theme', hint: 'toggle', run: function () { dispatch({ type: 'SET_THEME', theme: state.theme === 'dark' ? 'warm-light' : 'dark' }); } }
     ];
+    if (perfPanelVisible) {
+      items.push({ label: '/perf', hint: 'telemetry', run: function () {
+        var deskTab = document.querySelector('[data-itab="perf"]');
+        if (deskTab && window.innerWidth >= 1024) { deskTab.click(); return; }
+        openSingleDialog('dlg-inspector');
+        var sheetTab = document.querySelector('[data-sheet-itab="perf"]');
+        if (sheetTab) sheetTab.click();
+      } });
+    }
     if (state.view !== 'home') {
       items.push({ label: '/stream', hint: 'stage', run: function () { dispatch({ type: 'STAGE_VIEW_SELECT', view: 'stream' }); } });
       items.push({ label: '/diff', hint: 'stage', run: function () { dispatch({ type: 'STAGE_VIEW_SELECT', view: 'diff' }); } });
@@ -1569,6 +1713,20 @@
       dispatch({ type: 'SET_THEME', theme: state.theme === 'dark' ? 'warm-light' : 'dark' });
     } else if (t.hasAttribute('data-theme-set')) {
       dispatch({ type: 'SET_THEME', theme: t.getAttribute('data-theme-set') });
+    } else if (t.hasAttribute('data-perf-panel-set')) {
+      perfPanelVisible = t.getAttribute('data-perf-panel-set') === 'show';
+      try { localStorage.setItem('milieu.perf_panel', perfPanelVisible ? 'show' : 'hide'); } catch (_) {}
+      applyPerfPanelPref();
+    } else if (t.hasAttribute('data-sheet-itab')) {
+      var stab = t.getAttribute('data-sheet-itab');
+      document.querySelectorAll('[data-sheet-itab]').forEach(function (b) {
+        var on = b.getAttribute('data-sheet-itab') === stab;
+        b.classList.toggle('is-active', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      document.querySelectorAll('[data-sheet-ipanel]').forEach(function (p) {
+        p.hidden = p.getAttribute('data-sheet-ipanel') !== stab;
+      });
     } else if (t.hasAttribute('data-new-session')) {
       createNewSession();
     } else if (t.hasAttribute('data-clear-error')) {
@@ -2377,6 +2535,7 @@
   }
 
   hydrateRunsAndEvidenceFromDom();
+  applyPerfPanelPref();
   syncChrome();
   renderAllMarkdown();
   syncVisualToggleLabels();

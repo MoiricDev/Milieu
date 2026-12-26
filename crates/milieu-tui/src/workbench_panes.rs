@@ -71,11 +71,13 @@ pub(crate) fn render_inspector_pane(frame: &mut Frame<'_>, app: &MilieuApp, area
             t.panel()
         },
     )];
-    for (tab, label) in [
-        (InspectorTab::Trace, "Trace"),
-        (InspectorTab::Evidence, "Evid"),
-        (InspectorTab::Runs, "Runs"),
-    ] {
+    let mut tab_defs: Vec<(InspectorTab, &str)> = vec![(InspectorTab::Trace, "Trace")];
+    if app.show_perf_tab {
+        tab_defs.push((InspectorTab::Perf, "Perf"));
+    }
+    tab_defs.push((InspectorTab::Evidence, "Evid"));
+    tab_defs.push((InspectorTab::Runs, "Runs"));
+    for (tab, label) in tab_defs {
         let active = app.inspector_tab == tab;
         tabs.push(Span::styled(
             format!("{label} "),
@@ -152,6 +154,9 @@ pub(crate) fn render_inspector_pane(frame: &mut Frame<'_>, app: &MilieuApp, area
                     rest = &rest[end..];
                 }
             }
+        }
+        InspectorTab::Perf => {
+            lines = crate::perf_pane::render_perf_lines(&app.perf_report, t, area.width, lines);
         }
         InspectorTab::Evidence => {
             if app.evidence_items.is_empty() {

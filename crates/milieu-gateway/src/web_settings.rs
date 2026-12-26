@@ -117,6 +117,11 @@ pub(crate) fn push_settings_controls_html(
 <button type=\"button\" class=\"seg-btn\" data-theme-set=\"dark\" aria-pressed=\"true\">Obsidian</button>\
 <button type=\"button\" class=\"seg-btn\" data-theme-set=\"warm-light\" aria-pressed=\"false\">Paper</button>\
 </div></div>\
+<div class=\"setting-row setting-row-inline\"><span class=\"meta\">Performance panel</span>\
+<div class=\"seg-group\" role=\"group\" aria-label=\"Performance panel\">\
+<button type=\"button\" class=\"seg-btn is-active\" data-perf-panel-set=\"show\" aria-pressed=\"true\">Show</button>\
+<button type=\"button\" class=\"seg-btn\" data-perf-panel-set=\"hide\" aria-pressed=\"false\">Hide</button>\
+</div></div>\
 </div>\
 <div class=\"setting-sec\" data-session-actions-sec=\"1\"{actions_hidden}>\
 <div class=\"setting-hdr meta\">Session Actions</div>\
