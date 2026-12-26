@@ -259,6 +259,15 @@ impl MilieuApp {
                 self.set_show_perf_tab(!self.show_perf_tab);
                 true
             }
+            (KeyCode::Char('m'), KeyModifiers::NONE) => {
+                let next = !self.show_trace_models;
+                self.set_show_trace_models(next);
+                self.set_status_notice(format!(
+                    "Trace models: {}",
+                    if next { "on" } else { "off" }
+                ));
+                true
+            }
             _ => false,
         }
     }

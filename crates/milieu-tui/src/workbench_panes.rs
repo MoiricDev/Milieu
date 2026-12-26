@@ -134,6 +134,13 @@ pub(crate) fn render_inspector_pane(frame: &mut Frame<'_>, app: &MilieuApp, area
                 Span::styled(" cost  ", t.muted(bg)),
                 Span::styled(app.ui_state.cost_label.clone(), t.fg(t.fg_primary, bg)),
             ]));
+            crate::perf_pane::render_trace_models_lines(
+                &app.perf_report,
+                app.show_trace_models,
+                t,
+                area.width,
+                &mut lines,
+            );
             if let Some(route_ev) = app
                 .evidence_items
                 .iter()

@@ -18,6 +18,20 @@ pub struct TuiPerfTool {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TuiPerfLane {
+    pub lane: String,
+    pub model: String,
+    pub requested_tier: String,
+    pub effective_tier: String,
+    pub input: u64,
+    pub cached_read: u64,
+    pub output: u64,
+    pub kv_hit_pct: u8,
+    pub cost_uusd: u64,
+    pub wall_ms: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TuiPerfReport {
     pub has_data: bool,
     pub wal_derived: bool,
@@ -35,6 +49,7 @@ pub struct TuiPerfReport {
     pub visible: u64,
     pub cost_uusd: u64,
     pub wall_ms: u64,
+    pub lanes: Vec<TuiPerfLane>,
     pub tools: Vec<TuiPerfTool>,
 }
 
@@ -71,10 +86,48 @@ impl TuiPerfReport {
         self.effective_tier = j_str(&j, "effective_tier");
         self.custody = j_str(&j, "custody");
         self.cost_uusd = self.cost_uusd.saturating_add(j_u64(&j, "cost_uusd"));
-        if let Some(lanes) = j.field("lanes").and_then(Json::as_array)
-            && let Some(first) = lanes.first()
-        {
-            self.model = j_str(first, "model");
+        if let Some(lanes) = j.field("lanes").and_then(Json::as_array) {
+            if let Some(first) = lanes.first() {
+                self.model = j_str(first, "model");
+            }
+            let mut map: BTreeMap<(String, String), TuiPerfLane> = self
+                .lanes
+                .drain(..)
+                .map(|l| ((l.lane.clone(), l.model.clone()), l))
+                .collect();
+            for ln in lanes {
+                let (lane, model) = (j_str(ln, "lane"), j_str(ln, "model"));
+                let e = map.entry((lane.clone(), model.clone())).or_default();
+                e.lane = lane;
+                e.model = model;
+                e.requested_tier = j_str(ln, "requested_tier");
+                e.effective_tier = j_str(ln, "effective_tier");
+                e.input = e.input.saturating_add(j_u64(ln, "input"));
+                e.cached_read = e.cached_read.saturating_add(j_u64(ln, "cached_read"));
+                e.output = e.output.saturating_add(j_u64(ln, "output"));
+                e.cost_uusd = e.cost_uusd.saturating_add(j_u64(ln, "cost_uusd"));
+                e.wall_ms = e.wall_ms.saturating_add(j_u64(ln, "wall_ms"));
+                e.kv_hit_pct = e
+                    .cached_read
+                    .saturating_mul(100)
+                    .checked_div(e.input)
+                    .map_or(0, |v| v.min(100) as u8);
+            }
+            let rank = |l: &str| match l {
+                "runner" => 0,
+                "synthesis" => 1,
+                "sidecar" => 2,
+                "arbiter" => 3,
+                "tie_breaker" => 4,
+                _ => 5,
+            };
+            let mut rows: Vec<TuiPerfLane> = map.into_values().collect();
+            rows.sort_by(|a, b| {
+                rank(&a.lane)
+                    .cmp(&rank(&b.lane))
+                    .then_with(|| a.model.cmp(&b.model))
+            });
+            self.lanes = rows;
         }
         if let Some(tk) = j.field("tokens") {
             self.input = self.input.saturating_add(j_u64(tk, "input"));
@@ -247,4 +300,45 @@ pub(crate) fn render_perf_lines(
         ]));
     }
     lines
+}
+
+pub(crate) fn render_trace_models_lines(
+    report: &TuiPerfReport,
+    show_models: bool,
+    t: &TuiTheme,
+    width: u16,
+    lines: &mut Vec<Line<'static>>,
+) {
+    let bg = t.bg_panel;
+    let max_w = usize::from(width).saturating_sub(3);
+    let state = if show_models { "on" } else { "off" };
+    lines.push(Line::from(Span::styled(
+        format!(" models [m] {state}"),
+        t.bold(t.fg_muted, bg),
+    )));
+    if !show_models || report.lanes.is_empty() {
+        return;
+    }
+    for ln in &report.lanes {
+        let tier = if !ln.requested_tier.is_empty() && ln.requested_tier != ln.effective_tier {
+            format!("{}->{}", ln.requested_tier, ln.effective_tier)
+        } else {
+            ln.effective_tier.clone()
+        };
+        let hdr = crate::workbench_panes::clip(&format!("{} {}", ln.model, tier), max_w);
+        lines.push(Line::from(Span::styled(
+            format!("  {hdr}"),
+            t.fg(t.fg_primary, bg),
+        )));
+        let econ = format!(
+            "  {}in {}% ${:.4}",
+            ln.input,
+            ln.kv_hit_pct,
+            ln.cost_uusd as f64 / 1_000_000.0
+        );
+        lines.push(Line::from(Span::styled(
+            crate::workbench_panes::clip(&econ, max_w),
+            t.muted(bg),
+        )));
+    }
 }
