@@ -135,6 +135,7 @@ pub struct MilieuApp {
     pub(crate) focus_pane: FocusPane,
     pub(crate) inspector_tab: InspectorTab,
     pub(crate) show_perf_tab: bool,
+    pub(crate) show_trace_models: bool,
     pub(crate) perf_report: crate::perf_pane::TuiPerfReport,
     pub(crate) show_sessions_drawer: bool,
     pub(crate) show_inspector_drawer: bool,
@@ -185,6 +186,7 @@ impl MilieuApp {
             focus_pane: FocusPane::Stream,
             inspector_tab: InspectorTab::Trace,
             show_perf_tab: true,
+            show_trace_models: true,
             perf_report: crate::perf_pane::TuiPerfReport::default(),
             show_sessions_drawer: false,
             show_inspector_drawer: false,
@@ -240,6 +242,13 @@ impl MilieuApp {
         if !show && self.inspector_tab == InspectorTab::Perf {
             self.inspector_tab = InspectorTab::Trace;
         }
+    }
+    pub fn set_show_trace_models(&mut self, show: bool) {
+        self.show_trace_models = show;
+    }
+    #[must_use]
+    pub const fn show_trace_models(&self) -> bool {
+        self.show_trace_models
     }
     pub(crate) fn step_inspector_tab(&mut self, forward: bool) {
         let p = self.show_perf_tab;

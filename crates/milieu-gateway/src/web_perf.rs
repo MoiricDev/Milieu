@@ -10,7 +10,7 @@ use crate::session_meta::EvidenceItem;
 pub use crate::web_perf_render::push_perf_panel_html;
 use crate::web_records::{index_tool_records, is_tool_result_error};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PerfLane {
     pub lane: String,
     pub model: String,
@@ -18,6 +18,15 @@ pub struct PerfLane {
     pub requested_tier: String,
     pub effective_tier: String,
     pub custody: String,
+    pub calls: u32,
+    pub input: u64,
+    pub cached_read: u64,
+    pub output: u64,
+    pub reasoning: u64,
+    pub visible_output: u64,
+    pub kv_hit_pct: u8,
+    pub cost_uusd: u64,
+    pub wall_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,6 +122,37 @@ fn add_tool(
     e.bytes = e.bytes.saturating_add(bytes);
 }
 
+fn lane_rank(lane: &str) -> u8 {
+    match lane {
+        "runner" => 0,
+        "synthesis" => 1,
+        "sidecar" => 2,
+        "arbiter" => 3,
+        "tie_breaker" => 4,
+        _ => 5,
+    }
+}
+
+fn add_lane(map: &mut BTreeMap<(String, String), PerfLane>, ln: &Json) {
+    let (lane, model) = (j_str(ln, "lane"), j_str(ln, "model"));
+    let e = map.entry((lane.clone(), model.clone())).or_default();
+    e.lane = lane;
+    e.model = model;
+    e.origin = j_str(ln, "origin");
+    e.requested_tier = j_str(ln, "requested_tier");
+    e.effective_tier = j_str(ln, "effective_tier");
+    e.custody = j_str(ln, "custody");
+    e.calls = e.calls.saturating_add(1);
+    e.input = e.input.saturating_add(j_u64(ln, "input"));
+    e.cached_read = e.cached_read.saturating_add(j_u64(ln, "cached_read"));
+    e.output = e.output.saturating_add(j_u64(ln, "output"));
+    e.reasoning = e.reasoning.saturating_add(j_u64(ln, "reasoning"));
+    e.visible_output = e.visible_output.saturating_add(j_u64(ln, "visible_output"));
+    e.cost_uusd = e.cost_uusd.saturating_add(j_u64(ln, "cost_uusd"));
+    e.wall_ms = e.wall_ms.saturating_add(j_u64(ln, "wall_ms"));
+    e.kv_hit_pct = pct_of(e.cached_read, e.input);
+}
+
 fn finalize_report(r: &mut SessionPerfReport, map: BTreeMap<String, PerfToolRow>) {
     r.kv_hit_pct = pct_of(r.total_cached_read, r.total_input);
     if let Some(tps) = r
@@ -139,6 +179,7 @@ pub fn build_session_perf_from_events(
 ) -> SessionPerfReport {
     let mut r = SessionPerfReport::default();
     let mut tool_map: BTreeMap<String, PerfToolRow> = BTreeMap::new();
+    let mut lane_map: BTreeMap<(String, String), PerfLane> = BTreeMap::new();
     for &(turn_id, title, summary) in events {
         if title != "perf · turn" {
             continue;
@@ -146,9 +187,16 @@ pub fn build_session_perf_from_events(
         let Ok(j) = Json::parse(summary) else {
             continue;
         };
-        ingest_turn_json(&mut r, &mut tool_map, turn_id, &j);
+        ingest_turn_json(&mut r, &mut tool_map, &mut lane_map, turn_id, &j);
     }
     if r.has_data {
+        let mut lanes: Vec<PerfLane> = lane_map.into_values().collect();
+        lanes.sort_by(|a, b| {
+            lane_rank(&a.lane)
+                .cmp(&lane_rank(&b.lane))
+                .then_with(|| a.model.cmp(&b.model))
+        });
+        r.lanes = lanes;
         finalize_report(&mut r, tool_map);
         return r;
     }
@@ -158,6 +206,7 @@ pub fn build_session_perf_from_events(
 fn ingest_turn_json(
     r: &mut SessionPerfReport,
     tool_map: &mut BTreeMap<String, PerfToolRow>,
+    lane_map: &mut BTreeMap<(String, String), PerfLane>,
     turn_id: u64,
     j: &Json,
 ) {
@@ -198,17 +247,9 @@ fn ingest_turn_json(
             .saturating_add(j_u64(pg, "saved_bytes"));
     }
     if let Some(lanes) = j.field("lanes").and_then(Json::as_array) {
-        r.lanes = lanes
-            .iter()
-            .map(|ln| PerfLane {
-                lane: j_str(ln, "lane"),
-                model: j_str(ln, "model"),
-                origin: j_str(ln, "origin"),
-                requested_tier: j_str(ln, "requested_tier"),
-                effective_tier: j_str(ln, "effective_tier"),
-                custody: j_str(ln, "custody"),
-            })
-            .collect();
+        for ln in lanes {
+            add_lane(lane_map, ln);
+        }
     }
     if let Some(tl) = j.field("tools") {
         r.total_tool_calls = r.total_tool_calls.saturating_add(j_u64(tl, "calls"));

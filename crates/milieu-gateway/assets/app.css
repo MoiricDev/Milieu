@@ -1996,3 +1996,67 @@ dialog.wb-sheet.wb-sheet-visual {
 .sheet-seg .seg-btn[hidden] {
   display: none;
 }
+/* Trace per-model economics toggle (10 DESIGN.md tokens, 0px panel, 2px controls) */
+.trace-models-sec {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.trace-models-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.trace-models-toggle {
+  font-size: 11px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 2px;
+  color: var(--fg-muted);
+}
+.trace-models-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.trace-models-body[hidden] {
+  display: none;
+}
+.trace-model-card {
+  padding: 6px 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  border-radius: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.trace-model-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.trace-model-name {
+  font-size: 12px;
+  color: var(--fg-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.trace-model-econ {
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+@media (max-width: 767px) {
+  .trace-models-toggle {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

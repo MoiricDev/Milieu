@@ -155,6 +155,34 @@
     return row;
   }
 
+  var traceModelsVisible = true;
+  try {
+    traceModelsVisible = localStorage.getItem('milieu.trace_models') !== 'hide';
+  } catch (_) {}
+
+  function applyTraceModelsPref() {
+    document.querySelectorAll('[data-trace-models-body="1"]').forEach(function (el) {
+      el.hidden = !traceModelsVisible;
+    });
+    document.querySelectorAll('[data-trace-models-toggle="1"]').forEach(function (b) {
+      b.textContent = traceModelsVisible ? 'Hide' : 'Show';
+      b.setAttribute('aria-expanded', traceModelsVisible ? 'true' : 'false');
+    });
+  }
+
+  function formatLaneEconText(ln) {
+    if (ln.input > 0 || ln.output > 0 || ln.cost_uusd > 0 || ln.wall_ms > 0) {
+      var kv = ln.input > 0 ? Math.min(100, Math.floor((ln.cached_read * 100) / ln.input)) : 0;
+      return ln.input + ' in (' + kv + '% KV) · ' + ln.output + ' out · ' + formatCostUusd(ln.cost_uusd) + ' · ' + (ln.wall_ms / 1000).toFixed(1) + 's';
+    }
+    return String(ln.origin || '') + ' · ' + String(ln.custody || '');
+  }
+
+  function laneSortRank(lane) {
+    var order = { runner: 0, synthesis: 1, sidecar: 2, arbiter: 3, tie_breaker: 4 };
+    return order[lane] != null ? order[lane] : 5;
+  }
+
   var livePerfTurns = [];
   function renderLivePerfTurn(summaryJson) {
     var parsed = null;
@@ -163,6 +191,7 @@
     livePerfTurns.push(parsed);
     var tIn = 0, tCached = 0, tOut = 0, tReas = 0, tVis = 0, tWall = 0, tCost = 0, tCalls = 0, tErr = 0, tBytes = 0;
     var toolMap = {};
+    var laneMap = {};
     livePerfTurns.forEach(function (j) {
       var tk = j.tokens || {};
       var tm = j.timing || {};
@@ -177,12 +206,59 @@
       tCalls += Number(tl.calls || 0);
       tErr += Number(tl.errors || 0);
       tBytes += Number(tl.payload_bytes || 0);
+      (j.lanes || []).forEach(function (ln) {
+        var key = String(ln.lane || '') + '|' + String(ln.model || '');
+        if (!laneMap[key]) {
+          laneMap[key] = {
+            lane: String(ln.lane || ''), model: String(ln.model || ''), origin: String(ln.origin || ''),
+            requested_tier: String(ln.requested_tier || ''), effective_tier: String(ln.effective_tier || ln.tier || ''),
+            custody: String(ln.custody || ''), input: 0, cached_read: 0, output: 0, cost_uusd: 0, wall_ms: 0
+          };
+        }
+        var agg = laneMap[key];
+        agg.origin = String(ln.origin || agg.origin);
+        agg.requested_tier = String(ln.requested_tier || agg.requested_tier);
+        agg.effective_tier = String(ln.effective_tier || ln.tier || agg.effective_tier);
+        agg.custody = String(ln.custody || agg.custody);
+        agg.input += Number(ln.input || 0);
+        agg.cached_read += Number(ln.cached_read || 0);
+        agg.output += Number(ln.output || 0);
+        agg.cost_uusd += Number(ln.cost_uusd || 0);
+        agg.wall_ms += Number(ln.wall_ms || 0);
+      });
       (tl.by_tool || []).forEach(function (bt) {
         var nm = String(bt.name || 'tool');
         if (!toolMap[nm]) toolMap[nm] = { name: nm, calls: 0, errs: 0, bytes: 0 };
         toolMap[nm].calls += Number(bt.calls || 0);
         toolMap[nm].errs += Number(bt.errs || 0);
         toolMap[nm].bytes += Number(bt.bytes || 0);
+      });
+    });
+    var aggLanes = Object.keys(laneMap).map(function (k) { return laneMap[k]; }).sort(function (a, b) {
+      var dr = laneSortRank(a.lane) - laneSortRank(b.lane);
+      return dr !== 0 ? dr : a.model.localeCompare(b.model);
+    });
+    document.querySelectorAll('[data-trace-models-body="1"]').forEach(function (body) {
+      body.textContent = '';
+      if (aggLanes.length === 0) {
+        var empty = document.createElement('span');
+        empty.className = 'meta wb-empty-note';
+        empty.textContent = 'No model economics recorded yet.';
+        body.appendChild(empty);
+        return;
+      }
+      aggLanes.forEach(function (ln) {
+        var card = document.createElement('div'); card.className = 'trace-model-card';
+        var top = document.createElement('div'); top.className = 'trace-model-top';
+        var nm = document.createElement('span'); nm.className = 'mono trace-model-name'; nm.textContent = ln.model;
+        var role = document.createElement('span'); role.className = 'meta mono'; role.textContent = ln.lane;
+        var dg = ln.requested_tier && ln.effective_tier && ln.requested_tier !== ln.effective_tier;
+        var badge = document.createElement('span'); badge.className = dg ? 'badge badge-warn mono' : 'badge badge-ok mono';
+        badge.textContent = dg ? (ln.requested_tier + ' -> ' + ln.effective_tier) : ln.effective_tier;
+        top.appendChild(nm); top.appendChild(role); top.appendChild(badge);
+        var econ = document.createElement('div'); econ.className = 'meta mono num trace-model-econ';
+        econ.textContent = formatLaneEconText(ln);
+        card.appendChild(top); card.appendChild(econ); body.appendChild(card);
       });
     });
     var kv = tIn > 0 ? Math.min(100, Math.floor((tCached * 100) / tIn)) : 0;
@@ -217,13 +293,18 @@
       s2.appendChild(h2);
       s2.appendChild(makePerfRow('Profile', String(last.profile || 'runner') + ' · ' + String(last.reasoning_effort || 'auto')));
       s2.appendChild(makePerfRow('Origin', String(last.provider || '') + ' · ' + String(last.custody || '')));
-      (last.lanes || []).forEach(function (ln) {
+      aggLanes.forEach(function (ln) {
         var lr = document.createElement('div'); lr.className = 'perf-lane';
-        var lm = document.createElement('span'); lm.className = 'mono'; lm.textContent = String(ln.lane || '') + ' · ' + String(ln.model || '');
+        var lm = document.createElement('span'); lm.className = 'mono'; lm.textContent = ln.lane + ' · ' + ln.model;
         var downgraded = ln.requested_tier && ln.effective_tier && ln.requested_tier !== ln.effective_tier;
         var lb = document.createElement('span'); lb.className = downgraded ? 'badge badge-warn mono' : 'badge badge-ok mono';
-        lb.textContent = downgraded ? (ln.requested_tier + ' -> ' + ln.effective_tier) : String(ln.effective_tier || ln.tier || '');
+        lb.textContent = downgraded ? (ln.requested_tier + ' -> ' + ln.effective_tier) : ln.effective_tier;
         lr.appendChild(lm); lr.appendChild(lb); s2.appendChild(lr);
+        if (ln.input > 0 || ln.output > 0 || ln.cost_uusd > 0) {
+          var sub = document.createElement('div'); sub.className = 'meta mono num trace-model-econ';
+          sub.textContent = formatLaneEconText(ln);
+          s2.appendChild(sub);
+        }
       });
       target.appendChild(s2);
       var s3 = document.createElement('div'); s3.className = 'perf-sec';
@@ -1717,6 +1798,10 @@
       perfPanelVisible = t.getAttribute('data-perf-panel-set') === 'show';
       try { localStorage.setItem('milieu.perf_panel', perfPanelVisible ? 'show' : 'hide'); } catch (_) {}
       applyPerfPanelPref();
+    } else if (t.hasAttribute('data-trace-models-toggle')) {
+      traceModelsVisible = !traceModelsVisible;
+      try { localStorage.setItem('milieu.trace_models', traceModelsVisible ? 'show' : 'hide'); } catch (_) {}
+      applyTraceModelsPref();
     } else if (t.hasAttribute('data-sheet-itab')) {
       var stab = t.getAttribute('data-sheet-itab');
       document.querySelectorAll('[data-sheet-itab]').forEach(function (b) {
@@ -2536,6 +2621,7 @@
 
   hydrateRunsAndEvidenceFromDom();
   applyPerfPanelPref();
+  applyTraceModelsPref();
   syncChrome();
   renderAllMarkdown();
   syncVisualToggleLabels();

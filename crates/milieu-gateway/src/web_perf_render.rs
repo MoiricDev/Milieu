@@ -108,6 +108,64 @@ fn push_token_section(html: &mut String, r: &SessionPerfReport) {
     html.push_str("</div>");
 }
 
+fn lane_tier_badge(ln: &crate::web_perf::PerfLane) -> (String, &'static str) {
+    let dg = ln.requested_tier != ln.effective_tier && !ln.requested_tier.is_empty();
+    let tier_lbl = if dg {
+        format!("{} -> {}", ln.requested_tier, ln.effective_tier)
+    } else {
+        ln.effective_tier.clone()
+    };
+    let badge = if dg {
+        "badge badge-warn mono"
+    } else {
+        "badge badge-ok mono"
+    };
+    (tier_lbl, badge)
+}
+
+fn format_lane_econ(ln: &crate::web_perf::PerfLane) -> String {
+    if ln.input > 0 || ln.output > 0 || ln.cost_uusd > 0 || ln.wall_ms > 0 {
+        format!(
+            "{} in ({}% KV) · {} out · ${:.4} · {:.1}s",
+            ln.input,
+            ln.kv_hit_pct,
+            ln.output,
+            ln.cost_uusd as f64 / 1_000_000.0,
+            ln.wall_ms as f64 / 1000.0
+        )
+    } else {
+        format!("{} · {}", ln.origin, ln.custody)
+    }
+}
+
+pub fn push_trace_models_html(html: &mut String, r: &SessionPerfReport) {
+    html.push_str(
+        "<div class=\"trace-models-sec\" data-trace-models-sec=\"1\">\
+<div class=\"trace-models-hdr\"><span class=\"perf-hdr meta\">Models &amp; Economics</span>\
+<button type=\"button\" class=\"btn-ghost mono trace-models-toggle\" data-trace-models-toggle=\"1\" aria-expanded=\"true\">Hide</button></div>\
+<div class=\"trace-models-body\" data-trace-models-body=\"1\">",
+    );
+    if r.lanes.is_empty() {
+        html.push_str("<span class=\"meta wb-empty-note\">No model economics recorded yet.</span>");
+    } else {
+        for ln in &r.lanes {
+            let (tier_lbl, badge) = lane_tier_badge(ln);
+            html.push_str(
+                "<div class=\"trace-model-card\"><div class=\"trace-model-top\"><span class=\"mono trace-model-name\">",
+            );
+            push_html_escaped(html, &ln.model);
+            html.push_str("</span><span class=\"meta mono\">");
+            push_html_escaped(html, &ln.lane);
+            wfmt(html, format_args!("</span><span class=\"{badge}\">"));
+            push_html_escaped(html, &tier_lbl);
+            html.push_str("</span></div><div class=\"meta mono num trace-model-econ\">");
+            push_html_escaped(html, &format_lane_econ(ln));
+            html.push_str("</div></div>");
+        }
+    }
+    html.push_str("</div></div>");
+}
+
 fn push_origin_section(html: &mut String, r: &SessionPerfReport) {
     html.push_str(
         "<div class=\"perf-sec\"><div class=\"perf-hdr meta\">Models &amp; Serving Origin</div>",
@@ -119,17 +177,7 @@ fn push_origin_section(html: &mut String, r: &SessionPerfReport) {
     );
     kv_row(html, "Origin", &format!("{} · {}", r.provider, r.custody));
     for ln in &r.lanes {
-        let dg = ln.requested_tier != ln.effective_tier && !ln.requested_tier.is_empty();
-        let tier_lbl = if dg {
-            format!("{} -> {}", ln.requested_tier, ln.effective_tier)
-        } else {
-            ln.effective_tier.clone()
-        };
-        let badge = if dg {
-            "badge badge-warn mono"
-        } else {
-            "badge badge-ok mono"
-        };
+        let (tier_lbl, badge) = lane_tier_badge(ln);
         html.push_str("<div class=\"perf-lane\"><span class=\"mono\">");
         push_html_escaped(html, &ln.lane);
         html.push_str(" · ");
@@ -137,6 +185,11 @@ fn push_origin_section(html: &mut String, r: &SessionPerfReport) {
         wfmt(html, format_args!("</span><span class=\"{badge}\">"));
         push_html_escaped(html, &tier_lbl);
         html.push_str("</span></div>");
+        if ln.input > 0 || ln.output > 0 || ln.cost_uusd > 0 {
+            html.push_str("<div class=\"meta mono num trace-model-econ\">");
+            push_html_escaped(html, &format_lane_econ(ln));
+            html.push_str("</div>");
+        }
     }
     html.push_str("</div>");
 }
