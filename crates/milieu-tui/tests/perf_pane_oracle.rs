@@ -84,3 +84,66 @@ fn tui_perf_tab_renders_economics_origin_and_tools_without_polluting_evidence() 
         "hiding Perf tab while active must fall back to Trace"
     );
 }
+
+#[test]
+fn tui_trace_models_shows_per_model_economics_and_toggles_with_m_key() {
+    use crossterm::event::{Event as TermEvent, KeyCode, KeyEvent, KeyModifiers};
+    use milieu_tui::FocusPane;
+
+    let mut app = MilieuApp::new();
+    let summary = r#"{"turn_id":1,"profile":"tandem","provider":"fireworks","requested_tier":"flex","effective_tier":"flex","custody":"remote-serverless","reasoning_effort":"medium","lanes":[{"lane":"runner","model":"deepseek-v4p1-flash-1214","origin":"fireworks","requested_tier":"flex","effective_tier":"flex","tier":"flex","custody":"remote-serverless","input":12000,"cached_read":9000,"output":800,"reasoning":500,"visible_output":300,"kv_hit_pct":75,"cost_uusd":2500,"wall_ms":4000},{"lane":"sidecar","model":"glm-5p3-flash","origin":"fireworks","requested_tier":"flex","effective_tier":"flex","tier":"flex","custody":"remote-serverless","input":400,"cached_read":0,"output":60,"reasoning":10,"visible_output":50,"kv_hit_pct":0,"cost_uusd":150,"wall_ms":400}],"tokens":{"input":12400,"cached_read":9000,"uncached_input":3400,"output":860,"reasoning":510,"visible_output":350,"kv_hit_pct":72,"zone2_ctx_pct":10},"timing":{"wall_ms":4400,"tok_per_sec":195,"steps":2},"cost_uusd":2650,"pricing_known":true,"tools":{"calls":0,"errors":0,"payload_bytes":0,"overhead_x10":1,"by_tool":[]},"pre_ground":{"local_hits":0,"web_queries":0,"saved_bytes":0}}"#;
+    app.apply_protocol_event(&SequencedEvent {
+        work_item_id: 1,
+        seq: 1,
+        payload: EventPayload::EvidencePublished {
+            turn_id: 1,
+            title: String::from("perf · turn"),
+            summary: String::from(summary),
+            artifact_ref: None,
+            admission: EvidenceAdmission::Checked,
+            exit: None,
+        },
+    });
+    app.select_inspector_tab(InspectorTab::Trace);
+    // Focus Inspector with Tab (Stream -> Inspector)
+    app.handle_terminal_event(TermEvent::Key(KeyEvent::new(
+        KeyCode::Tab,
+        KeyModifiers::NONE,
+    )));
+    assert_eq!(app.focus_pane(), FocusPane::Inspector);
+
+    for (w, h) in [(80u16, 24u16), (120u16, 40u16)] {
+        let mut term = Terminal::new(TestBackend::new(w, h)).expect("test backend");
+        term.draw(|f| app.draw(f)).expect("draw");
+        let text = buffer_text(&term);
+        assert!(
+            border_ratio(&text) < 0.15,
+            "border overhead exceeded 15% at {w}x{h}"
+        );
+        if w >= 120 {
+            for needle in ["models [m] on", "deepseek", "glm-5p3", "75%", "$0.0025"] {
+                assert!(
+                    text.contains(needle),
+                    "Trace missing `{needle}` at {w}x{h}:\n{text}"
+                );
+            }
+        }
+    }
+
+    // Toggle off with 'm'
+    app.handle_terminal_event(TermEvent::Key(KeyEvent::new(
+        KeyCode::Char('m'),
+        KeyModifiers::NONE,
+    )));
+    let mut term = Terminal::new(TestBackend::new(120, 40)).expect("test backend");
+    term.draw(|f| app.draw(f)).expect("draw");
+    let text = buffer_text(&term);
+    assert!(
+        text.contains("models [m] off"),
+        "expected 'models [m] off' after toggle:\n{text}"
+    );
+    assert!(
+        !text.contains("glm-5p3"),
+        "model rows must be hidden when toggled off:\n{text}"
+    );
+}
