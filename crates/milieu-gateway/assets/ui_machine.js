@@ -557,6 +557,7 @@
   }
 
   var SYSTEM_PROFILES = {
+    sovereign: 'Sovereign · Local Zero-Egress Funnel',
     runner: 'Runner · Fast Sticky Execution',
     tandem: 'Tandem · Pooled Runner + Synthesis',
     arbiter: 'Arbiter · Cross-Family Verification'
@@ -564,7 +565,7 @@
 
   function normalizeProfileSlug(raw) {
     var s = String(raw || '').trim().toLowerCase();
-    if (s === 'tandem' || s === 'arbiter' || s === 'runner') return s;
+    if (s === 'sovereign' || s === 'tandem' || s === 'arbiter' || s === 'runner') return s;
     return 'runner';
   }
 
@@ -605,8 +606,84 @@
   ];
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+  var PREAMBLE_TAGS = [
+    '[Prior Session Handoff]',
+    '[PRE_GROUNDED_LOCAL_CANON]',
+    '[PRE_GROUNDED_EVIDENCE]',
+    '[SUGGESTED_WEB_QUERIES]'
+  ];
+
+  function startsWithPreambleTag(s) {
+    var t = String(s || '').trimStart();
+    for (var i = 0; i < PREAMBLE_TAGS.length; i += 1) {
+      if (t.indexOf(PREAMBLE_TAGS[i]) === 0) return true;
+    }
+    return false;
+  }
+
+  function stripPromptPreambles(raw) {
+    var orig = String(raw || '');
+    var rest = orig.replace(/\r\n/g, '\n').trimStart();
+    var strippedAny = false;
+    for (var iter = 0; iter < 16; iter += 1) {
+      var trimmed = rest.trimStart();
+      if (trimmed.indexOf('[Prior Session Handoff]') === 0) {
+        strippedAny = true;
+        var body = trimmed.slice('[Prior Session Handoff]'.length).replace(/^[\r\n]+/, '');
+        var blocks = body.split('\n\n');
+        var nextTagIdx = -1;
+        for (var bi = 0; bi < blocks.length; bi += 1) {
+          if (startsWithPreambleTag(blocks[bi])) { nextTagIdx = bi; break; }
+        }
+        var head = nextTagIdx >= 0 ? blocks.slice(0, nextTagIdx) : blocks;
+        if (head.length <= 1) {
+          rest = nextTagIdx >= 0 ? blocks.slice(nextTagIdx).join('\n\n') : '';
+        } else {
+          var lastH = -1;
+          for (var hi = head.length - 1; hi >= 0; hi -= 1) {
+            if (head[hi].trimStart().indexOf('## ') === 0) { lastH = hi; break; }
+          }
+          var splitIdx = lastH >= 0
+            ? (head[lastH].indexOf('\n') === -1 && lastH + 2 < head.length ? lastH + 2 : lastH + 1)
+            : 1;
+          if (splitIdx > head.length) splitIdx = head.length;
+          if (splitIdx < head.length) rest = blocks.slice(splitIdx).join('\n\n');
+          else if (nextTagIdx >= 0) rest = blocks.slice(nextTagIdx).join('\n\n');
+          else rest = '';
+        }
+      } else if (trimmed.indexOf('[PRE_GROUNDED_EVIDENCE]') === 0) {
+        strippedAny = true;
+        var eBlocks = trimmed.split('\n\n');
+        var eIdx = 1;
+        while (eIdx < eBlocks.length) {
+          var eb = eBlocks[eIdx].trimStart();
+          if (startsWithPreambleTag(eb)) break;
+          if (eb.indexOf('### ') === 0 || eb.charAt(0) === '{') eIdx += 1;
+          else break;
+        }
+        rest = eBlocks.slice(eIdx).join('\n\n');
+      } else if (
+        trimmed.indexOf('[PRE_GROUNDED_LOCAL_CANON]') === 0 ||
+        trimmed.indexOf('[SUGGESTED_WEB_QUERIES]') === 0
+      ) {
+        strippedAny = true;
+        var sep = trimmed.indexOf('\n\n');
+        rest = sep >= 0 ? trimmed.slice(sep + 2) : '';
+      } else {
+        break;
+      }
+    }
+    return strippedAny ? rest.trim() : orig;
+  }
+
   function cleanSessionTitle(raw) {
-    var s = String(raw || '').split('\n')[0].trim().replace(/\s+/g, ' ');
+    var clean = stripPromptPreambles(raw);
+    var lines = String(clean || '').split('\n');
+    var first = '';
+    for (var li = 0; li < lines.length; li += 1) {
+      if (lines[li].trim()) { first = lines[li].trim(); break; }
+    }
+    var s = first.replace(/\s+/g, ' ');
     if (!s) return '';
     var low = s.toLowerCase();
     for (var i = 0; i < NOISY_OPENERS.length; i += 1) {
@@ -639,10 +716,11 @@
       return known;
     }
     if (s.turn_count === 0 && (s.turn_status || 'idle') === 'idle') return 'empty';
-    var hay = (String(s.display_title || '') + ' ' + String(s.name || '')).toLowerCase();
+    var cleanTitle = stripPromptPreambles(s.display_title || '');
+    var hay = (cleanTitle + ' ' + String(s.name || '')).toLowerCase();
     if (/emit_visual|diagram|visual|chart|mermaid|graph/.test(hay)) return 'visual';
     if (/\.rs|\.toml|\.js|\.css|\b(cargo|crate|bug|fix|patch|refactor|compile|test|code|function|git)\b/.test(hay)) return 'code';
-    if (/research|compare|paper|arxiv|latest|what do|folks say|benchmark|verify|source/.test(hay)) return 'research';
+    if (/research|compare|paper|arxiv|latest|what do|what is|what's|\bwhats\b|folks say|benchmark|verify|source|explain|overview|tell me about/.test(hay)) return 'research';
     return 'chat';
   }
 
@@ -746,6 +824,7 @@
     kvPctBucket: kvPctBucket,
     isMidTurnStatus: isMidTurnStatus,
     defaultSubmitLane: defaultSubmitLane,
+    stripPromptPreambles: stripPromptPreambles,
     cleanSessionTitle: cleanSessionTitle,
     classifySession: classifySession,
     sessionCategoryTag: sessionCategoryTag,

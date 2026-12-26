@@ -184,18 +184,53 @@
   }
 
   var livePerfTurns = [];
-  function renderLivePerfTurn(summaryJson) {
-    var parsed = null;
-    try { parsed = JSON.parse(String(summaryJson || '')); } catch (_) { return; }
-    if (!parsed || typeof parsed !== 'object') return;
-    livePerfTurns.push(parsed);
+  (function seedPerfTurnsFromDom() {
+    var perfSeedEl = document.getElementById('wb-perf-body') || document.querySelector('.perf-root[data-perf-turns]');
+    if (!perfSeedEl) return;
+    var raw = perfSeedEl.getAttribute('data-perf-turns');
+    if (!raw) return;
+    try {
+      var arr = JSON.parse(raw);
+      if (Array.isArray(arr)) {
+        arr.forEach(function (item) {
+          if (item && typeof item === 'object') livePerfTurns.push(item);
+        });
+      }
+    } catch (_) {}
+  })();
+
+  function renderPerfPanelFromTurns() {
+    var seedEl = document.getElementById('wb-perf-body');
+    if (seedEl) {
+      try { seedEl.setAttribute('data-perf-turns', JSON.stringify(livePerfTurns)); } catch (_) {}
+    }
+    if (!livePerfTurns.length) {
+      document.querySelectorAll('[data-trace-models-body="1"]').forEach(function (body) {
+        body.textContent = '';
+        var empty = document.createElement('span');
+        empty.className = 'meta wb-empty-note';
+        empty.textContent = 'No model economics recorded yet.';
+        body.appendChild(empty);
+      });
+      document.querySelectorAll('[data-perf-panel="1"]').forEach(function (panel) {
+        var target = panel.querySelector('.perf-root') || panel;
+        target.textContent = '';
+        var note = document.createElement('span');
+        note.className = 'meta wb-empty-note';
+        note.textContent = 'No turn telemetry recorded yet.';
+        target.appendChild(note);
+      });
+      return;
+    }
     var tIn = 0, tCached = 0, tOut = 0, tReas = 0, tVis = 0, tWall = 0, tCost = 0, tCalls = 0, tErr = 0, tBytes = 0;
+    var tPgLocal = 0, tPgWeb = 0;
     var toolMap = {};
     var laneMap = {};
     livePerfTurns.forEach(function (j) {
       var tk = j.tokens || {};
       var tm = j.timing || {};
       var tl = j.tools || {};
+      var pg = j.pre_ground || {};
       tIn += Number(tk.input || 0);
       tCached += Number(tk.cached_read || 0);
       tOut += Number(tk.output || 0);
@@ -206,6 +241,8 @@
       tCalls += Number(tl.calls || 0);
       tErr += Number(tl.errors || 0);
       tBytes += Number(tl.payload_bytes || 0);
+      tPgLocal += Number(pg.local_hits || 0);
+      tPgWeb += Number(pg.web_queries || 0);
       (j.lanes || []).forEach(function (ln) {
         var key = String(ln.lane || '') + '|' + String(ln.model || '');
         if (!laneMap[key]) {
@@ -310,6 +347,9 @@
       var s3 = document.createElement('div'); s3.className = 'perf-sec';
       var h3 = document.createElement('div'); h3.className = 'perf-hdr meta'; h3.textContent = 'Grounding & Tools';
       s3.appendChild(h3);
+      if (tPgLocal > 0 || tPgWeb > 0) {
+        s3.appendChild(makePerfRow('Pre-ground', tPgLocal + ' local · ' + tPgWeb + ' web'));
+      }
       s3.appendChild(makePerfRow('Tool totals', tCalls + ' calls · ' + tErr + ' err · ' + (tBytes / 1024).toFixed(1) + ' KB'));
       Object.keys(toolMap).sort(function (a, b) { return toolMap[b].bytes - toolMap[a].bytes; }).forEach(function (k) {
         var row = toolMap[k];
@@ -317,6 +357,14 @@
       });
       target.appendChild(s3);
     });
+  }
+
+  function renderLivePerfTurn(summaryJson) {
+    var parsed = null;
+    try { parsed = JSON.parse(String(summaryJson || '')); } catch (_) { return; }
+    if (!parsed || typeof parsed !== 'object') return;
+    livePerfTurns.push(parsed);
+    renderPerfPanelFromTurns();
   }
 
   function dispatch(action) {
@@ -770,6 +818,13 @@
     return det;
   }
 
+  var inflightVisualSeeds = new Set();
+  var renderedVisualKeys = new Set();
+
+  function visualDedupKey(payload) {
+    try { return JSON.stringify(payload); } catch (_) { return ''; }
+  }
+
   function hydrateVisualSlot(slot, rawJson) {
     var payload;
     try {
@@ -780,7 +835,14 @@
       }
       return;
     }
+    var dedupKey = visualDedupKey(payload);
+    if (dedupKey && (inflightVisualSeeds.has(dedupKey) || renderedVisualKeys.has(dedupKey))) {
+      if (slot.parentNode) slot.parentNode.removeChild(slot);
+      return;
+    }
+    if (dedupKey) inflightVisualSeeds.add(dedupKey);
     postJson('/api/v1/visual/render', payload).then(function (res) {
+      if (dedupKey) inflightVisualSeeds.delete(dedupKey);
       if (!slot.parentNode) return;
       if (res.ok && res.data && res.data.html) {
         var frag = sanitizeVisualFragment(res.data.html);
@@ -790,11 +852,13 @@
           slot.parentNode.removeChild(slot);
           return;
         }
+        if (dedupKey) renderedVisualKeys.add(dedupKey);
         slot.parentNode.replaceChild(frag, slot);
       } else {
         slot.parentNode.replaceChild(buildVisualFallback('Visual payload (invalid)', rawJson), slot);
       }
     }).catch(function () {
+      if (dedupKey) inflightVisualSeeds.delete(dedupKey);
       if (slot.parentNode) {
         slot.parentNode.replaceChild(buildVisualFallback('Visual payload (raw JSON)', rawJson), slot);
       }
@@ -1074,6 +1138,24 @@
     });
   }
 
+  function formatVisualEvidenceSummary(raw) {
+    try {
+      var doc = JSON.parse(String(raw || ''));
+      if (doc && typeof doc === 'object' && doc.title && doc.spec && typeof doc.spec === 'object') {
+        var sp = doc.spec;
+        var count = 0;
+        if (Array.isArray(sp.steps)) count = sp.steps.length;
+        else if (Array.isArray(sp.nodes)) count = sp.nodes.length;
+        else if (Array.isArray(sp.bands)) count = sp.bands.length;
+        else if (Array.isArray(sp.events)) count = sp.events.length;
+        else if (Array.isArray(sp.rows)) count = sp.rows.length;
+        else if (Array.isArray(sp.cells)) count = sp.cells.length;
+        return String(doc.title) + ' (' + count + ')';
+      }
+    } catch (_) {}
+    return String(raw || '');
+  }
+
   function buildEvidenceCard(ev) {
     var row = document.createElement('div');
     row.className = 'ev-row';
@@ -1088,8 +1170,11 @@
     hdr.appendChild(title); hdr.appendChild(badge);
     var sum = document.createElement('div');
     sum.className = 'meta mono ev-sum';
+    var baseSum = String(ev.title || '').indexOf('visual · ') === 0
+      ? formatVisualEvidenceSummary(ev.summary)
+      : String(ev.summary || '');
     var tail = ev.exitLabel ? (' · ' + ev.exitLabel) : '';
-    sum.textContent = (ev.summary || '') + tail;
+    sum.textContent = baseSum + tail;
     row.appendChild(hdr); row.appendChild(sum);
     return row;
   }
@@ -1356,6 +1441,14 @@
           state.reasoning = eff;
           lastConfirmedSettings.reasoning = eff;
         }
+        if (p.command && p.command.op === 'undo_turn') {
+          if (livePerfTurns.length > 0) {
+            livePerfTurns.pop();
+            renderPerfPanelFromTurns();
+          }
+          var encWid = typeof encodeURIComponent === 'function' ? encodeURIComponent(state.wid) : state.wid;
+          fetch('/api/v1/snapshot?work_item_id=' + encWid).catch(function () {});
+        }
         syncSettingSelects();
         loadSessions(true);
         loadModels(true);
@@ -1561,7 +1654,7 @@
         if (data && Array.isArray(data.models)) {
           modelsLoadFailed = false;
           lastModels = data.models;
-          if (data.active_model_id && (syncActive || !state.modelId)) {
+          if (data.active_model_id && (syncActive || !state.modelId || state.view === 'home')) {
             state.modelId = data.active_model_id;
             lastConfirmedSettings.model = data.active_model_id;
           }
@@ -1661,6 +1754,16 @@
     if (item && item.run) item.run();
   }
 
+  function executeUndoTurn() {
+    if (state.view === 'home' || !state.hasTurns || state.turnStatus === 'active' || state.turnStatus === 'sending') return;
+    if (undoTimer) { clearTimeout(undoTimer); undoTimer = null; }
+    dispatch({ type: 'SETTING_APPLY_START', setting: 'undo', value: '1' });
+    submitOp({ type: 'control', command: { op: 'undo_turn' } }, state.wid).then(function (r) {
+      if (r.ok) window.location.reload();
+      else dispatch({ type: 'SETTING_APPLY_ERR', message: errDetail(r, 'Undo failed') });
+    });
+  }
+
   function renderPalette() {
     if (!paletteList) return;
     var q = paletteIn ? paletteIn.value.trim().toLowerCase() : '';
@@ -1688,6 +1791,7 @@
     if (state.view !== 'home') {
       items.push({ label: '/stream', hint: 'stage', run: function () { dispatch({ type: 'STAGE_VIEW_SELECT', view: 'stream' }); } });
       items.push({ label: '/diff', hint: 'stage', run: function () { dispatch({ type: 'STAGE_VIEW_SELECT', view: 'diff' }); } });
+      items.push({ label: '/undo', hint: 'revert turn', run: executeUndoTurn });
     }
     observedFiles.forEach(function (f) {
       items.push({
@@ -1999,6 +2103,14 @@
       e.preventDefault();
       var txt = inputEl.value.trim();
       if (!txt || state.turnOp === 'sending') return;
+      if (txt === '/undo') {
+        inputEl.value = '';
+        activeAnchor = '';
+        if (anchorBar) anchorBar.hidden = true;
+        syncSendButtons();
+        executeUndoTurn();
+        return;
+      }
       if (activeAnchor) txt = activeAnchor + ' ' + txt;
       inputEl.value = ''; activeAnchor = '';
       if (anchorBar) anchorBar.hidden = true;
@@ -2210,6 +2322,28 @@
     stageEl: null,
     activeSvg: null
   };
+
+  function resetModalVisState() {
+    modalVis.lrSvg = null;
+    modalVis.tbSvg = null;
+    modalVis.activeSvg = null;
+    modalVis.stageEl = null;
+    modalVis.pointers = {};
+    modalVis.dragStart = null;
+    modalVis.didPan = false;
+    modalVis.pinchDist = 0;
+    modalVis.pinchMid = null;
+  }
+
+  ['dlg-palette', 'dlg-sessions', 'dlg-inspector', 'dlg-settings', 'dlg-visual'].forEach(function (dlgId) {
+    var dlg = document.getElementById(dlgId);
+    if (!dlg) return;
+    function onDialogDismiss() {
+      if (dlgId === 'dlg-visual') resetModalVisState();
+    }
+    dlg.addEventListener('close', onDialogDismiss);
+    dlg.addEventListener('cancel', onDialogDismiss);
+  });
 
   function getSvgNaturalSize(svg) {
     if (!svg) return { w: 160, h: 96 };

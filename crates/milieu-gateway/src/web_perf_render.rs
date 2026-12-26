@@ -21,8 +21,26 @@ pub fn push_perf_panel_html(
     is_home: bool,
     with_ids: bool,
 ) {
+    push_perf_panel_with_seed_html(html, r, None, is_home, with_ids);
+}
+
+pub(crate) fn push_perf_panel_with_seed_html(
+    html: &mut String,
+    r: &SessionPerfReport,
+    seed_json: Option<&str>,
+    is_home: bool,
+    with_ids: bool,
+) {
     let id_attr = if with_ids { " id=\"wb-perf-body\"" } else { "" };
-    wfmt(html, format_args!("<div{id_attr} class=\"perf-root\">"));
+    wfmt(html, format_args!("<div{id_attr} class=\"perf-root\""));
+    if let Some(seed) = seed_json
+        && !is_home
+    {
+        html.push_str(" data-perf-turns=\"");
+        push_html_escaped(html, seed);
+        html.push('"');
+    }
+    html.push('>');
     if is_home || !r.has_data {
         let msg = if is_home {
             "Open a session to inspect token physics."

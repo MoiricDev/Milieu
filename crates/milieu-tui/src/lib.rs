@@ -11,6 +11,7 @@ mod perf_pane;
 mod runs;
 mod stream_pane;
 pub mod theme;
+mod title_clean;
 mod ui_fixture;
 mod ui_input;
 mod ui_projection;

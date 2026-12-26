@@ -7,9 +7,8 @@ use hexcore_protocol::json::Json;
 use crate::diff_deck::push_html_escaped;
 use crate::session_meta::EvidenceItem;
 use crate::web_inspector::parse_evidence_json;
-use crate::web_meta::{
-    compact_tool_preview, format_tool_detail, json_as_i64, split_handoff_preamble,
-};
+use crate::web_meta::{compact_tool_preview, format_tool_detail, json_as_i64};
+use crate::web_title_clean::strip_prompt_preambles;
 use crate::web_visual::{
     PendingToolRow, flush_tool_burst, is_collapsible_read_tool, push_assistant_body_with_visuals,
     push_single_tool_row, try_push_emit_visual_tool_html, try_push_visual_evidence_html,
@@ -122,8 +121,10 @@ pub(crate) fn push_snapshot_records(html: &mut String, snap: Option<&Json>) -> b
                 }
                 Some("evidence_published") => {
                     flush_tool_burst(html, &mut read_burst);
-                    any = true;
                     if let Some(ev) = parse_evidence_json(rec) {
+                        if ev.title != "perf · turn" {
+                            any = true;
+                        }
                         push_evidence_stream_row(html, &ev);
                     }
                 }
@@ -162,20 +163,17 @@ pub(crate) fn push_snapshot_records(html: &mut String, snap: Option<&Json>) -> b
 
 fn push_user_record(html: &mut String, rec: &Json) {
     let content = rec.field("content").and_then(Json::as_str).unwrap_or("");
-    if let Some((handoff, prompt)) = split_handoff_preamble(content) {
+    let (handoff, prompt) = strip_prompt_preambles(content);
+    if let Some(h) = handoff {
         html.push_str("<details class=\"tool-row\" data-role=\"handoff\"><summary class=\"tool-summary\"><span class=\"meta mono\">Prior Session Handoff</span><span class=\"meta mono tool-chev\" aria-hidden=\"true\">▸</span></summary><div class=\"tool-detail mono meta\">");
-        push_html_escaped(html, &handoff);
+        push_html_escaped(html, &h);
         html.push_str("</div></details>");
-        if !prompt.is_empty() {
-            html.push_str("<article class=\"msg msg-user\"><div class=\"meta\">Prompt</div><div class=\"msg-body\">");
-            push_html_escaped(html, &prompt);
-            html.push_str("</div></article>");
-        }
-    } else {
+    }
+    if !prompt.is_empty() {
         html.push_str(
             "<article class=\"msg msg-user\"><div class=\"meta\">Prompt</div><div class=\"msg-body\">",
         );
-        push_html_escaped(html, content);
+        push_html_escaped(html, &prompt);
         html.push_str("</div></article>");
     }
 }
@@ -219,6 +217,9 @@ fn push_thought_details(html: &mut String, label: &str, text: &str) {
 }
 
 fn push_evidence_stream_row(html: &mut String, ev: &EvidenceItem) {
+    if ev.title == "perf · turn" {
+        return;
+    }
     if try_push_visual_evidence_html(html, ev) {
         return;
     }

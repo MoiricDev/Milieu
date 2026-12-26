@@ -6,6 +6,9 @@ use milieu_core::{ParkedApprovalState, StreamProjection};
 use crate::approval::{ApprovalOverlayState, ApprovalPrompt};
 use crate::bridge_driver::BridgeCommand;
 use crate::runs::WorkItemView;
+use crate::title_clean::{
+    derive_snapshot_title, has_preamble_prefix, is_generic_session_name, sanitize_session_title,
+};
 use crate::ui_state::{
     ActiveView, ArchivedBlock, EvidenceItemView, MAX_EVIDENCE_ITEMS, MilieuApp, TimelineEntry,
     normalize_profile_slug,
@@ -159,6 +162,26 @@ impl MilieuApp {
         self.perf_report
             .derive_from_snapshot(proj.visible_records());
         self.projection = proj;
+        self.sync_active_session_title_from_projection();
+    }
+
+    fn sync_active_session_title_from_projection(&mut self) {
+        let Some(wid) = self.projection.active_work_item_id() else {
+            return;
+        };
+        let Some(derived) = derive_snapshot_title(self.projection.visible_records()) else {
+            return;
+        };
+        let wid_str = wid.to_string();
+        if let Some(item) = self
+            .runs_view
+            .work_items
+            .iter_mut()
+            .find(|w| w.work_item_id == wid_str)
+            && (is_generic_session_name(&item.name) || has_preamble_prefix(&item.name))
+        {
+            item.name = derived;
+        }
     }
 
     pub(crate) fn preserved_approval_scroll(&self, turn_id: u64, seq: u64) -> usize {
@@ -194,7 +217,15 @@ impl MilieuApp {
         false
     }
 
-    pub fn set_work_items(&mut self, items: Vec<WorkItemView>) {
+    pub fn set_work_items(&mut self, mut items: Vec<WorkItemView>) {
+        for item in &mut items {
+            if has_preamble_prefix(&item.name) {
+                let cleaned = sanitize_session_title(&item.name);
+                if !cleaned.is_empty() {
+                    item.name = cleaned;
+                }
+            }
+        }
         let active_idx = items.iter().position(|w| w.active);
         if let Some(idx) = active_idx {
             self.ui_state.profile_label =
@@ -207,6 +238,7 @@ impl MilieuApp {
             let max_idx = self.runs_view.work_items.len().saturating_sub(1);
             self.runs_view.selected_work_item = self.runs_view.selected_work_item.min(max_idx);
         }
+        self.sync_active_session_title_from_projection();
     }
 
     pub fn push_archived_compaction(
