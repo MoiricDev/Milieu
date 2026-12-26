@@ -40,7 +40,14 @@ pub(crate) fn push_inspector(
     html.push_str(
         "</div><div class=\"kv-list\" data-ipanel=\"perf\" data-perf-panel=\"1\" hidden>",
     );
-    crate::web_perf::push_perf_panel_html(html, &meta.perf, is_home, true);
+    let perf_seed = crate::web_perf_seed::build_perf_turns_seed_json(&meta.evidence);
+    crate::web_perf_render::push_perf_panel_with_seed_html(
+        html,
+        &meta.perf,
+        Some(&perf_seed),
+        is_home,
+        true,
+    );
     html.push_str("</div><div class=\"kv-list\" data-ipanel=\"evidence\" hidden>");
     push_evidence_list_html(html, &meta.evidence, true);
     html.push_str("</div><div class=\"kv-list\" data-ipanel=\"runs\" hidden>");
@@ -124,7 +131,8 @@ fn push_evidence_card_html(html: &mut String, ev: &EvidenceItem) {
     wfmt(html, format_args!("</span><span class=\"{badge}\">"));
     push_html_escaped(html, &ev.admission);
     html.push_str("</span></div><div class=\"meta mono ev-sum\">");
-    push_html_escaped(html, &ev.summary);
+    let display_sum = crate::web_title_clean::format_evidence_summary(&ev.title, &ev.summary);
+    push_html_escaped(html, &display_sum);
     if let Some(ex) = &ev.exit_label {
         html.push_str(" · ");
         push_html_escaped(html, ex);

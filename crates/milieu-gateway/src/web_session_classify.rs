@@ -2,28 +2,13 @@
 
 use hexcore_protocol::json::Json;
 
-use crate::session_meta::prompt_title_snippet;
 use crate::web::short_id;
-use crate::web_meta::{
-    extract_first_prompt_title, is_timestamp_session_name, split_handoff_preamble,
-};
+use crate::web_meta::{extract_first_prompt_title, is_timestamp_session_name};
+pub(crate) use crate::web_title_clean::clean_session_title;
+use crate::web_title_clean::strip_prompt_preambles;
 
 const CODE_TOOLS: &str = " read_file read_batch patch_apply write_file edit_file run_command cargo_verify grep_search list_dir find_files ast_outline diff_status ";
 const RESEARCH_TOOLS: &str = " web_verify_fact web_fetch realms_query ";
-const NOISY_OPENERS: &[&str] = &[
-    "can you please ",
-    "could you please ",
-    "would you please ",
-    "can you ",
-    "could you ",
-    "would you ",
-    "i want you to ",
-    "help me ",
-    "please ",
-    "let's ",
-    "hey ",
-    "hi ",
-];
 const MONTHS: &[&str] = &[
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
@@ -52,46 +37,6 @@ pub(crate) const fn category_tag(cat: &str) -> &'static str {
     }
 }
 
-pub(crate) fn clean_session_title(raw: &str) -> String {
-    let mut s = prompt_title_snippet(raw);
-    if s.is_empty() {
-        return String::new();
-    }
-    let trimmed_ell = s.trim_end_matches('…').to_owned();
-    let lower = trimmed_ell.to_ascii_lowercase();
-    for opener in NOISY_OPENERS {
-        if lower.starts_with(opener) {
-            s = trimmed_ell[opener.len()..].trim().to_owned();
-            break;
-        }
-    }
-    let compact: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut out = String::new();
-    let mut count = 0usize;
-    let mut last_space = None;
-    for ch in compact.chars() {
-        if count == 0 {
-            for up in ch.to_uppercase() {
-                out.push(up);
-            }
-        } else {
-            out.push(ch);
-        }
-        if ch == ' ' {
-            last_space = Some(out.len() - 1);
-        }
-        count += 1;
-        if count > 44 {
-            let cut = last_space.filter(|&p| p >= 16).unwrap_or(out.len());
-            out.truncate(cut);
-            out = out.trim_end().to_owned();
-            out.push('…');
-            break;
-        }
-    }
-    out
-}
-
 fn has_word(hay: &str, needle: &str) -> bool {
     let mut start = 0;
     while let Some(rel) = hay[start..].find(needle) {
@@ -116,7 +61,8 @@ pub(crate) fn classify_from_text(
     if turn_count == Some(0) && status == "idle" {
         return "empty";
     }
-    let hay = format!("{text} {name}").to_ascii_lowercase();
+    let (_, clean) = strip_prompt_preambles(text);
+    let hay = format!("{clean} {name}").to_ascii_lowercase();
     if "emit_visual|diagram|visual|chart|mermaid|graph"
         .split('|')
         .any(|k| hay.contains(k))
@@ -129,9 +75,10 @@ pub(crate) fn classify_from_text(
     {
         return "code";
     }
-    if "research|compare|paper|arxiv|latest|what do|folks say|benchmark|verify|source"
+    if "research|compare|paper|arxiv|latest|what do|what is|what's|folks say|benchmark|verify|source|explain|overview|tell me about"
         .split('|')
         .any(|k| hay.contains(k))
+        || has_word(&hay, "whats")
     {
         return "research";
     }
@@ -155,6 +102,7 @@ pub(crate) fn upgrade_category_for_tool(
 
 pub(crate) fn extract_session_summary(snap: &Json) -> SessionSnapshotSummary {
     let raw_title = extract_first_prompt_title(snap).map(|t| clean_session_title(&t));
+    let mut first_prompt: Option<String> = None;
     let mut turn_count = 0u32;
     let mut saw_visual = false;
     let mut saw_code = false;
@@ -165,10 +113,12 @@ pub(crate) fn extract_session_summary(snap: &Json) -> SessionSnapshotSummary {
                 Some("user_message") => {
                     turn_count = turn_count.saturating_add(1);
                     if let Some(content) = rec.field("content").and_then(Json::as_str) {
-                        let split = split_handoff_preamble(content);
-                        let real = split.as_ref().map_or(content, |(_, p)| p.as_str());
+                        let (_, real) = strip_prompt_preambles(content);
                         if real.contains("```visual") {
                             saw_visual = true;
+                        }
+                        if first_prompt.is_none() && !real.is_empty() {
+                            first_prompt = Some(real);
                         }
                     }
                 }
@@ -213,7 +163,10 @@ pub(crate) fn extract_session_summary(snap: &Json) -> SessionSnapshotSummary {
         "research"
     } else {
         classify_from_text(
-            raw_title.as_deref().unwrap_or(""),
+            first_prompt
+                .as_deref()
+                .or(raw_title.as_deref())
+                .unwrap_or(""),
             "",
             Some(turn_count),
             status,

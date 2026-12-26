@@ -7,6 +7,7 @@ use hexcore_protocol::json::Json;
 use crate::session_meta::{CachedSessionMeta, EvidenceItem, prompt_title_snippet};
 use crate::web::short_id;
 use crate::web_inspector::{collect_snapshot_evidence, collect_snapshot_runs};
+use crate::web_title_clean::strip_prompt_preambles;
 
 pub(crate) struct ToolRunSummary {
     pub(crate) call_id: String,
@@ -36,10 +37,7 @@ pub(crate) fn extract_first_prompt_title(snap: &Json) -> Option<String> {
     for rec in records {
         if rec.field("kind").and_then(Json::as_str) == Some("user_message") {
             let content = rec.field("content").and_then(Json::as_str).unwrap_or("");
-            let real = match split_handoff_preamble(content) {
-                Some((_, prompt)) => prompt,
-                None => content.to_owned(),
-            };
+            let (_, real) = strip_prompt_preambles(content);
             let title = prompt_title_snippet(&real);
             if !title.is_empty() {
                 return Some(title);
@@ -47,6 +45,26 @@ pub(crate) fn extract_first_prompt_title(snap: &Json) -> Option<String> {
         }
     }
     None
+}
+
+fn resolve_home_session(sessions: Option<&[Json]>) -> Option<&Json> {
+    let list = sessions.filter(|l| !l.is_empty())?;
+    if let Some(active) = list
+        .iter()
+        .find(|s| s.field("active").and_then(Json::as_bool) == Some(true))
+    {
+        return Some(active);
+    }
+    list.iter().max_by_key(|s| {
+        let Some(v) = s
+            .field("last_activity_ms")
+            .or_else(|| s.field("created_ms"))
+            .and_then(Json::as_u64)
+        else {
+            return 0;
+        };
+        v
+    })
 }
 
 pub(crate) fn extract_render_meta(
@@ -57,10 +75,14 @@ pub(crate) fn extract_render_meta(
     is_home: bool,
 ) -> SessionRenderMeta {
     let wid_str = wid.to_string();
-    let sess_entry = sessions.and_then(|list| {
-        list.iter()
-            .find(|s| s.field("work_item_id").and_then(Json::as_str) == Some(wid_str.as_str()))
-    });
+    let sess_entry = if is_home {
+        resolve_home_session(sessions)
+    } else {
+        sessions.and_then(|list| {
+            list.iter()
+                .find(|s| s.field("work_item_id").and_then(Json::as_str) == Some(wid_str.as_str()))
+        })
+    };
     let sess_name = sess_entry
         .and_then(|s| s.field("name"))
         .and_then(Json::as_str)
@@ -198,33 +220,6 @@ pub(crate) fn now_epoch_ms() -> u64 {
         Ok(d) => u64::try_from(d.as_millis()).unwrap_or(u64::MAX),
         Err(_) => 0,
     }
-}
-
-pub(crate) fn split_handoff_preamble(content: &str) -> Option<(String, String)> {
-    let trimmed = content.trim_start();
-    let rest = trimmed.strip_prefix("[Prior Session Handoff]")?;
-    let body = rest.trim_start_matches(['\r', '\n']);
-    let blocks: Vec<&str> = body.split("\n\n").collect();
-    if blocks.len() <= 1 {
-        return Some((body.trim().to_owned(), String::new()));
-    }
-    let last_heading = blocks
-        .iter()
-        .rposition(|b| b.trim_start().starts_with("## "));
-    let split_idx = match last_heading {
-        Some(idx) => {
-            if !blocks[idx].contains('\n') && idx + 2 < blocks.len() {
-                idx + 2
-            } else {
-                idx + 1
-            }
-        }
-        None => 1,
-    };
-    let split_idx = split_idx.min(blocks.len());
-    let handoff = blocks[..split_idx].join("\n\n").trim().to_owned();
-    let prompt = blocks[split_idx..].join("\n\n").trim().to_owned();
-    Some((handoff, prompt))
 }
 
 pub(crate) fn json_as_i64(val: &Json) -> Option<i64> {
