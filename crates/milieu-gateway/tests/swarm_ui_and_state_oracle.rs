@@ -1314,8 +1314,8 @@ const leakedUndoPrompt = submittedOps.some(
   op => op && op.kind && op.kind.type === 'new_turn' && op.kind.text === '/undo'
 );
 assert(
-  hasPaletteUndo || !leakedUndoPrompt,
-  'app.js must wire /undo in palette and/or composer slash handler instead of leaking raw new_turn'
+  hasPaletteUndo && !leakedUndoPrompt,
+  'app.js must wire /undo in palette and composer slash handler instead of leaking raw new_turn'
 );
 
 emitSurface(8, {
@@ -1325,13 +1325,13 @@ emitSurface(8, {
 });
 
 setImmediate(() => {
-  const poppedOrResynced =
-    reloadCount > 0 ||
-    snapshotFetches > 0 ||
+  const poppedAndReloaded =
+    reloadCount > 0 &&
+    snapshotFetches === 0 &&
     !perfBody.textContent.includes('Zone-2 ctx14%');
   assert(
-    poppedOrResynced,
-    'undo_turn / /undo must pop livePerfTurns and/or resync snapshot: reloadCount=' +
+    poppedAndReloaded,
+    'undo_turn / /undo must pop livePerfTurns and reload without discarded /api/v1/snapshot fetch: reloadCount=' +
       reloadCount + ', snapshotFetches=' + snapshotFetches + ', perf=' + perfBody.textContent
   );
 });

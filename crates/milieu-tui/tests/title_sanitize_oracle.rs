@@ -212,3 +212,34 @@ Whats this new blood programming language about?";
     }]);
     assert_title_surface_clean(&mut app, "whats this new", "whats this new blood");
 }
+
+#[test]
+fn tui_disambiguated_timestamp_slug_is_replaced_while_named_slug_is_preserved() {
+    let mut app_gen = MilieuApp::new();
+    app_gen.set_work_items(vec![WorkItemView {
+        work_item_id: String::from("8"),
+        name: String::from("session-080318-1"),
+        model_id: String::from("tandem"),
+        active: true,
+        turn_status: String::from("sealed"),
+    }]);
+    app_gen.apply_snapshot_projection(snapshot_with_first_user_message(
+        8,
+        "Audit startup profile routing",
+    ));
+    assert_title_surface_clean(&mut app_gen, "audit startup", "audit startup profile");
+
+    let mut app_named = MilieuApp::new();
+    app_named.set_work_items(vec![WorkItemView {
+        work_item_id: String::from("9"),
+        name: String::from("session-fix-router"),
+        model_id: String::from("tandem"),
+        active: true,
+        turn_status: String::from("sealed"),
+    }]);
+    app_named.apply_snapshot_projection(snapshot_with_first_user_message(
+        9,
+        "Audit startup profile routing",
+    ));
+    assert_title_surface_clean(&mut app_named, "session-fix-router", "session-fix-router");
+}
