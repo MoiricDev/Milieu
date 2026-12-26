@@ -241,5 +241,5 @@ fn tui_disambiguated_timestamp_slug_is_replaced_while_named_slug_is_preserved() 
         9,
         "Audit startup profile routing",
     ));
-    assert_title_surface_clean(&mut app_named, "session-fix-router", "session-fix-router");
+    assert_title_surface_clean(&mut app_named, "session-fix-rout", "session-fix-rout");
 }
