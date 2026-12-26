@@ -8,6 +8,12 @@
   display: none !important;
 }
 
+:root {
+  interpolate-size: allow-keywords;
+  --sb-thumb: color-mix(in srgb, var(--fg-muted) 72%, var(--border-hairline));
+  --sb-track: var(--bg-canvas);
+}
+
 html, body {
   margin: 0;
   padding: 0;
@@ -17,6 +23,18 @@ html, body {
   font-size: 13px;
   line-height: 1.45;
   overflow-wrap: break-word;
+  accent-color: var(--accent-primary);
+  caret-color: var(--accent-primary);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent-primary) 26%, transparent);
+  color: var(--fg-primary);
+}
+
+::placeholder {
+  color: var(--fg-muted);
+  opacity: 1;
 }
 
 [data-theme="dark"] {
@@ -85,9 +103,20 @@ code {
 }
 .btn:focus-visible,
 .input:focus-visible,
+select:focus-visible,
+summary:focus-visible,
+a:focus-visible,
+input[type="checkbox"]:focus-visible,
 .seg-btn:focus-visible,
 .wb-bnav:focus-visible,
-.sess-row:focus-visible {
+.sess-row:focus-visible,
+.wb-tab:focus-visible,
+.cat-chip:focus-visible,
+.btn-ghost:focus-visible,
+.btn-icon:focus-visible,
+.kbd:focus-visible,
+.palette-item:focus-visible,
+.run-row:focus-visible {
   outline: 1px solid var(--accent-primary);
   outline-offset: -1px;
 }
@@ -153,6 +182,9 @@ code {
 }
 .input:focus {
   border-color: var(--accent-primary);
+}
+.input:user-invalid {
+  border-color: var(--state-err);
 }
 
 .badge {
@@ -987,6 +1019,8 @@ details.tool-row[open] > .tool-summary .tool-chev {
 .wb-input {
   flex: 1;
   resize: none;
+  field-sizing: content;
+  height: auto;
   min-height: 36px;
   max-height: 120px;
 }
@@ -1000,22 +1034,46 @@ dialog.wb-sheet {
   padding: 0;
   width: min(520px, 100%);
   max-height: 80dvh;
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 180ms;
+  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  transition-behavior: allow-discrete;
 }
 dialog.wb-sheet[open] {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  opacity: 1;
+}
+@starting-style {
+  dialog.wb-sheet[open] {
+    opacity: 0;
+  }
 }
 dialog.wb-sheet:modal {
   overscroll-behavior: contain;
 }
 dialog.wb-sheet::backdrop {
-  background: color-mix(in srgb, var(--bg-canvas) 76%, transparent);
+  --sheet-backdrop: color-mix(in srgb, var(--bg-canvas) 76%, transparent);
+  background-color: transparent;
   overflow: hidden;
   overscroll-behavior: contain;
+  transition-property: background-color, display, overlay;
+  transition-duration: 180ms;
+  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  transition-behavior: allow-discrete;
 }
 [data-theme="warm-light"] dialog.wb-sheet::backdrop {
-  background: color-mix(in srgb, var(--fg-primary) 52%, transparent);
+  --sheet-backdrop: color-mix(in srgb, var(--fg-primary) 52%, transparent);
+}
+dialog.wb-sheet[open]::backdrop {
+  background-color: var(--sheet-backdrop);
+}
+@starting-style {
+  dialog.wb-sheet[open]::backdrop {
+    background-color: transparent;
+  }
 }
 .wb-sheet-hdr {
   display: flex;
@@ -2070,5 +2128,385 @@ dialog.wb-sheet.wb-sheet-visual {
   .trace-models-toggle {
     min-width: 44px;
     min-height: 44px;
+  }
+}
+
+/* Milieu-native scrollbars (surface-matched, >= 3:1 thumb contrast, zero animation) */
+.wb-scroll,
+.wb-sheet-body,
+.wb-visual-modal-body,
+.msg-body pre,
+.md-table-wrap,
+.hx-diff-scroll,
+.warrant-cmd,
+.wb-input {
+  scrollbar-width: auto;
+  scrollbar-color: var(--sb-thumb) var(--sb-track);
+}
+
+.wb-rail .wb-scroll,
+.wb-inspector .wb-scroll,
+dialog.wb-sheet .wb-sheet-body {
+  --sb-track: var(--bg-panel);
+}
+
+.msg-body pre,
+.warrant-cmd {
+  --sb-track: var(--bg-elevated);
+}
+
+@media (prefers-contrast: more) {
+  :root,
+  .wb-scroll,
+  .wb-sheet-body,
+  .wb-visual-modal-body,
+  .msg-body pre,
+  .md-table-wrap,
+  .hx-diff-scroll,
+  .warrant-cmd,
+  .wb-input {
+    --sb-thumb: var(--fg-primary);
+    --sb-track: var(--bg-canvas);
+  }
+}
+
+@supports not (scrollbar-color: auto) {
+  .wb-scroll,
+  .wb-sheet-body,
+  .wb-visual-modal-body,
+  .msg-body pre,
+  .md-table-wrap,
+  .hx-diff-scroll,
+  .warrant-cmd,
+  .wb-input {
+    scrollbar-width: auto;
+  }
+  .wb-scroll::-webkit-scrollbar,
+  .wb-sheet-body::-webkit-scrollbar,
+  .wb-visual-modal-body::-webkit-scrollbar,
+  .msg-body pre::-webkit-scrollbar,
+  .md-table-wrap::-webkit-scrollbar,
+  .hx-diff-scroll::-webkit-scrollbar,
+  .warrant-cmd::-webkit-scrollbar,
+  .wb-input::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  .wb-scroll::-webkit-scrollbar-track,
+  .wb-sheet-body::-webkit-scrollbar-track,
+  .wb-visual-modal-body::-webkit-scrollbar-track,
+  .msg-body pre::-webkit-scrollbar-track,
+  .md-table-wrap::-webkit-scrollbar-track,
+  .hx-diff-scroll::-webkit-scrollbar-track,
+  .warrant-cmd::-webkit-scrollbar-track,
+  .wb-input::-webkit-scrollbar-track {
+    background: var(--sb-track);
+  }
+  .wb-scroll::-webkit-scrollbar-thumb,
+  .wb-sheet-body::-webkit-scrollbar-thumb,
+  .wb-visual-modal-body::-webkit-scrollbar-thumb,
+  .msg-body pre::-webkit-scrollbar-thumb,
+  .md-table-wrap::-webkit-scrollbar-thumb,
+  .hx-diff-scroll::-webkit-scrollbar-thumb,
+  .warrant-cmd::-webkit-scrollbar-thumb,
+  .wb-input::-webkit-scrollbar-thumb {
+    background: var(--sb-thumb);
+    border: 2px solid var(--sb-track);
+    border-radius: 0;
+  }
+  .wb-scroll::-webkit-scrollbar-thumb:hover,
+  .wb-sheet-body::-webkit-scrollbar-thumb:hover,
+  .wb-visual-modal-body::-webkit-scrollbar-thumb:hover,
+  .msg-body pre::-webkit-scrollbar-thumb:hover,
+  .md-table-wrap::-webkit-scrollbar-thumb:hover,
+  .hx-diff-scroll::-webkit-scrollbar-thumb:hover,
+  .warrant-cmd::-webkit-scrollbar-thumb:hover,
+  .wb-input::-webkit-scrollbar-thumb:hover {
+    background: var(--fg-muted);
+  }
+  .wb-scroll::-webkit-scrollbar-corner,
+  .wb-sheet-body::-webkit-scrollbar-corner,
+  .wb-visual-modal-body::-webkit-scrollbar-corner,
+  .msg-body pre::-webkit-scrollbar-corner,
+  .md-table-wrap::-webkit-scrollbar-corner,
+  .hx-diff-scroll::-webkit-scrollbar-corner,
+  .warrant-cmd::-webkit-scrollbar-corner,
+  .wb-input::-webkit-scrollbar-corner {
+    background: var(--sb-track);
+  }
+  .wb-scroll::-webkit-scrollbar-button,
+  .wb-sheet-body::-webkit-scrollbar-button,
+  .wb-visual-modal-body::-webkit-scrollbar-button,
+  .msg-body pre::-webkit-scrollbar-button,
+  .md-table-wrap::-webkit-scrollbar-button,
+  .hx-diff-scroll::-webkit-scrollbar-button,
+  .warrant-cmd::-webkit-scrollbar-button,
+  .wb-input::-webkit-scrollbar-button {
+    display: none;
+  }
+}
+
+/* Tactile hover states & instrument transitions */
+.sess-row,
+.wb-tab,
+.cat-chip,
+.btn-ghost,
+.btn-icon,
+.kbd,
+.tool-summary,
+.sess-empty-fold > summary,
+.vg-node,
+.vg-seq-event,
+.ev-row {
+  transition:
+    background-color 120ms cubic-bezier(0.2, 0, 0, 1),
+    border-color 120ms cubic-bezier(0.2, 0, 0, 1),
+    color 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.sess-row:hover:not(.is-active),
+.tool-summary:hover,
+.sess-empty-fold > summary:hover,
+.btn-ghost:hover:not(:disabled),
+.btn-icon:hover:not(:disabled),
+.kbd:hover,
+.cat-chip:hover:not(.is-active) {
+  background: color-mix(in srgb, var(--fg-primary) 5%, transparent);
+  color: var(--fg-primary);
+}
+
+.wb-tab:hover:not(.is-active) {
+  color: var(--fg-primary);
+}
+
+/* Branded & animated <select> controls (progressive enhancement) */
+select.setting-select {
+  background: var(--bg-canvas);
+  color: var(--fg-primary);
+  cursor: pointer;
+}
+
+select.setting-select option {
+  background: var(--bg-panel);
+  color: var(--fg-primary);
+}
+
+select.setting-select,
+select.setting-select::picker(select) {
+  appearance: base-select;
+}
+
+select.setting-select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+}
+
+select.setting-select::picker-icon {
+  color: var(--fg-muted);
+  font-size: 11px;
+  transition:
+    rotate 160ms cubic-bezier(0.2, 0, 0, 1),
+    color 120ms ease;
+}
+
+select.setting-select:open::picker-icon {
+  rotate: 180deg;
+  color: var(--accent-primary);
+}
+
+select.setting-select::picker(select) {
+  background: var(--bg-elevated);
+  color: var(--fg-primary);
+  border: 1px solid var(--border-hairline);
+  border-radius: 2px;
+  padding: 2px;
+  margin-block-start: 2px;
+  min-inline-size: anchor-size(width);
+  opacity: 0;
+  transition-property: display, overlay, opacity, transform;
+  transition-duration: 160ms;
+  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  transition-behavior: allow-discrete;
+}
+
+select.setting-select:open::picker(select) {
+  opacity: 1;
+}
+
+@starting-style {
+  select.setting-select:open::picker(select) {
+    opacity: 0;
+  }
+}
+
+select.setting-select option {
+  padding: 6px 8px;
+  border-radius: 2px;
+  color: var(--fg-primary);
+  background: transparent;
+  cursor: pointer;
+  transition:
+    background-color 100ms ease,
+    color 100ms ease;
+}
+
+select.setting-select option:hover {
+  background: color-mix(in srgb, var(--fg-primary) 7%, transparent);
+}
+
+select.setting-select option:checked {
+  font-weight: 600;
+  background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
+  color: var(--accent-primary);
+}
+
+select.setting-select option::checkmark {
+  color: var(--accent-primary);
+}
+
+/* Custom checkbox fallback when accent-color is unsupported */
+@supports not (accent-color: auto) {
+  .setting-check input[type="checkbox"] {
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    border: 1px solid var(--border-hairline);
+    border-radius: 2px;
+    background: var(--bg-canvas);
+    display: inline-grid;
+    place-content: center;
+    cursor: pointer;
+  }
+  .setting-check input[type="checkbox"]::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    transform: scale(0);
+    background: var(--bg-canvas);
+  }
+  .setting-check input[type="checkbox"]:checked {
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+  }
+  .setting-check input[type="checkbox"]:checked::before {
+    transform: scale(1);
+  }
+}
+
+/* Intrinsic <details> disclosure layout & motion */
+details.tool-row::details-content,
+details.sess-empty-fold::details-content {
+  overflow: clip;
+  contain: layout;
+}
+
+details.tool-row:not([open])::details-content,
+details.sess-empty-fold:not([open])::details-content {
+  block-size: 0;
+  opacity: 0;
+}
+
+details.tool-row[open]::details-content,
+details.sess-empty-fold[open]::details-content {
+  block-size: auto;
+  opacity: 1;
+}
+
+@keyframes milieu-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .btn:active:not(:disabled),
+  .seg-btn:active:not(:disabled),
+  .cat-chip:active:not(:disabled),
+  .kbd:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.wb-sheet {
+    transform: translateY(6px) scale(0.99);
+  }
+  dialog.wb-sheet[open] {
+    transform: translateY(0) scale(1);
+  }
+  @starting-style {
+    dialog.wb-sheet[open] {
+      transform: translateY(6px) scale(0.99);
+    }
+  }
+  select.setting-select::picker(select) {
+    transform: translateY(-4px);
+  }
+  select.setting-select:open::picker(select) {
+    transform: translateY(0);
+  }
+  @starting-style {
+    select.setting-select:open::picker(select) {
+      transform: translateY(-4px);
+    }
+  }
+}
+
+@media (max-width: 767px) and (prefers-reduced-motion: no-preference) {
+  dialog.wb-sheet {
+    transform: translateY(18px);
+  }
+  dialog.wb-sheet[open] {
+    transform: translateY(0);
+  }
+  @starting-style {
+    dialog.wb-sheet[open] {
+      transform: translateY(18px);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  details.tool-row::details-content,
+  details.sess-empty-fold::details-content {
+    transition-property: block-size, opacity, content-visibility, display;
+    transition-duration: 180ms;
+    transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+    transition-behavior: allow-discrete;
+  }
+  .warrant-card,
+  .visual-card {
+    animation: milieu-fade-in 140ms cubic-bezier(0.2, 0, 0, 1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.wb-sheet,
+  dialog.wb-sheet::backdrop {
+    transition-duration: 0.08s;
+  }
+  select.setting-select::picker(select),
+  select.setting-select::picker-icon,
+  details.tool-row::details-content,
+  details.sess-empty-fold::details-content,
+  .tool-chev,
+  .btn,
+  .seg-btn,
+  .cat-chip,
+  .kbd,
+  .kv-bar-fill,
+  .warrant-card,
+  .visual-card {
+    transition: none !important;
+    animation: none !important;
   }
 }
