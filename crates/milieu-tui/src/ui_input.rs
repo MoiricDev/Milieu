@@ -7,7 +7,7 @@ use crossterm::event::{Event as TerminalEvent, KeyCode, KeyEvent, KeyModifiers};
 use crate::bridge_driver::BridgeCommand;
 use crate::runs::RunsKeyOutcome;
 use crate::stream_pane::stream_max_scroll;
-use crate::ui_state::{ActiveView, FocusPane, InspectorTab, MilieuApp};
+use crate::ui_state::{ActiveView, FocusPane, MilieuApp};
 
 /// Returns `true` when `ev` should detach/quit `milieu tui` cleanly without aborting turns.
 ///
@@ -248,19 +248,15 @@ impl MilieuApp {
     fn handle_inspector_nav_key(&mut self, key: KeyEvent) -> bool {
         match (key.code, key.modifiers) {
             (KeyCode::Left, KeyModifiers::NONE) | (KeyCode::Char('h'), KeyModifiers::NONE) => {
-                self.inspector_tab = match self.inspector_tab {
-                    InspectorTab::Trace => InspectorTab::Runs,
-                    InspectorTab::Evidence => InspectorTab::Trace,
-                    InspectorTab::Runs => InspectorTab::Evidence,
-                };
+                self.step_inspector_tab(false);
                 true
             }
             (KeyCode::Right, KeyModifiers::NONE) | (KeyCode::Char('l'), KeyModifiers::NONE) => {
-                self.inspector_tab = match self.inspector_tab {
-                    InspectorTab::Trace => InspectorTab::Evidence,
-                    InspectorTab::Evidence => InspectorTab::Runs,
-                    InspectorTab::Runs => InspectorTab::Trace,
-                };
+                self.step_inspector_tab(true);
+                true
+            }
+            (KeyCode::Char('p'), KeyModifiers::NONE) => {
+                self.set_show_perf_tab(!self.show_perf_tab);
                 true
             }
             _ => false,
@@ -272,11 +268,7 @@ impl MilieuApp {
             FocusPane::Sessions => FocusPane::Stream,
             FocusPane::Stream => FocusPane::Inspector,
             FocusPane::Inspector => {
-                self.inspector_tab = match self.inspector_tab {
-                    InspectorTab::Trace => InspectorTab::Evidence,
-                    InspectorTab::Evidence => InspectorTab::Runs,
-                    InspectorTab::Runs => InspectorTab::Trace,
-                };
+                self.step_inspector_tab(true);
                 self.sync_selected_work_item();
                 FocusPane::Sessions
             }
@@ -293,6 +285,7 @@ impl MilieuApp {
         self.ui_state.archived_blocks.clear();
         self.archived_focus = None;
         self.evidence_items.clear();
+        self.perf_report.clear();
         self.scroll_from_bottom = 0;
         self.select_work_item(work_item_id);
         self.set_status_notice(format!("Switched to work item {work_item_id}"));

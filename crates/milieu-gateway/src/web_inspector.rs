@@ -28,6 +28,7 @@ pub(crate) fn push_inspector(
         "<aside class=\"wb-inspector\" aria-label=\"Inspector\">\
 <div class=\"wb-pane-hdr wb-tabs\" role=\"tablist\">\
 <button type=\"button\" role=\"tab\" class=\"wb-tab is-active\" data-itab=\"trace\" aria-selected=\"true\">Trace</button>\
+<button type=\"button\" role=\"tab\" class=\"wb-tab\" data-itab=\"perf\" data-perf-tab=\"1\" aria-selected=\"false\">Perf</button>\
 <button type=\"button\" role=\"tab\" class=\"wb-tab\" data-itab=\"evidence\" aria-selected=\"false\">Evidence</button>\
 <button type=\"button\" role=\"tab\" class=\"wb-tab\" data-itab=\"runs\" aria-selected=\"false\">Runs</button>\
 <button type=\"button\" role=\"tab\" class=\"wb-tab\" data-itab=\"settings\" aria-selected=\"false\">Settings</button>\
@@ -36,6 +37,10 @@ pub(crate) fn push_inspector(
 <div class=\"kv-list\" data-ipanel=\"trace\">",
     );
     push_trace_fields_html(html, &wid_txt, cursor_seq, turn_status, meta, true);
+    html.push_str(
+        "</div><div class=\"kv-list\" data-ipanel=\"perf\" data-perf-panel=\"1\" hidden>",
+    );
+    crate::web_perf::push_perf_panel_html(html, &meta.perf, is_home, true);
     html.push_str("</div><div class=\"kv-list\" data-ipanel=\"evidence\" hidden>");
     push_evidence_list_html(html, &meta.evidence, true);
     html.push_str("</div><div class=\"kv-list\" data-ipanel=\"runs\" hidden>");
@@ -136,12 +141,13 @@ pub(crate) fn push_evidence_list_html(html: &mut String, items: &[EvidenceItem],
         html,
         format_args!("<div{id_attr} class=\"kv-list\" data-evidence-list=\"1\">"),
     );
-    if items.is_empty() {
+    let visible: Vec<&EvidenceItem> = items.iter().filter(|e| e.title != "perf · turn").collect();
+    if visible.is_empty() {
         html.push_str(
             "<span class=\"meta wb-empty-note\">No verified citations in this session yet.</span>",
         );
     } else {
-        for ev in items {
+        for ev in visible {
             push_evidence_card_html(html, ev);
         }
     }

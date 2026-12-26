@@ -188,16 +188,16 @@ pub(crate) fn push_mobile_nav_and_dialogs(
 <button type=\"button\" class=\"wb-bnav\" data-open-dialog=\"dlg-settings\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"square\" aria-hidden=\"true\"><circle cx=\"8\" cy=\"8\" r=\"2.5\"/><path d=\"M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2\"/></svg><span>Settings</span></button>\
 </nav>\
 <dialog id=\"dlg-sessions\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Sessions\"><div class=\"wb-sheet-hdr\"><span class=\"wb-sheet-title\">Sessions</span><div class=\"wb-sheet-actions\"><button type=\"button\" class=\"btn-ghost meta mono\" data-new-session=\"1\">+ New</button><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-sessions\" aria-label=\"Close\">✕</button></div></div><div class=\"wb-rail-filter\"><input type=\"search\" class=\"input wb-sess-search\" data-sess-filter=\"1\" placeholder=\"Filter sessions…\" aria-label=\"Filter sessions\"><div class=\"wb-cat-chips\" role=\"group\" aria-label=\"Filter by kind\"><button type=\"button\" class=\"cat-chip mono is-active\" data-sess-cat=\"all\">All</button><button type=\"button\" class=\"cat-chip mono\" data-sess-cat=\"code\">Code</button><button type=\"button\" class=\"cat-chip mono\" data-sess-cat=\"research\">Res</button><button type=\"button\" class=\"cat-chip mono\" data-sess-cat=\"visual\">Viz</button></div></div><div id=\"wb-mobile-sessions\" class=\"wb-sheet-body\"><span class=\"meta\">No sessions yet.</span></div></dialog>\
-<dialog id=\"dlg-inspector\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Trace &amp; Evidence\"><div class=\"wb-sheet-hdr\"><span class=\"wb-sheet-title\">Trace &amp; Evidence</span><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-inspector\" aria-label=\"Close\">✕</button></div><div id=\"wb-mobile-trace\" class=\"wb-sheet-body\">\
-<div class=\"setting-sec\"><div class=\"setting-hdr meta\">Trace</div><div class=\"kv-list\">"
+<dialog id=\"dlg-inspector\" class=\"wb-sheet\" closedby=\"any\" aria-label=\"Trace &amp; Evidence\"><div class=\"wb-sheet-hdr\"><span class=\"wb-sheet-title\">Trace &amp; Evidence</span><button type=\"button\" class=\"btn-ghost\" data-close-dialog=\"dlg-inspector\" aria-label=\"Close\">✕</button></div><div class=\"sheet-seg\" role=\"tablist\" aria-label=\"Inspector sections\"><button type=\"button\" role=\"tab\" class=\"seg-btn is-active\" data-sheet-itab=\"trace\" aria-selected=\"true\">Trace</button><button type=\"button\" role=\"tab\" class=\"seg-btn\" data-sheet-itab=\"perf\" data-perf-tab=\"1\" aria-selected=\"false\">Perf</button><button type=\"button\" role=\"tab\" class=\"seg-btn\" data-sheet-itab=\"evidence\" aria-selected=\"false\">Evidence</button><button type=\"button\" role=\"tab\" class=\"seg-btn\" data-sheet-itab=\"runs\" aria-selected=\"false\">Runs</button></div><div id=\"wb-mobile-trace\" class=\"wb-sheet-body\">\
+<div class=\"setting-sec\" data-sheet-ipanel=\"trace\"><div class=\"setting-hdr meta\">Trace</div><div class=\"kv-list\">"
         ),
     );
     push_trace_fields_html(html, &wid_txt, cursor_seq, turn_status, meta, false);
-    html.push_str(
-        "</div></div><div class=\"setting-sec\"><div class=\"setting-hdr meta\">Evidence</div>",
-    );
+    html.push_str("</div></div><div class=\"setting-sec\" data-sheet-ipanel=\"perf\" data-perf-panel=\"1\" hidden><div class=\"setting-hdr meta\">Performance</div>");
+    crate::web_perf::push_perf_panel_html(html, &meta.perf, is_home, false);
+    html.push_str("</div><div class=\"setting-sec\" data-sheet-ipanel=\"evidence\" hidden><div class=\"setting-hdr meta\">Evidence</div>");
     push_evidence_list_html(html, &meta.evidence, false);
-    html.push_str("</div><div class=\"setting-sec\"><div class=\"setting-hdr meta\">Runs</div>");
+    html.push_str("</div><div class=\"setting-sec\" data-sheet-ipanel=\"runs\" hidden><div class=\"setting-hdr meta\">Runs</div>");
     push_runs_list_html(html, &meta.runs, is_home, false);
     html.push_str(
         "</div></div></dialog>\

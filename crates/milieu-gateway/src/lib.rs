@@ -24,6 +24,8 @@ mod web;
 mod web_inspector;
 mod web_meta;
 mod web_pair;
+pub mod web_perf;
+mod web_perf_render;
 mod web_records;
 mod web_sections;
 mod web_session_classify;

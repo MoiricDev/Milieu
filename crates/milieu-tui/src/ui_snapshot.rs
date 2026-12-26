@@ -21,6 +21,10 @@ impl MilieuApp {
         admission: &str,
         exit: Option<EvidenceExit>,
     ) {
+        if title == "perf · turn" {
+            self.perf_report.ingest_perf_evidence(turn_id, summary);
+            return;
+        }
         let exit_label = exit.map(|e| match e {
             EvidenceExit::Code(code) => format!("exit {code}"),
             EvidenceExit::Signal(sig) => format!("sig {sig}"),
@@ -42,6 +46,7 @@ impl MilieuApp {
     pub fn apply_snapshot_projection(&mut self, proj: StreamProjection) {
         if proj.active_work_item_id() != self.projection.active_work_item_id() {
             self.evidence_items.clear();
+            self.perf_report.clear();
             self.scroll_from_bottom = 0;
         }
         self.timeline.clear();
@@ -151,6 +156,8 @@ impl MilieuApp {
         if let Some(parked) = proj.parked() {
             self.apply_parked_approval(parked);
         }
+        self.perf_report
+            .derive_from_snapshot(proj.visible_records());
         self.projection = proj;
     }
 

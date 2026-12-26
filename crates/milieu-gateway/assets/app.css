@@ -1943,3 +1943,56 @@ dialog.wb-sheet.wb-sheet-visual {
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 }
+
+/* Session Performance panel (strictly 10 DESIGN.md semantic tokens, 0px panes, 2px controls) */
+.perf-root {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.perf-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.perf-sec:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.perf-hdr {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 11px;
+  color: var(--fg-muted);
+  margin-bottom: 2px;
+}
+.perf-lane {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  min-width: 0;
+}
+.perf-lane > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sheet-seg {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
+  padding: 6px 12px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-hairline);
+}
+.sheet-seg .seg-btn {
+  min-height: 44px;
+  padding: 4px 6px;
+}
+.sheet-seg .seg-btn[hidden] {
+  display: none;
+}

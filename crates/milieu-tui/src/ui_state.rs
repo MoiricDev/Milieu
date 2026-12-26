@@ -36,6 +36,7 @@ pub enum FocusPane {
 pub enum InspectorTab {
     #[default]
     Trace,
+    Perf,
     Evidence,
     Runs,
 }
@@ -133,6 +134,8 @@ pub struct MilieuApp {
     pub(crate) status_notice_at: Option<Instant>,
     pub(crate) focus_pane: FocusPane,
     pub(crate) inspector_tab: InspectorTab,
+    pub(crate) show_perf_tab: bool,
+    pub(crate) perf_report: crate::perf_pane::TuiPerfReport,
     pub(crate) show_sessions_drawer: bool,
     pub(crate) show_inspector_drawer: bool,
     pub(crate) show_palette: bool,
@@ -181,6 +184,8 @@ impl MilieuApp {
             status_notice_at: None,
             focus_pane: FocusPane::Stream,
             inspector_tab: InspectorTab::Trace,
+            show_perf_tab: true,
+            perf_report: crate::perf_pane::TuiPerfReport::default(),
             show_sessions_drawer: false,
             show_inspector_drawer: false,
             show_palette: false,
@@ -222,6 +227,33 @@ impl MilieuApp {
     #[must_use]
     pub fn inspector_tab(&self) -> InspectorTab {
         self.inspector_tab
+    }
+    pub fn select_inspector_tab(&mut self, tab: InspectorTab) {
+        if tab == InspectorTab::Perf && !self.show_perf_tab {
+            self.inspector_tab = InspectorTab::Trace;
+            return;
+        }
+        self.inspector_tab = tab;
+    }
+    pub fn set_show_perf_tab(&mut self, show: bool) {
+        self.show_perf_tab = show;
+        if !show && self.inspector_tab == InspectorTab::Perf {
+            self.inspector_tab = InspectorTab::Trace;
+        }
+    }
+    pub(crate) fn step_inspector_tab(&mut self, forward: bool) {
+        let p = self.show_perf_tab;
+        self.inspector_tab = match (forward, self.inspector_tab) {
+            (true, InspectorTab::Trace) if p => InspectorTab::Perf,
+            (true, InspectorTab::Trace | InspectorTab::Perf) => InspectorTab::Evidence,
+            (true, InspectorTab::Evidence) => InspectorTab::Runs,
+            (true, InspectorTab::Runs) => InspectorTab::Trace,
+            (false, InspectorTab::Trace) => InspectorTab::Runs,
+            (false, InspectorTab::Perf) => InspectorTab::Trace,
+            (false, InspectorTab::Evidence) if p => InspectorTab::Perf,
+            (false, InspectorTab::Evidence) => InspectorTab::Trace,
+            (false, InspectorTab::Runs) => InspectorTab::Evidence,
+        };
     }
     #[must_use]
     pub fn ui_state(&self) -> &MilieuUiState {
