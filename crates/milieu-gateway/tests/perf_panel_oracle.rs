@@ -15,7 +15,7 @@ fn sample_perf_json(
     format!(
         r#"{{"turn_id":{turn_id},"profile":"tandem","provider":"fireworks","requested_tier":"flex","effective_tier":"{eff_tier}","custody":"remote-serverless","reasoning_effort":"medium","lanes":[{{"lane":"runner","model":"deepseek-v4p1-flash-1214","origin":"fireworks","requested_tier":"flex","effective_tier":"{eff_tier}","tier":"{eff_tier}","custody":"remote-serverless"}},{{"lane":"sidecar","model":"glm-5p3-flash","origin":"fireworks","requested_tier":"flex","effective_tier":"flex","tier":"flex","custody":"remote-serverless"}}],"tokens":{{"input":{input},"cached_read":{cached},"uncached_input":{},"output":1000,"reasoning":700,"visible_output":300,"kv_hit_pct":{},"zone2_ctx_pct":12}},"timing":{{"wall_ms":5000,"tok_per_sec":200,"steps":2}},"cost_uusd":{cost_uusd},"pricing_known":true,"tools":{{"calls":2,"errors":1,"payload_bytes":4096,"overhead_x10":57,"by_tool":[{{"name":"web_verify_fact","calls":1,"errs":0,"ms":800,"bytes":3072}},{{"name":"emit_visual","calls":1,"errs":1,"ms":50,"bytes":1024}}]}},"pre_ground":{{"local_hits":2,"web_queries":1,"saved_bytes":1400}}}}"#,
         input.saturating_sub(cached),
-        if input > 0 { cached * 100 / input } else { 0 }
+        (cached * 100).checked_div(input).expect("nonzero input")
     )
 }
 
@@ -104,7 +104,7 @@ fn workspace_html_exposes_optional_perf_panel_and_hides_perf_from_evidence() {
         r#"{{"work_item_id":"1","turn_status":"sealed","snapshot_seq":3,"model_id":"tandem","visible_records":[{{"kind":"evidence_published","turn_id":1,"title":"perf · turn","summary":{},"admission":"checked"}},{{"kind":"evidence_published","turn_id":1,"title":"Grounded citations (1)","summary":"1 verified","admission":"checked"}}]}}"#,
         serde_json::to_string(&perf).expect("escape JSON")
     );
-    let html = render_workspace_html(Some(&snap), None, 1, 3, "sealed", false);
+    let html = render_workspace_html(true, Some(&snap), Some(1));
     assert!(
         html.contains("data-itab=\"perf\""),
         "missing desktop Perf tab"
