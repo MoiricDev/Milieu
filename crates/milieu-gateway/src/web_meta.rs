@@ -188,7 +188,10 @@ pub(crate) fn kv_pct_bucket(pct: Option<u8>) -> u8 {
 pub(crate) fn is_timestamp_session_name(name: &str) -> bool {
     name.trim().strip_prefix("session-").is_some_and(|rest| {
         let head = rest.split('-').next().unwrap_or("");
-        head.len() >= 9 && head.bytes().all(|b| b.is_ascii_digit())
+        head.len() >= 6
+            && rest
+                .split('-')
+                .all(|seg| !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_digit()))
     })
 }
 

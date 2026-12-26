@@ -25,7 +25,10 @@ pub(crate) fn is_generic_session_name(name: &str) -> bool {
         return true;
     }
     if let Some(rest) = trimmed.strip_prefix("session-") {
-        return !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit());
+        return !rest.is_empty()
+            && rest
+                .split('-')
+                .all(|seg| !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_digit()));
     }
     false
 }
