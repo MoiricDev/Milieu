@@ -655,7 +655,7 @@ dependencies = [
 [[package]]
 name = "graph-ir"
 version = "0.1.0"
-source = "git+https://github.com/MoiricDev/HexCore.git?rev=2d6891d8b80856910d44850ac710a96a9a230139#2d6891d8b80856910d44850ac710a96a9a230139"
+source = "git+https://github.com/MoiricDev/HexCore.git?rev=708a02fca427ed47299f599b79707ac549a7eabc#708a02fca427ed47299f599b79707ac549a7eabc"
 
 [[package]]
 name = "hashbrown"
@@ -689,7 +689,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 [[package]]
 name = "hexcore-protocol"
 version = "0.1.0"
-source = "git+https://github.com/MoiricDev/HexCore.git?rev=2d6891d8b80856910d44850ac710a96a9a230139#2d6891d8b80856910d44850ac710a96a9a230139"
+source = "git+https://github.com/MoiricDev/HexCore.git?rev=708a02fca427ed47299f599b79707ac549a7eabc#708a02fca427ed47299f599b79707ac549a7eabc"
 
 [[package]]
 name = "ident_case"
