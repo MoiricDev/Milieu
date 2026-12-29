@@ -51,19 +51,6 @@ impl MilieuApp {
         Ok(count)
     }
 
-    /// Applies a raw JSON event line directly through `milieu-core` (including `"latent_memory"`
-    /// envelopes projected from `hexcore_protocol::json::Json`), returning `true` when state changed.
-    pub fn apply_raw_event_line(&mut self, line: &str) -> Result<bool, String> {
-        let outcome = self
-            .projection
-            .apply_raw_event_line(line)
-            .map_err(|err| err.detail)?;
-        Ok(!matches!(
-            outcome,
-            ProjectionStepOutcome::IgnoredDuplicate { .. }
-        ))
-    }
-
     /// Applies one live [`SequencedEvent`] directly into `MilieuApp` (no JSON-lines).
     pub fn apply_protocol_event(&mut self, ev: &SequencedEvent) {
         let outcome = match self.projection.apply_event(ev) {

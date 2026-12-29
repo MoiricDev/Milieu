@@ -1,17 +1,19 @@
 //! Deterministic HexCore event stream projection state (`StreamProjection`).
 
 use alloc::collections::VecDeque;
-use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use hexcore_protocol::json::Json;
 use hexcore_protocol::{
     ApprovalPayload, ResponseResult, SequencedEvent, TurnLifecycleStatus, VisibleRecord,
-    confirm_prompt_digest_hex, decode_event,
+    confirm_prompt_digest_hex,
 };
 
-use crate::latent_memory::{LatentMemorySnapshot, parse_latent_memory_json};
+use crate::latent_memory::{
+    LatentMemorySnapshot, apply_latent_memory_inner, apply_raw_event_line_inner,
+    parse_latent_memory_json,
+};
 use crate::projection_apply::{apply_event_inner, apply_snapshot_inner};
 use crate::projection_types::format_uusd_cost_label;
 pub use crate::projection_types::{
@@ -202,62 +204,28 @@ impl StreamProjection {
         &mut self,
         snap: LatentMemorySnapshot,
     ) -> Result<ProjectionStepOutcome, ProjectionError> {
-        if snap.seq == 0 {
-            return Err(ProjectionError {
-                detail: String::from("latent_memory seq must be >= 1"),
-            });
-        }
-        if snap.seq <= self.head_seq {
-            return Ok(ProjectionStepOutcome::IgnoredDuplicate { seq: snap.seq });
-        }
-        if let Some(active_id) = self.active_work_item_id {
-            if snap.work_item_id != active_id {
-                return Err(ProjectionError {
-                    detail: format!(
-                        "latent_memory work_item_id {} does not match active work_item_id {}",
-                        snap.work_item_id, active_id
-                    ),
-                });
-            }
-        } else {
-            self.active_work_item_id = Some(snap.work_item_id);
-        }
-        self.head_seq = snap.seq;
-        self.latent_memory = Some(snap);
-        Ok(ProjectionStepOutcome::LatentMemory(snap))
+        apply_latent_memory_inner(self, snap)
     }
 
     /// Projects a raw `hexcore_protocol::json::Json` `"latent_memory"` envelope directly.
-    /// Returns `Err` if the envelope is not a valid `"latent_memory"` object.
     pub fn apply_raw_event_json(
         &mut self,
         doc: &Json,
     ) -> Result<ProjectionStepOutcome, ProjectionError> {
         match parse_latent_memory_json(doc)? {
-            Some(snap) => self.apply_latent_memory(snap),
+            Some(snap) => apply_latent_memory_inner(self, snap),
             None => Err(ProjectionError {
                 detail: String::from("expected latent_memory JSON event envelope"),
             }),
         }
     }
 
-    /// Projects a raw JSON event line: handles `"latent_memory"` directly via `Json` without
-    /// requiring a protocol crate bump, and falls back to `hexcore_protocol::decode_event` for
-    /// all standard v1 sequenced events.
+    /// Projects a raw JSON event line (`"latent_memory"` or standard v1 sequenced event).
     pub fn apply_raw_event_line(
         &mut self,
         line: &str,
     ) -> Result<ProjectionStepOutcome, ProjectionError> {
-        let doc = Json::parse_strict(line).map_err(|e| ProjectionError {
-            detail: format!("invalid JSON event line: {e}"),
-        })?;
-        if let Some(snap) = parse_latent_memory_json(&doc)? {
-            return self.apply_latent_memory(snap);
-        }
-        let ev = decode_event(line).map_err(|e| ProjectionError {
-            detail: format!("protocol decode error: {e}"),
-        })?;
-        self.apply_event(&ev)
+        apply_raw_event_line_inner(self, line)
     }
 
     /// Clears the active parked confirmation state after local/remote resolution.

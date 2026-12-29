@@ -22,6 +22,7 @@ mod telemetry;
 mod visual_routes;
 mod web;
 mod web_inspector;
+mod web_memory;
 mod web_meta;
 mod web_pair;
 pub mod web_perf;
