@@ -75,6 +75,7 @@ pub(crate) fn render_inspector_pane(frame: &mut Frame<'_>, app: &MilieuApp, area
     if app.show_perf_tab {
         tab_defs.push((InspectorTab::Perf, "Perf"));
     }
+    tab_defs.push((InspectorTab::Memory, "Mem"));
     tab_defs.push((InspectorTab::Evidence, "Evid"));
     tab_defs.push((InspectorTab::Runs, "Runs"));
     for (tab, label) in tab_defs {
@@ -164,6 +165,58 @@ pub(crate) fn render_inspector_pane(frame: &mut Frame<'_>, app: &MilieuApp, area
         }
         InspectorTab::Perf => {
             lines = crate::perf_pane::render_perf_lines(&app.perf_report, t, area.width, lines);
+        }
+        InspectorTab::Memory => {
+            if let Some(mem) = app.latent_memory() {
+                let gdn = milieu_core::format_bytes_compact(mem.gdn_state_bytes);
+                let hlpt = milieu_core::format_bytes_compact(mem.hlpt_shared_kv_bytes);
+                let engram = milieu_core::format_bps_pct(mem.engram_hit_bps);
+                let wealth = milieu_core::format_q16_factor(mem.conformal_wealth_q16);
+                let (alarm_lbl, alarm_style) = if mem.ville_alarm {
+                    ("ALARM", t.bold(t.state_err, bg))
+                } else {
+                    ("ok", t.fg(t.state_ok, bg))
+                };
+                lines.push(Line::from(vec![
+                    Span::styled(" gdn    ", t.muted(bg)),
+                    Span::styled(clip(&gdn, max_text), t.fg(t.fg_primary, bg)),
+                ]));
+                lines.push(Line::from(vec![
+                    Span::styled(" hola   ", t.muted(bg)),
+                    Span::styled(
+                        clip(&format!("{} slots", mem.hola_active_slots), max_text),
+                        t.fg(t.fg_primary, bg),
+                    ),
+                ]));
+                lines.push(Line::from(vec![
+                    Span::styled(" hlpt   ", t.muted(bg)),
+                    Span::styled(clip(&hlpt, max_text), t.fg(t.fg_primary, bg)),
+                ]));
+                lines.push(Line::from(vec![
+                    Span::styled(" dedup  ", t.muted(bg)),
+                    Span::styled(
+                        clip(&format!("{} tok", mem.loop_dedup_pruned_tokens), max_text),
+                        t.fg(t.fg_primary, bg),
+                    ),
+                ]));
+                lines.push(Line::from(vec![
+                    Span::styled(" engram ", t.muted(bg)),
+                    Span::styled(clip(&engram, max_text), t.fg(t.fg_primary, bg)),
+                ]));
+                lines.push(Line::from(vec![
+                    Span::styled(" wealth ", t.muted(bg)),
+                    Span::styled(clip(&wealth, max_text), t.fg(t.fg_primary, bg)),
+                ]));
+                lines.push(Line::from(vec![
+                    Span::styled(" ville  ", t.muted(bg)),
+                    Span::styled(alarm_lbl, alarm_style),
+                ]));
+            } else {
+                lines.push(Line::from(Span::styled(
+                    "  no latent memory telemetry",
+                    t.muted(bg),
+                )));
+            }
         }
         InspectorTab::Evidence => {
             if app.evidence_items.is_empty() {

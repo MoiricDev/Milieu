@@ -37,6 +37,7 @@ pub enum InspectorTab {
     #[default]
     Trace,
     Perf,
+    Memory,
     Evidence,
     Runs,
 }
@@ -254,15 +255,21 @@ impl MilieuApp {
         let p = self.show_perf_tab;
         self.inspector_tab = match (forward, self.inspector_tab) {
             (true, InspectorTab::Trace) if p => InspectorTab::Perf,
-            (true, InspectorTab::Trace | InspectorTab::Perf) => InspectorTab::Evidence,
+            (true, InspectorTab::Trace | InspectorTab::Perf) => InspectorTab::Memory,
+            (true, InspectorTab::Memory) => InspectorTab::Evidence,
             (true, InspectorTab::Evidence) => InspectorTab::Runs,
             (true, InspectorTab::Runs) => InspectorTab::Trace,
             (false, InspectorTab::Trace) => InspectorTab::Runs,
             (false, InspectorTab::Perf) => InspectorTab::Trace,
-            (false, InspectorTab::Evidence) if p => InspectorTab::Perf,
-            (false, InspectorTab::Evidence) => InspectorTab::Trace,
+            (false, InspectorTab::Memory) if p => InspectorTab::Perf,
+            (false, InspectorTab::Memory) => InspectorTab::Trace,
+            (false, InspectorTab::Evidence) => InspectorTab::Memory,
             (false, InspectorTab::Runs) => InspectorTab::Evidence,
         };
+    }
+    #[must_use]
+    pub fn latent_memory(&self) -> Option<&milieu_core::LatentMemorySnapshot> {
+        self.projection.latent_memory()
     }
     #[must_use]
     pub fn ui_state(&self) -> &MilieuUiState {
