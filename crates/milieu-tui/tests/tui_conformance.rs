@@ -1021,10 +1021,10 @@ fn in_process_resolve_park_and_cli_approve_switches_inactive_work_item() {
 #[test]
 fn tui_renders_system_profiles_and_route_evidence_within_border_budget() {
     let mut app = MilieuApp::new();
-    // Default profile is `runner` with zero raw vendor model paths.
-    assert_eq!(app.ui_state().profile_label, "runner");
+    // Default custody/endpoint slug is `local-only` with zero persona buckets or raw vendor paths.
+    assert_eq!(app.ui_state().profile_label, "local-only");
 
-    // Apply session list carrying legacy raw vendor ID -> must normalize to `runner`.
+    // Apply session list carrying legacy raw vendor ID -> strips `accounts/.../` prefix to opaque slug.
     app.set_work_items(vec![WorkItemView {
         work_item_id: String::from("1"),
         name: String::from("default"),
@@ -1032,21 +1032,48 @@ fn tui_renders_system_profiles_and_route_evidence_within_border_budget() {
         active: true,
         turn_status: String::from("idle"),
     }]);
-    assert_eq!(app.ui_state().profile_label, "runner");
+    assert_eq!(app.ui_state().profile_label, "deepseek-v4p1-flash-1017");
 
-    // Apply switch_model ControlApplied to `tandem` and publish `profile · tandem` route evidence.
+    // Empty, trailing-slash, or unsafe slug characters fail closed to `local-only`; canonical custody
+    // modes (`LOCAL-ONLY`, `EGRESS-PERMITTED`, `SOVEREIGN`) normalize case-insensitively while opaque
+    // endpoint slugs (`ep-moirai_1.0:local`) pass through trimmed verbatim.
+    for (raw_slug, expected_slug) in [
+        ("   ", "local-only"),
+        ("accounts/fireworks/models/", "local-only"),
+        ("bad<slug>", "local-only"),
+        ("bad slug", "local-only"),
+        ("  LOCAL-ONLY  ", "local-only"),
+        ("  SOVEREIGN  ", "sovereign"),
+        ("  ep-moirai_1.0:local  ", "ep-moirai_1.0:local"),
+        ("  EGRESS-PERMITTED  ", "egress-permitted"),
+    ] {
+        app.set_work_items(vec![WorkItemView {
+            work_item_id: String::from("1"),
+            name: String::from("default"),
+            model_id: String::from(raw_slug),
+            active: true,
+            turn_status: String::from("idle"),
+        }]);
+        assert_eq!(
+            app.ui_state().profile_label,
+            expected_slug,
+            "unexpected normalized slug for `{raw_slug}`"
+        );
+    }
+
+    // Apply switch_model ControlApplied to opaque endpoint `ep-moirai-s` and publish route evidence.
     app.apply_protocol_event(&SequencedEvent {
         seq: 1,
         work_item_id: 1,
         payload: EventPayload::ControlApplied {
             ok: true,
             command: ControlCommand::SwitchModel {
-                model_id: String::from("tandem"),
+                model_id: String::from("ep-moirai-s"),
             },
             active_session: String::from("default"),
             sessions: vec![String::from("default")],
             session_cards: vec![],
-            summary: String::from("Switched active profile to `tandem`"),
+            summary: String::from("Switched active endpoint to `ep-moirai-s`"),
             zone2_pct: None,
             reasoning_effort: None,
             active_work_item_id: 1,
@@ -1057,23 +1084,21 @@ fn tui_renders_system_profiles_and_route_evidence_within_border_budget() {
         work_item_id: 1,
         payload: EventPayload::EvidencePublished {
             turn_id: 1,
-            title: String::from("profile · tandem"),
-            summary: String::from(
-                "plan=glm-5p3-flash(low, 240 tok) · runner=deepseek-v4p1-flash-1214 · kv_hit=96%",
-            ),
+            title: String::from("profile · ep-moirai-s"),
+            summary: String::from("endpoint=ep-moirai-s · custody=local-only · kv_hit=96%"),
             artifact_ref: None,
             admission: EvidenceAdmission::Checked,
             exit: None,
         },
     });
-    assert_eq!(app.ui_state().profile_label, "tandem");
+    assert_eq!(app.ui_state().profile_label, "ep-moirai-s");
 
     for (w, h) in [(80u16, 24u16), (120u16, 40u16)] {
         let buf = render_buffer(&app, w, h);
         let rendered = buffer_text(&buf);
         assert!(
-            rendered.contains("tandem"),
-            "TUI {w}x{h} must render active profile `tandem`:\n{rendered}"
+            rendered.contains("ep-moirai-s"),
+            "TUI {w}x{h} must render active opaque endpoint `ep-moirai-s`:\n{rendered}"
         );
         assert!(
             !rendered.contains("accounts/fireworks/"),
@@ -1088,7 +1113,7 @@ fn tui_renders_system_profiles_and_route_evidence_within_border_budget() {
         if w >= 100 {
             assert!(
                 rendered.contains("profile") && rendered.contains("kv_hit=96%"),
-                "TUI 120x40 Trace inspector must surface active profile and route receipt:\n{rendered}"
+                "TUI 120x40 Trace inspector must surface active endpoint and route receipt:\n{rendered}"
             );
         }
     }

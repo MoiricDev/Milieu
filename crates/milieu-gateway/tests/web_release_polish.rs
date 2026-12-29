@@ -744,7 +744,8 @@ fn live_chunked_markdown_rejected_controls_and_mobile_topbar_oracles() {
     );
     assert_no_duplicate_ids(&home_html, "home");
 
-    // 1b. Legacy raw vendor model_id in a session snapshot MUST normalize to `runner` in `<html data-model-id=...>`.
+    // 1b. Vendor model_id strips `accounts/.../` prefix to opaque endpoint slug without persona coercion,
+    //     while custody modes (`LOCAL-ONLY`, `EGRESS-PERMITTED`, `SOVEREIGN`) and invalid/empty slugs normalize cleanly.
     let legacy_html = render_workspace_html(
         true,
         Some(
@@ -753,10 +754,54 @@ fn live_chunked_markdown_rejected_controls_and_mobile_topbar_oracles() {
         Some(1),
     );
     assert!(
-        legacy_html.contains("data-model-id=\"runner\"")
-            && !legacy_html.contains("accounts/fireworks/models/deepseek-v4p1-flash-1017"),
-        "rendered HTML must normalize legacy vendor SKU in data-model-id to `runner`"
+        legacy_html.contains("data-model-id=\"deepseek-v4p1-flash-1017\"")
+            && legacy_html.contains("<option value=\"deepseek-v4p1-flash-1017\" selected>deepseek-v4p1-flash-1017</option>")
+            && !legacy_html.contains("accounts/fireworks/"),
+        "rendered HTML must strip legacy vendor prefix to opaque endpoint slug without leaking accounts/fireworks/"
     );
+    for (raw_id, expected_slug, expected_label) in [
+        ("   ", "local-only", "Local-Only · Zero-Egress Substrate"),
+        (
+            "accounts/fireworks/models/",
+            "local-only",
+            "Local-Only · Zero-Egress Substrate",
+        ),
+        (
+            "bad<slug>",
+            "local-only",
+            "Local-Only · Zero-Egress Substrate",
+        ),
+        (
+            "  LOCAL-ONLY  ",
+            "local-only",
+            "Local-Only · Zero-Egress Substrate",
+        ),
+        (
+            "  EGRESS-PERMITTED  ",
+            "egress-permitted",
+            "Egress-Permitted · Pooled Substrate",
+        ),
+        (
+            "  SOVEREIGN  ",
+            "sovereign",
+            "Sovereign · Local Zero-Egress Funnel",
+        ),
+        (
+            "  ep-moirai_1.0:local  ",
+            "ep-moirai_1.0:local",
+            "ep-moirai_1.0:local",
+        ),
+    ] {
+        let snap = format!(r#"{{"model_id":"{raw_id}","visible_records":[]}}"#);
+        let page = render_workspace_html(true, Some(&snap), Some(1));
+        assert!(
+            page.contains(&format!(
+                "<option value=\"{expected_slug}\" selected>{expected_label}</option>"
+            )),
+            "expected `{expected_slug}` / `{expected_label}` for `{raw_id}`, got:\n{page}"
+        );
+        assert!(!page.contains("bad<slug>"));
+    }
 
     // 2. CSS contracts: live streaming Markdown & 375px mobile topbar truncation/no-clipping.
     let css = include_str!("../assets/app.css");
@@ -888,27 +933,39 @@ const retractedSplit = SM.splitStreamingMarkdownBlocks(retracted);
 assert.deepStrictEqual(retractedSplit.committedBlocks, ['## Heading', 'Keep para']);
 assert.strictEqual(retractedSplit.tail, '');
 
-// E. Profile label formatting maps system profiles cleanly, defaults to runner, and never leaks raw vendor paths.
+// E. Profile label formatting maps custody modes & dynamic opaque endpoint slugs cleanly, defaults to local-only, and contains zero hardcoded personas.
+const uiMachineSrc = fs.readFileSync(path.resolve(dir, 'assets/ui_machine.js'), 'utf8');
+for (const bannedPersona of ['Runner ·', 'Tandem ·', 'Arbiter ·', "'runner'", "'tandem'", "'arbiter'"]) {
+  assert(!uiMachineSrc.includes(bannedPersona), 'ui_machine.js must not contain hardcoded persona `' + bannedPersona + '`');
+}
 assert.strictEqual(
   SM.createInitialState({ view: 'session', wid: '1' }).modelId,
-  'runner',
-  'initial state modelId must default to runner'
+  'local-only',
+  'initial state modelId must default to local-only'
+);
+assert.strictEqual(SM.normalizeProfileSlug(''), 'local-only');
+assert.strictEqual(SM.normalizeProfileSlug('bad<slug>'), 'local-only');
+assert.strictEqual(SM.normalizeProfileSlug('  EGRESS-PERMITTED '), 'egress-permitted');
+assert.strictEqual(SM.normalizeProfileSlug('  ep-moirai-s '), 'ep-moirai-s');
+assert.strictEqual(
+  SM.formatModelLabel({ model_id: 'local-only', display_name: 'Local-Only · Zero-Egress Substrate', context_window: 983040 }),
+  'Local-Only · Zero-Egress Substrate'
 );
 assert.strictEqual(
-  SM.formatModelLabel({ model_id: 'runner', display_name: 'Runner · Fast Sticky Execution', context_window: 983040 }),
-  'Runner · Fast Sticky Execution'
+  SM.formatModelLabel({ model_id: 'egress-permitted', display_name: 'Egress-Permitted · Pooled Substrate', context_window: 983040 }),
+  'Egress-Permitted · Pooled Substrate'
 );
 assert.strictEqual(
-  SM.formatModelLabel({ model_id: 'tandem', display_name: 'Tandem · Pooled Runner + Synthesis', context_window: 983040 }),
-  'Tandem · Pooled Runner + Synthesis'
+  SM.formatModelLabel({ model_id: 'ep-moirai-s', display_name: 'Moirai Small R3', context_window: 65536 }),
+  'Moirai Small R3 (64k)'
 );
 assert.strictEqual(
-  SM.formatModelLabel({ model_id: 'arbiter', display_name: 'Arbiter · Cross-Family Verification', context_window: 983040 }),
-  'Arbiter · Cross-Family Verification'
+  SM.formatModelLabel('local-only'),
+  'Local-Only · Zero-Egress Substrate'
 );
 assert.strictEqual(
-  SM.formatModelLabel('runner'),
-  'Runner · Fast Sticky Execution'
+  SM.formatModelLabel('ep-moirai-s'),
+  'ep-moirai-s'
 );
 assert(
   !SM.formatModelLabel({ model_id: 'accounts/fireworks/models/deepseek-v4p1-flash-1214' }).includes('accounts/fireworks/'),
@@ -916,11 +973,11 @@ assert(
 );
 
 // F. SETTING_APPLY_ERR reverts state fields when supplied.
-let st = SM.createInitialState({ view: 'session', wid: '1', modelId: 'runner', reasoning: 'auto' });
-st = SM.reduce(st, { type: 'SETTING_APPLY_OK', setting: 'model', value: 'tandem', notice: 'Saved profile: Tandem' });
-assert.strictEqual(st.modelId, 'tandem');
-st = SM.reduce(st, { type: 'SETTING_APPLY_ERR', message: 'Profile unavailable', modelId: 'runner' });
-assert.strictEqual(st.modelId, 'runner');
+let st = SM.createInitialState({ view: 'session', wid: '1', modelId: 'local-only', reasoning: 'auto' });
+st = SM.reduce(st, { type: 'SETTING_APPLY_OK', setting: 'model', value: 'egress-permitted', notice: 'Saved profile: Egress-Permitted' });
+assert.strictEqual(st.modelId, 'egress-permitted');
+st = SM.reduce(st, { type: 'SETTING_APPLY_ERR', message: 'Profile unavailable', modelId: 'local-only' });
+assert.strictEqual(st.modelId, 'local-only');
 assert.strictEqual(st.settingNotice, 'Profile unavailable');
 assert.strictEqual(st.error, 'Profile unavailable');
 
@@ -1113,11 +1170,11 @@ class FakeEventSource {
 
 const fetchedUrls = [];
 let modelsResponse = {
-  active_model_id: 'runner',
+  active_model_id: 'local-only',
   models: [
-    { model_id: 'runner', display_name: 'Runner · Fast Sticky Execution', context_window: 983040 },
-    { model_id: 'tandem', display_name: 'Tandem · Pooled Runner + Synthesis', context_window: 983040 },
-    { model_id: 'arbiter', display_name: 'Arbiter · Cross-Family Verification', context_window: 983040 }
+    { model_id: 'local-only', display_name: 'Local-Only · Zero-Egress Substrate', context_window: 983040 },
+    { model_id: 'egress-permitted', display_name: 'Egress-Permitted · Pooled Substrate', context_window: 983040 },
+    { model_id: 'ep-moirai-s', display_name: 'Moirai Small R3', context_window: 65536 }
   ]
 };
 
@@ -1150,7 +1207,7 @@ const sandbox = {
       return Promise.resolve({ ok: true, json: () => Promise.resolve(modelsResponse) });
     }
     if (url === '/api/v1/sessions') {
-      return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [{ work_item_id: '1', name: 'default', active: true, model_id: 'runner', turn_status: 'idle' }] }) });
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [{ work_item_id: '1', name: 'default', active: true, model_id: 'local-only', turn_status: 'idle' }] }) });
     }
     return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true }) });
   },
@@ -1232,26 +1289,26 @@ const afterFetches = fetchedUrls.slice(beforeFetchLen);
 assert(afterFetches.includes('/api/v1/models'), 'rejected control_applied must reload /api/v1/models');
 assert(afterFetches.includes('/api/v1/sessions'), 'rejected control_applied must reload /api/v1/sessions');
 
-// 6. Wait for initial + reload fetch promises, verify profile options (Runner/Tandem/Arbiter) and Trace route receipt.
+// 6. Wait for initial + reload fetch promises, verify custody/opaque endpoint options and Trace route receipt.
 const traceRouteList = new MiniNode('div');
 traceRouteList.setAttribute('data-trace-route-list', '1');
 docRoot.appendChild(traceRouteList);
 emitSurface(7, {
   type: 'evidence_published',
   turn_id: 10,
-  title: 'profile · tandem',
-  summary: 'plan=glm-5p3-flash(low, 210 tok) · runner=deepseek-v4p1-flash-1214 · kv_hit=96%',
+  title: 'profile · ep-moirai-s',
+  summary: 'endpoint=ep-moirai-s · custody=local-only · kv_hit=96%',
   admission: 'checked'
 });
 assert(
-  traceRouteList.textContent.includes('profile · tandem') && traceRouteList.textContent.includes('kv_hit=96%'),
-  'Trace route attribution container must render profile · tandem receipt: ' + traceRouteList.textContent
+  traceRouteList.textContent.includes('profile · ep-moirai-s') && traceRouteList.textContent.includes('kv_hit=96%'),
+  'Trace route attribution container must render profile · ep-moirai-s receipt: ' + traceRouteList.textContent
 );
 setImmediate(() => {
-  assert.strictEqual(modelSel.children.length, 3, 'profile selector must list Runner, Tandem, Arbiter');
-  assert.strictEqual(modelSel.children[0].textContent, 'Runner · Fast Sticky Execution');
-  assert.strictEqual(modelSel.children[1].textContent, 'Tandem · Pooled Runner + Synthesis');
-  assert.strictEqual(modelSel.children[2].textContent, 'Arbiter · Cross-Family Verification');
+  assert.strictEqual(modelSel.children.length, 3, 'profile selector must list custody modes and dynamic endpoint');
+  assert.strictEqual(modelSel.children[0].textContent, 'Local-Only · Zero-Egress Substrate');
+  assert.strictEqual(modelSel.children[1].textContent, 'Egress-Permitted · Pooled Substrate');
+  assert.strictEqual(modelSel.children[2].textContent, 'Moirai Small R3 (64k)');
 });
 "#;
 
