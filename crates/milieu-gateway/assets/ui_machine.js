@@ -53,7 +53,7 @@
       confirmedNobars: false,
       undoArmed: false,
       error: '',
-      modelId: String(cfg.modelId || 'runner'),
+      modelId: String(cfg.modelId || 'local-only'),
       reasoning: String(cfg.reasoning || 'auto'),
       posture: String(cfg.posture || 'ask-edits'),
       telemetry: {
@@ -557,42 +557,50 @@
   }
 
   var SYSTEM_PROFILES = {
-    sovereign: 'Sovereign · Local Zero-Egress Funnel',
-    runner: 'Runner · Fast Sticky Execution',
-    tandem: 'Tandem · Pooled Runner + Synthesis',
-    arbiter: 'Arbiter · Cross-Family Verification'
+    'local-only': 'Local-Only · Zero-Egress Substrate',
+    'egress-permitted': 'Egress-Permitted · Pooled Substrate',
+    sovereign: 'Sovereign · Local Zero-Egress Funnel'
   };
-
-  function normalizeProfileSlug(raw) {
-    var s = String(raw || '').trim().toLowerCase();
-    if (s === 'sovereign' || s === 'tandem' || s === 'arbiter' || s === 'runner') return s;
-    return 'runner';
-  }
 
   function stripModelPrefix(raw) {
     var s = String(raw || '').trim();
     if (!s) return '';
     s = s.replace(/^accounts\/fireworks\/(?:models|routers)\//i, '');
     s = s.replace(/^accounts\/[^/\s]+\/(?:models|routers)\//i, '');
+    if (s.indexOf('/') !== -1) {
+      var parts = s.split('/');
+      s = String(parts[parts.length - 1] || '').trim();
+    }
+    return s;
+  }
+
+  function normalizeProfileSlug(raw) {
+    var s = stripModelPrefix(raw);
+    if (!s || !/^[A-Za-z0-9._:-]+$/.test(s)) return 'local-only';
+    var lower = s.toLowerCase();
+    if (lower === 'local-only' || lower === 'egress-permitted' || lower === 'sovereign') {
+      return lower;
+    }
     return s;
   }
 
   function formatModelLabel(m) {
-    if (!m) return SYSTEM_PROFILES.runner;
+    if (!m) return SYSTEM_PROFILES['local-only'];
     if (typeof m === 'string') {
-      var key = m.trim().toLowerCase();
-      if (SYSTEM_PROFILES[key]) return SYSTEM_PROFILES[key];
-      return stripModelPrefix(m);
+      var slug = normalizeProfileSlug(m);
+      if (SYSTEM_PROFILES[slug]) return SYSTEM_PROFILES[slug];
+      return slug;
     }
-    var idKey = String(m.model_id || '').trim().toLowerCase();
-    if (SYSTEM_PROFILES[idKey]) {
+    var idSlug = m.model_id ? normalizeProfileSlug(m.model_id) : '';
+    if (idSlug && SYSTEM_PROFILES[idSlug]) {
       var cleanDisplay = String(m.display_name || '').trim();
       if (cleanDisplay && cleanDisplay.indexOf('accounts/') === -1) return cleanDisplay;
-      return SYSTEM_PROFILES[idKey];
+      return SYSTEM_PROFILES[idSlug];
     }
     var raw = String(m.display_name || m.model_id || '').trim();
     var label = stripModelPrefix(raw);
     if (!label && m.model_id) label = stripModelPrefix(m.model_id);
+    if (!label) return SYSTEM_PROFILES['local-only'];
     if (m.context_window) {
       label += ' (' + Math.round(Number(m.context_window) / 1024) + 'k)';
     }

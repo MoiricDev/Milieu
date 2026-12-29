@@ -24,7 +24,7 @@ struct RailRow<'a> {
     status: &'a str,
     ts_ms: u64,
     turn_count: Option<u32>,
-    profile: &'static str,
+    profile: &'a str,
     bucket: &'static str,
     is_active: bool,
 }
@@ -279,7 +279,7 @@ pub(crate) fn handle_list_sessions(
                 |c| c,
             );
             let title = display_title_for(name, id, sum.and_then(|s| s.title.as_deref()), cat);
-            let prof = crate::web_settings::normalize_profile_slug(model_raw);
+            let prof = crate::web_settings::normalize_profile_slug(model_raw).to_owned();
             obj.insert("display_title".to_owned(), serde_json::Value::String(title));
             obj.insert(
                 "category".to_owned(),
@@ -291,10 +291,7 @@ pub(crate) fn handle_list_sessions(
                     serde_json::Value::Number(serde_json::Number::from(tc)),
                 );
             }
-            obj.insert(
-                "profile".to_owned(),
-                serde_json::Value::String(prof.to_owned()),
-            );
+            obj.insert("profile".to_owned(), serde_json::Value::String(prof));
         }
     }
     let body = match serde_json::to_vec(&doc) {

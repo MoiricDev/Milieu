@@ -62,18 +62,28 @@ pub struct EvidenceItemView {
     pub exit_label: Option<String>,
 }
 
-/// Normalizes a daemon profile/model slug to a canonical System Profile (`sovereign`, `runner`, `tandem`, `arbiter`).
+#[inline]
+fn is_safe_endpoint_slug_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':')
+}
+
+/// Normalizes a daemon custody or opaque endpoint slug (`local-only`, `egress-permitted`,
+/// `sovereign`, or trimmed opaque slug) while stripping `accounts/.../` vendor prefixes and
+/// failing closed to `"local-only"` on empty or unsafe strings.
 #[must_use]
-pub(crate) fn normalize_profile_slug(raw: &str) -> &'static str {
-    let t = raw.trim();
-    if t.eq_ignore_ascii_case("sovereign") {
+pub(crate) fn normalize_profile_slug(raw: &str) -> &str {
+    let tail = raw.trim().rsplit('/').next().unwrap_or("").trim();
+    if tail.is_empty()
+        || !tail.bytes().all(is_safe_endpoint_slug_byte)
+        || tail.eq_ignore_ascii_case("local-only")
+    {
+        "local-only"
+    } else if tail.eq_ignore_ascii_case("egress-permitted") {
+        "egress-permitted"
+    } else if tail.eq_ignore_ascii_case("sovereign") {
         "sovereign"
-    } else if t.eq_ignore_ascii_case("tandem") {
-        "tandem"
-    } else if t.eq_ignore_ascii_case("arbiter") {
-        "arbiter"
     } else {
-        "runner"
+        tail
     }
 }
 
@@ -175,7 +185,7 @@ impl MilieuApp {
                 active_view: ActiveView::Chat,
                 active_turn_id: None,
                 is_provisional: false,
-                profile_label: String::from("runner"),
+                profile_label: String::from("local-only"),
                 cost_label: String::from("—"),
                 status_notice: None,
                 archived_blocks: Vec::new(),
