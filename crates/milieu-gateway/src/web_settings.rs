@@ -6,25 +6,33 @@ use crate::web_meta::SessionRenderMeta;
 const REASONING_OPTS: &[&str] = &["auto", "none", "low", "medium", "high", "xhigh", "max"];
 const POSTURE_OPTS: &[&str] = &["ask-edits", "read-only", "auto-workspace", "no-bars"];
 
-pub(crate) fn normalize_profile_slug(raw: &str) -> &'static str {
-    let t = raw.trim();
-    if t.eq_ignore_ascii_case("sovereign") {
+#[inline]
+fn is_safe_endpoint_slug_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':')
+}
+
+pub(crate) fn normalize_profile_slug(raw: &str) -> &str {
+    let tail = raw.trim().rsplit('/').next().unwrap_or("").trim();
+    if tail.is_empty()
+        || !tail.bytes().all(is_safe_endpoint_slug_byte)
+        || tail.eq_ignore_ascii_case("local-only")
+    {
+        "local-only"
+    } else if tail.eq_ignore_ascii_case("egress-permitted") {
+        "egress-permitted"
+    } else if tail.eq_ignore_ascii_case("sovereign") {
         "sovereign"
-    } else if t.eq_ignore_ascii_case("tandem") {
-        "tandem"
-    } else if t.eq_ignore_ascii_case("arbiter") {
-        "arbiter"
     } else {
-        "runner"
+        tail
     }
 }
 
-pub(crate) fn profile_display_label(slug: &str) -> &'static str {
+pub(crate) fn profile_display_label(slug: &str) -> &str {
     match normalize_profile_slug(slug) {
+        "local-only" => "Local-Only · Zero-Egress Substrate",
+        "egress-permitted" => "Egress-Permitted · Pooled Substrate",
         "sovereign" => "Sovereign · Local Zero-Egress Funnel",
-        "tandem" => "Tandem · Pooled Runner + Synthesis",
-        "arbiter" => "Arbiter · Cross-Family Verification",
-        _ => "Runner · Fast Sticky Execution",
+        other => other,
     }
 }
 
