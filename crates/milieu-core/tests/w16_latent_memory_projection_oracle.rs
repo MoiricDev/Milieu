@@ -28,12 +28,15 @@ fn projects_latent_memory_event_from_json_envelope_with_strict_validation() {
             engram_hit_bps: 8_750,
             conformal_wealth_q16: 131_072,
             ville_alarm: true,
+            loop_kl_shift_q16: None,
+            council_jsd_q16: None,
         }
     );
 
     // Non-latent_memory JSON returns Ok(None) from parser.
-    let other_doc = Json::parse_strict(r#"{"seq":1,"work_item_id":"1","type":"turn_started","turn_id":1}"#)
-        .expect("valid json");
+    let other_doc =
+        Json::parse_strict(r#"{"seq":1,"work_item_id":"1","type":"turn_started","turn_id":1}"#)
+            .expect("valid json");
     assert_eq!(
         parse_latent_memory_json(&other_doc).expect("non-latent returns none"),
         None
