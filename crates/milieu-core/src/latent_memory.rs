@@ -24,6 +24,8 @@ pub struct LatentMemorySnapshot {
     pub engram_hit_bps: u16,
     pub conformal_wealth_q16: u64,
     pub ville_alarm: bool,
+    pub loop_kl_shift_q16: Option<u32>,
+    pub council_jsd_q16: Option<u32>,
 }
 
 fn err(msg: impl Into<String>) -> ProjectionError {
@@ -61,11 +63,24 @@ fn req_bool(doc: &Json, key: &str) -> Result<bool, ProjectionError> {
         .ok_or_else(|| err(format!("latent_memory field `{key}` must be a boolean")))
 }
 
+fn opt_u32(doc: &Json, key: &str) -> Result<Option<u32>, ProjectionError> {
+    match doc.field(key) {
+        None | Some(Json::Null) => Ok(None),
+        Some(Json::Uint(n)) => u32::try_from(*n)
+            .map(Some)
+            .map_err(|_| err(format!("latent_memory field `{key}` overflows u32"))),
+        Some(_) => Err(err(format!(
+            "latent_memory field `{key}` must be a non-negative u32 integer or null"
+        ))),
+    }
+}
+
 fn req_u128_str(doc: &Json, key: &str) -> Result<u128, ProjectionError> {
-    let raw = doc
-        .field(key)
-        .and_then(Json::as_str)
-        .ok_or_else(|| err(format!("latent_memory field `{key}` must be a decimal string")))?;
+    let raw = doc.field(key).and_then(Json::as_str).ok_or_else(|| {
+        err(format!(
+            "latent_memory field `{key}` must be a decimal string"
+        ))
+    })?;
     if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
         return Err(err(format!(
             "latent_memory field `{key}` must be a decimal u128 string"
@@ -108,6 +123,8 @@ pub fn parse_latent_memory_json(
     }
     let conformal_wealth_q16 = req_safe_u64(doc, "conformal_wealth_q16")?;
     let ville_alarm = req_bool(doc, "ville_alarm")?;
+    let loop_kl_shift_q16 = opt_u32(doc, "loop_kl_shift_q16")?;
+    let council_jsd_q16 = opt_u32(doc, "council_jsd_q16")?;
 
     Ok(Some(LatentMemorySnapshot {
         seq,
@@ -119,6 +136,8 @@ pub fn parse_latent_memory_json(
         engram_hit_bps,
         conformal_wealth_q16,
         ville_alarm,
+        loop_kl_shift_q16,
+        council_jsd_q16,
     }))
 }
 
@@ -160,4 +179,55 @@ pub fn format_bps_pct(bps: u16) -> String {
 pub fn format_q16_factor(q16: u64) -> String {
     let scaled_x100 = (u128::from(q16) * 100) / 65_536;
     format!("{}.{:02}x", scaled_x100 / 100, scaled_x100 % 100)
+}
+
+/// Formats a Q16.16 fixed-point shift/divergence diagnostic (`16384` -> `0.2500 (16384)`).
+#[must_use]
+pub fn format_q16_metric(q16: u32) -> String {
+    let scaled_x10000 = (u64::from(q16) * 10_000) / 65_536;
+    format!(
+        "{}.{:04} ({q16})",
+        scaled_x10000 / 10_000,
+        scaled_x10000 % 10_000
+    )
+}
+
+pub(crate) fn apply_latent_memory_inner(
+    proj: &mut crate::projection::StreamProjection,
+    snap: LatentMemorySnapshot,
+) -> Result<crate::projection_types::ProjectionStepOutcome, ProjectionError> {
+    if snap.seq == 0 {
+        return Err(err("latent_memory seq must be >= 1"));
+    }
+    if snap.seq <= proj.head_seq {
+        return Ok(
+            crate::projection_types::ProjectionStepOutcome::IgnoredDuplicate { seq: snap.seq },
+        );
+    }
+    if let Some(active_id) = proj.active_work_item_id {
+        if snap.work_item_id != active_id {
+            return Err(err(format!(
+                "latent_memory work_item_id {} does not match active work_item_id {}",
+                snap.work_item_id, active_id
+            )));
+        }
+    } else {
+        proj.active_work_item_id = Some(snap.work_item_id);
+    }
+    proj.head_seq = snap.seq;
+    proj.latent_memory = Some(snap);
+    Ok(crate::projection_types::ProjectionStepOutcome::LatentMemory(snap))
+}
+
+pub(crate) fn apply_raw_event_line_inner(
+    proj: &mut crate::projection::StreamProjection,
+    line: &str,
+) -> Result<crate::projection_types::ProjectionStepOutcome, ProjectionError> {
+    let doc = Json::parse_strict(line).map_err(|e| err(format!("invalid JSON event line: {e}")))?;
+    if let Some(snap) = parse_latent_memory_json(&doc)? {
+        return apply_latent_memory_inner(proj, snap);
+    }
+    let ev = hexcore_protocol::decode_event(line)
+        .map_err(|e| err(format!("protocol decode error: {e}")))?;
+    proj.apply_event(&ev)
 }
