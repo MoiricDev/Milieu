@@ -401,6 +401,42 @@
     }
   }
 
+  function formatMemBytes(n) {
+    if (typeof n !== 'number' || !isFinite(n) || n < 0) return '—';
+    var gib = 1073741824;
+    var mib = 1048576;
+    if (n >= gib && n % gib === 0) return String(Math.floor(n / gib)) + ' GiB';
+    if (n >= mib) return String(Math.floor(n / mib)) + ' MiB';
+    if (n >= 1024) return String(Math.floor(n / 1024)) + ' KiB';
+    return String(Math.floor(n)) + ' B';
+  }
+
+  function syncLatentMemoryDom(p) {
+    if (!p || typeof p !== 'object') return;
+    var bps = typeof p.engram_hit_bps === 'number' ? Math.max(0, Math.min(10000, Math.floor(p.engram_hit_bps))) : null;
+    var engramTxt = bps != null ? String(Math.floor(bps / 100)) + '.' + String(bps % 100).padStart(2, '0') + '%' : '—';
+    var q16 = typeof p.conformal_wealth_q16 === 'number' ? Math.max(0, Math.floor(p.conformal_wealth_q16)) : null;
+    var wealthTxt = q16 != null ? (Math.floor((q16 * 100) / 65536) / 100).toFixed(2) + 'x' : '—';
+    var alarm = Boolean(p.ville_alarm);
+    var map = {
+      gdn: formatMemBytes(p.gdn_state_bytes),
+      hola: typeof p.hola_active_slots === 'number' ? String(Math.floor(p.hola_active_slots)) : '—',
+      hlpt: formatMemBytes(p.hlpt_shared_kv_bytes),
+      dedup: typeof p.loop_dedup_pruned_tokens === 'number' ? String(Math.floor(p.loop_dedup_pruned_tokens)) : '—',
+      engram: engramTxt,
+      wealth: wealthTxt,
+      ville: alarm ? 'ALARM' : 'ok'
+    };
+    Object.keys(map).forEach(function (k) {
+      document.querySelectorAll('[data-mem-field="' + k + '"]').forEach(function (el) {
+        el.textContent = map[k];
+        if (k === 'ville') {
+          el.className = alarm ? 'badge badge-warn mono' : 'badge badge-ok mono';
+        }
+      });
+    });
+  }
+
   function syncStageViewDom() {
     if (!streamEl || !diffViewEl) return;
     var showDiff = state.stageView === 'diff' && state.view !== 'home';
@@ -1409,6 +1445,8 @@
       scheduleTracePipeline();
     } else if (kind === 'runtime_telemetry') {
       syncTelemetryDom();
+    } else if (kind === 'latent_memory') {
+      syncLatentMemoryDom(p);
     } else if (kind === 'turn_done' || kind === 'turn_stopped') {
       sealStreamingArticle();
       foldReadBursts();

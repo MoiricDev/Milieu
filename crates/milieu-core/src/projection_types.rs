@@ -8,6 +8,8 @@ use hexcore_protocol::{
     ApprovalPayload, ApprovalScope, SoftInterruptSource, TurnDoneStatus, TurnStopReason,
 };
 
+use crate::latent_memory::LatentMemorySnapshot;
+
 /// Active confirmation park state projected from `EventPayload::TurnParked` or `snapshot.parked`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParkedApprovalState {
@@ -62,6 +64,7 @@ pub enum ProjectionStepOutcome {
         client_id: Option<String>,
         note: String,
     },
+    LatentMemory(LatentMemorySnapshot),
 }
 
 /// Maps `approval.tool_name` to its valid session-approval scope (`None` disables `[a]` / `--session`).

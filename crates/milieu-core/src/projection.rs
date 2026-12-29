@@ -1,14 +1,17 @@
 //! Deterministic HexCore event stream projection state (`StreamProjection`).
 
 use alloc::collections::VecDeque;
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use hexcore_protocol::json::Json;
 use hexcore_protocol::{
     ApprovalPayload, ResponseResult, SequencedEvent, TurnLifecycleStatus, VisibleRecord,
-    confirm_prompt_digest_hex,
+    confirm_prompt_digest_hex, decode_event,
 };
 
+use crate::latent_memory::{LatentMemorySnapshot, parse_latent_memory_json};
 use crate::projection_apply::{apply_event_inner, apply_snapshot_inner};
 use crate::projection_types::format_uusd_cost_label;
 pub use crate::projection_types::{
@@ -49,6 +52,7 @@ pub struct StreamProjection {
     pub(crate) turn_cost_uusd: Option<u64>,
     pub(crate) visible_records: Vec<VisibleRecord>,
     pub(crate) committed_turns: Vec<CommittedTurnSummary>,
+    pub(crate) latent_memory: Option<LatentMemorySnapshot>,
 }
 
 impl Default for StreamProjection {
@@ -75,6 +79,7 @@ impl StreamProjection {
             turn_cost_uusd: None,
             visible_records: Vec::new(),
             committed_turns: Vec::new(),
+            latent_memory: None,
         }
     }
 
@@ -152,6 +157,11 @@ impl StreamProjection {
         &self.committed_turns
     }
 
+    #[must_use]
+    pub fn latent_memory(&self) -> Option<&LatentMemorySnapshot> {
+        self.latent_memory.as_ref()
+    }
+
     /// Returns `true` if `stream_epoch` changed or was previously unset (volatile state reset; caller must call `snapshot`).
     pub fn on_hello(&mut self, stream_epoch: &str, active_work_item_id: u128) -> bool {
         let changed = self.stream_epoch.as_deref() != Some(stream_epoch);
@@ -187,6 +197,69 @@ impl StreamProjection {
         apply_event_inner(self, ev)
     }
 
+    /// Applies one projected [`LatentMemorySnapshot`] idempotently with monotonic `seq` checks.
+    pub fn apply_latent_memory(
+        &mut self,
+        snap: LatentMemorySnapshot,
+    ) -> Result<ProjectionStepOutcome, ProjectionError> {
+        if snap.seq == 0 {
+            return Err(ProjectionError {
+                detail: String::from("latent_memory seq must be >= 1"),
+            });
+        }
+        if snap.seq <= self.head_seq {
+            return Ok(ProjectionStepOutcome::IgnoredDuplicate { seq: snap.seq });
+        }
+        if let Some(active_id) = self.active_work_item_id {
+            if snap.work_item_id != active_id {
+                return Err(ProjectionError {
+                    detail: format!(
+                        "latent_memory work_item_id {} does not match active work_item_id {}",
+                        snap.work_item_id, active_id
+                    ),
+                });
+            }
+        } else {
+            self.active_work_item_id = Some(snap.work_item_id);
+        }
+        self.head_seq = snap.seq;
+        self.latent_memory = Some(snap);
+        Ok(ProjectionStepOutcome::LatentMemory(snap))
+    }
+
+    /// Projects a raw `hexcore_protocol::json::Json` `"latent_memory"` envelope directly.
+    /// Returns `Err` if the envelope is not a valid `"latent_memory"` object.
+    pub fn apply_raw_event_json(
+        &mut self,
+        doc: &Json,
+    ) -> Result<ProjectionStepOutcome, ProjectionError> {
+        match parse_latent_memory_json(doc)? {
+            Some(snap) => self.apply_latent_memory(snap),
+            None => Err(ProjectionError {
+                detail: String::from("expected latent_memory JSON event envelope"),
+            }),
+        }
+    }
+
+    /// Projects a raw JSON event line: handles `"latent_memory"` directly via `Json` without
+    /// requiring a protocol crate bump, and falls back to `hexcore_protocol::decode_event` for
+    /// all standard v1 sequenced events.
+    pub fn apply_raw_event_line(
+        &mut self,
+        line: &str,
+    ) -> Result<ProjectionStepOutcome, ProjectionError> {
+        let doc = Json::parse_strict(line).map_err(|e| ProjectionError {
+            detail: format!("invalid JSON event line: {e}"),
+        })?;
+        if let Some(snap) = parse_latent_memory_json(&doc)? {
+            return self.apply_latent_memory(snap);
+        }
+        let ev = decode_event(line).map_err(|e| ProjectionError {
+            detail: format!("protocol decode error: {e}"),
+        })?;
+        self.apply_event(&ev)
+    }
+
     /// Clears the active parked confirmation state after local/remote resolution.
     pub fn clear_park(&mut self) {
         self.parked = None;
@@ -207,6 +280,7 @@ impl StreamProjection {
         self.turn_cost_uusd = None;
         self.visible_records.clear();
         self.committed_turns.clear();
+        self.latent_memory = None;
     }
 
     pub(crate) fn ensure_turn_active(&mut self, turn_id: u64) {

@@ -39,6 +39,7 @@ pub(crate) fn apply_snapshot_inner(
     proj.committed_turns.clear();
     proj.turn_cost_uusd = None;
     proj.delta_log.clear();
+    proj.latent_memory = None;
 
     if let Some(inf) = in_flight {
         proj.active_turn_id = Some(inf.turn_id);
@@ -223,6 +224,7 @@ pub(crate) fn apply_event_inner(
                 proj.turn_cost_uusd = None;
                 proj.visible_records.clear();
                 proj.committed_turns.clear();
+                proj.latent_memory = None;
             }
             Ok(ProjectionStepOutcome::Applied)
         }

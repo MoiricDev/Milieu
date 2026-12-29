@@ -64,11 +64,8 @@ impl StoreInner {
                 self.entries.remove(&oldest);
             }
             self.order.push_back(wid);
-            self.entries.insert(wid, CachedSessionMeta::default());
         }
-        self.entries
-            .get_mut(&wid)
-            .expect("inserted session meta entry")
+        self.entries.entry(wid).or_default()
     }
 }
 
