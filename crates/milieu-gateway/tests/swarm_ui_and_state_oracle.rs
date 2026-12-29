@@ -364,9 +364,12 @@ const assert = require('assert');
 const path = require('path');
 const SM = require(path.resolve(process.argv[1], 'assets/ui_machine.js'));
 
-// 1. Sovereign system profile preservation & normalization.
+// 1. Custody & sovereign profile preservation + dynamic opaque endpoint slug passthrough.
 assert.strictEqual(SM.normalizeProfileSlug('sovereign'), 'sovereign');
 assert.strictEqual(SM.normalizeProfileSlug('  SOVEREIGN '), 'sovereign');
+assert.strictEqual(SM.normalizeProfileSlug('  LOCAL-ONLY '), 'local-only');
+assert.strictEqual(SM.normalizeProfileSlug('  EGRESS-PERMITTED '), 'egress-permitted');
+assert.strictEqual(SM.normalizeProfileSlug('  ep-moirai-s '), 'ep-moirai-s');
 assert.strictEqual(SM.formatModelLabel('sovereign'), 'Sovereign · Local Zero-Egress Funnel');
 assert.strictEqual(
   SM.formatModelLabel({ model_id: 'sovereign', display_name: '' }),
