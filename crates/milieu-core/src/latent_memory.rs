@@ -1,18 +1,18 @@
-//! Pure `#![no_std]` direct `hexcore_protocol::json::Json` projection for `"latent_memory"`
-//! events (`W16-H5`) without requiring a `Cargo.toml` dependency bump.
+//! Pure `#![no_std]` projection and integer formatting for canonical
+//! `hexcore_protocol::EventPayload::LatentMemory` envelopes.
 
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 
-use hexcore_protocol::MAX_JSON_SAFE_INT;
-use hexcore_protocol::json::Json;
+use hexcore_protocol::json::{Json, WireJson};
+use hexcore_protocol::{EventPayload, SequencedEvent, decode_event, push_json_escaped};
 
 use crate::projection_types::ProjectionError;
 
 /// Maximum valid Engram cache hit rate in basis points (`10_000 = 100.00%`).
-pub const MAX_ENGRAM_HIT_BPS: u16 = 10_000;
+pub const MAX_ENGRAM_HIT_BPS: u16 = hexcore_protocol::MAX_ENGRAM_HIT_BPS;
 
-/// Integer-only latent memory telemetry projected from `"type":"latent_memory"` envelopes.
+/// Integer-only latent memory telemetry projected from `EventPayload::LatentMemory`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LatentMemorySnapshot {
     pub seq: u64,
@@ -32,67 +32,91 @@ fn err(msg: impl Into<String>) -> ProjectionError {
     ProjectionError { detail: msg.into() }
 }
 
-fn req_safe_u64(doc: &Json, key: &str) -> Result<u64, ProjectionError> {
-    let val = doc
-        .field(key)
-        .ok_or_else(|| err(format!("latent_memory missing required field `{key}`")))?;
-    match val {
-        Json::Uint(n) if *n <= MAX_JSON_SAFE_INT => Ok(*n),
-        Json::Uint(n) => Err(err(format!(
-            "latent_memory field `{key}` value {n} exceeds MAX_JSON_SAFE_INT"
-        ))),
-        _ => Err(err(format!(
-            "latent_memory field `{key}` must be a non-negative integer"
-        ))),
+impl LatentMemorySnapshot {
+    fn from_sequenced_event(ev: &SequencedEvent) -> Result<Option<Self>, ProjectionError> {
+        let EventPayload::LatentMemory {
+            gdn_state_bytes,
+            hola_active_slots,
+            hlpt_shared_kv_bytes,
+            loop_dedup_pruned_tokens,
+            engram_hit_bps,
+            conformal_wealth_q16,
+            ville_alarm,
+            loop_kl_shift_q16,
+            council_jsd_q16,
+        } = &ev.payload
+        else {
+            return Ok(None);
+        };
+        if ev.seq == 0 {
+            return Err(err("latent_memory seq must be >= 1"));
+        }
+        Ok(Some(Self {
+            seq: ev.seq,
+            work_item_id: ev.work_item_id,
+            gdn_state_bytes: *gdn_state_bytes,
+            hola_active_slots: *hola_active_slots,
+            hlpt_shared_kv_bytes: *hlpt_shared_kv_bytes,
+            loop_dedup_pruned_tokens: *loop_dedup_pruned_tokens,
+            engram_hit_bps: *engram_hit_bps,
+            conformal_wealth_q16: *conformal_wealth_q16,
+            ville_alarm: *ville_alarm,
+            loop_kl_shift_q16: *loop_kl_shift_q16,
+            council_jsd_q16: *council_jsd_q16,
+        }))
     }
 }
 
-fn req_u32(doc: &Json, key: &str) -> Result<u32, ProjectionError> {
-    let n = req_safe_u64(doc, key)?;
-    u32::try_from(n).map_err(|_| err(format!("latent_memory field `{key}` overflows u32")))
-}
-
-fn req_u16(doc: &Json, key: &str) -> Result<u16, ProjectionError> {
-    let n = req_safe_u64(doc, key)?;
-    u16::try_from(n).map_err(|_| err(format!("latent_memory field `{key}` overflows u16")))
-}
-
-fn req_bool(doc: &Json, key: &str) -> Result<bool, ProjectionError> {
-    doc.field(key)
-        .and_then(Json::as_bool)
-        .ok_or_else(|| err(format!("latent_memory field `{key}` must be a boolean")))
-}
-
-fn opt_u32(doc: &Json, key: &str) -> Result<Option<u32>, ProjectionError> {
-    match doc.field(key) {
-        None | Some(Json::Null) => Ok(None),
-        Some(Json::Uint(n)) => u32::try_from(*n)
-            .map(Some)
-            .map_err(|_| err(format!("latent_memory field `{key}` overflows u32"))),
-        Some(_) => Err(err(format!(
-            "latent_memory field `{key}` must be a non-negative u32 integer or null"
-        ))),
+fn encode_wire_json_into(out: &mut String, doc: &Json) -> Result<(), ProjectionError> {
+    match doc {
+        WireJson::Null => out.push_str("null"),
+        WireJson::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        WireJson::Uint(n) => out.push_str(&n.to_string()),
+        WireJson::Int(n) => out.push_str(&n.to_string()),
+        WireJson::Float(f) => {
+            if !f.is_finite() {
+                return Err(err("latent_memory contains non-finite float"));
+            }
+            let s = f.to_string();
+            out.push_str(&s);
+            if !s.contains('.') && !s.contains('e') && !s.contains('E') {
+                out.push_str(".0");
+            }
+        }
+        WireJson::Str(s) => {
+            out.push('"');
+            push_json_escaped(out, s);
+            out.push('"');
+        }
+        WireJson::Array(items) => {
+            out.push('[');
+            for (idx, item) in items.iter().enumerate() {
+                if idx > 0 {
+                    out.push(',');
+                }
+                encode_wire_json_into(out, item)?;
+            }
+            out.push(']');
+        }
+        WireJson::Object(map) => {
+            out.push('{');
+            for (idx, (k, v)) in map.iter().enumerate() {
+                if idx > 0 {
+                    out.push(',');
+                }
+                out.push('"');
+                push_json_escaped(out, k);
+                out.push_str("\":");
+                encode_wire_json_into(out, v)?;
+            }
+            out.push('}');
+        }
     }
+    Ok(())
 }
 
-fn req_u128_str(doc: &Json, key: &str) -> Result<u128, ProjectionError> {
-    let raw = doc.field(key).and_then(Json::as_str).ok_or_else(|| {
-        err(format!(
-            "latent_memory field `{key}` must be a decimal string"
-        ))
-    })?;
-    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(err(format!(
-            "latent_memory field `{key}` must be a decimal u128 string"
-        )));
-    }
-    raw.parse::<u128>()
-        .map_err(|_| err(format!("latent_memory field `{key}` u128 overflow")))
-}
-
-/// Parses a `"latent_memory"` event directly from a `hexcore_protocol::json::Json` envelope.
-/// Returns `Ok(None)` for non-`latent_memory` JSON objects, or `Err` on malformed fields.
-/// Complexity: `O(F)` in JSON object fields.
+/// Projects a `"latent_memory"` event from a `hexcore_protocol::json::Json` envelope
+/// via canonical `hexcore_protocol::decode_event` validation (`O(F)`).
 pub fn parse_latent_memory_json(
     doc: &Json,
 ) -> Result<Option<LatentMemorySnapshot>, ProjectionError> {
@@ -105,49 +129,30 @@ pub fn parse_latent_memory_json(
     if ty != "latent_memory" {
         return Ok(None);
     }
-
-    let seq = req_safe_u64(doc, "seq")?;
-    if seq == 0 {
-        return Err(err("latent_memory seq must be >= 1"));
-    }
-    let work_item_id = req_u128_str(doc, "work_item_id")?;
-    let gdn_state_bytes = req_safe_u64(doc, "gdn_state_bytes")?;
-    let hola_active_slots = req_u32(doc, "hola_active_slots")?;
-    let hlpt_shared_kv_bytes = req_safe_u64(doc, "hlpt_shared_kv_bytes")?;
-    let loop_dedup_pruned_tokens = req_safe_u64(doc, "loop_dedup_pruned_tokens")?;
-    let engram_hit_bps = req_u16(doc, "engram_hit_bps")?;
-    if engram_hit_bps > MAX_ENGRAM_HIT_BPS {
-        return Err(err(format!(
-            "latent_memory.engram_hit_bps must be <= {MAX_ENGRAM_HIT_BPS}, got {engram_hit_bps}"
-        )));
-    }
-    let conformal_wealth_q16 = req_safe_u64(doc, "conformal_wealth_q16")?;
-    let ville_alarm = req_bool(doc, "ville_alarm")?;
-    let loop_kl_shift_q16 = opt_u32(doc, "loop_kl_shift_q16")?;
-    let council_jsd_q16 = opt_u32(doc, "council_jsd_q16")?;
-
-    Ok(Some(LatentMemorySnapshot {
-        seq,
-        work_item_id,
-        gdn_state_bytes,
-        hola_active_slots,
-        hlpt_shared_kv_bytes,
-        loop_dedup_pruned_tokens,
-        engram_hit_bps,
-        conformal_wealth_q16,
-        ville_alarm,
-        loop_kl_shift_q16,
-        council_jsd_q16,
-    }))
+    let mut wire = String::with_capacity(256);
+    encode_wire_json_into(&mut wire, doc)?;
+    let ev = decode_event(&wire).map_err(|e| err(format!("latent_memory: {e}")))?;
+    LatentMemorySnapshot::from_sequenced_event(&ev)
 }
 
-/// Parses a single JSON line via strict RFC 8259 parsing and projects `"latent_memory"` if present.
-/// Complexity: `O(|line|)`.
+/// Parses a single JSON line via strict RFC 8259 parsing and projects `"latent_memory"`
+/// through canonical `hexcore_protocol::decode_event` (`O(|line|)`).
 pub fn parse_latent_memory_line(
     line: &str,
 ) -> Result<Option<LatentMemorySnapshot>, ProjectionError> {
-    let doc = Json::parse_strict(line).map_err(|e| err(format!("invalid JSON line: {e}")))?;
-    parse_latent_memory_json(&doc)
+    let doc =
+        Json::parse_strict(line).map_err(|e| err(format!("latent_memory invalid JSON: {e}")))?;
+    if doc.as_object().is_none() {
+        return Err(err("latent_memory envelope must be a JSON object"));
+    }
+    let Some(ty) = doc.field("type").and_then(Json::as_str) else {
+        return Ok(None);
+    };
+    if ty != "latent_memory" {
+        return Ok(None);
+    }
+    let ev = decode_event(line).map_err(|e| err(format!("latent_memory: {e}")))?;
+    LatentMemorySnapshot::from_sequenced_event(&ev)
 }
 
 /// Formats a byte count using integer binary units (`B`, `KiB`, `MiB`, `GiB`).
@@ -223,11 +228,7 @@ pub(crate) fn apply_raw_event_line_inner(
     proj: &mut crate::projection::StreamProjection,
     line: &str,
 ) -> Result<crate::projection_types::ProjectionStepOutcome, ProjectionError> {
-    let doc = Json::parse_strict(line).map_err(|e| err(format!("invalid JSON event line: {e}")))?;
-    if let Some(snap) = parse_latent_memory_json(&doc)? {
-        return apply_latent_memory_inner(proj, snap);
-    }
-    let ev = hexcore_protocol::decode_event(line)
-        .map_err(|e| err(format!("protocol decode error: {e}")))?;
+    let ev = decode_event(line)
+        .map_err(|e| err(format!("latent_memory / protocol decode error: {e}")))?;
     proj.apply_event(&ev)
 }

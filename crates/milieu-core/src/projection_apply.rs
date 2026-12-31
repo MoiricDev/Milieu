@@ -235,6 +235,33 @@ pub(crate) fn apply_event_inner(
             }
             Ok(ProjectionStepOutcome::Applied)
         }
+        EventPayload::LatentMemory {
+            gdn_state_bytes,
+            hola_active_slots,
+            hlpt_shared_kv_bytes,
+            loop_dedup_pruned_tokens,
+            engram_hit_bps,
+            conformal_wealth_q16,
+            ville_alarm,
+            loop_kl_shift_q16,
+            council_jsd_q16,
+        } => {
+            let snap = crate::latent_memory::LatentMemorySnapshot {
+                seq: ev.seq,
+                work_item_id: ev.work_item_id,
+                gdn_state_bytes: *gdn_state_bytes,
+                hola_active_slots: *hola_active_slots,
+                hlpt_shared_kv_bytes: *hlpt_shared_kv_bytes,
+                loop_dedup_pruned_tokens: *loop_dedup_pruned_tokens,
+                engram_hit_bps: *engram_hit_bps,
+                conformal_wealth_q16: *conformal_wealth_q16,
+                ville_alarm: *ville_alarm,
+                loop_kl_shift_q16: *loop_kl_shift_q16,
+                council_jsd_q16: *council_jsd_q16,
+            };
+            proj.latent_memory = Some(snap);
+            Ok(ProjectionStepOutcome::LatentMemory(snap))
+        }
         EventPayload::ToolProgress { .. }
         | EventPayload::ToolCallCard { .. }
         | EventPayload::WorkflowProgress { .. }
