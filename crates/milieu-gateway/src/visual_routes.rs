@@ -14,7 +14,8 @@ pub(crate) const MAX_VISUAL_BODY_BYTES: usize = 32 * 1024;
 pub(crate) fn is_known_api_path(path: &str) -> bool {
     matches!(
         path,
-        "/api/v1/snapshot"
+        "/.well-known/milieu.json"
+            | "/api/v1/snapshot"
             | "/api/v1/sessions"
             | "/api/v1/sessions/new"
             | "/api/v1/sessions/switch"

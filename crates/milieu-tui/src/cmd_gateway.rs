@@ -196,9 +196,9 @@ pub(crate) fn run_devices(args: &[String]) -> Result<(), String> {
         i += 1;
     }
 
-    let ctrl_sock = resolve_control_socket(control_socket)?;
     match action {
         "list" => {
+            let ctrl_sock = resolve_control_socket(control_socket)?;
             let devices = list_devices_via_control(&ctrl_sock).map_err(|e| e.to_string())?;
             if devices.is_empty() {
                 println!("No paired devices.");
@@ -214,6 +214,7 @@ pub(crate) fn run_devices(args: &[String]) -> Result<(), String> {
         }
         "revoke" => {
             let subj = subject.ok_or("`milieu devices revoke <subject>` requires <subject>")?;
+            let ctrl_sock = resolve_control_socket(control_socket)?;
             let revoked =
                 revoke_device_via_control(&ctrl_sock, &subj).map_err(|e| e.to_string())?;
             if revoked {

@@ -70,10 +70,10 @@ impl MilieuApp {
                 self.ui_state.is_provisional = true;
             }
             EventPayload::TextDelta { turn_id, delta } => {
-                self.append_text_delta(*turn_id, delta, true);
+                self.append_text_delta(*turn_id, delta);
             }
             EventPayload::ReasoningDelta { turn_id, delta } => {
-                self.append_reasoning_delta(*turn_id, delta, true);
+                self.append_reasoning_delta(*turn_id, delta);
             }
             EventPayload::Retract { .. } => {
                 self.apply_retract_from_projection();
@@ -202,147 +202,5 @@ impl MilieuApp {
         }
         self.set_status_notice(format!("Approval {code}: {detail}"));
         self.pending_commands.push(BridgeCommand::SyncSnapshot);
-    }
-
-    fn apply_retract_from_projection(&mut self) {
-        self.timeline.retain(|e| {
-            !matches!(
-                e,
-                TimelineEntry::Assistant {
-                    provisional: true,
-                    ..
-                } | TimelineEntry::Reasoning {
-                    provisional: true,
-                    ..
-                }
-            )
-        });
-        let mut tid = 0u64;
-        if let Some(active) = self.projection.active_turn_id() {
-            tid = active;
-        }
-        if !self.projection.provisional_reasoning().is_empty() {
-            let txt = self.projection.provisional_reasoning().to_owned();
-            self.append_reasoning_delta(tid, &txt, true);
-        }
-        if !self.projection.provisional_text().is_empty() {
-            let txt = self.projection.provisional_text().to_owned();
-            self.append_text_delta(tid, &txt, true);
-        }
-    }
-
-    pub(crate) fn append_reasoning_delta(&mut self, turn_id: u64, delta: &str, provisional: bool) {
-        if provisional {
-            self.ui_state.is_provisional = true;
-        }
-        if let Some(TimelineEntry::Reasoning {
-            turn_id: tid,
-            text,
-            provisional: prev,
-        }) = self.timeline.last_mut()
-            && *tid == turn_id
-            && *prev == provisional
-        {
-            text.push_str(delta);
-            return;
-        }
-        self.timeline.push(TimelineEntry::Reasoning {
-            turn_id,
-            text: String::from(delta),
-            provisional,
-        });
-    }
-
-    pub(crate) fn append_text_delta(&mut self, turn_id: u64, delta: &str, provisional: bool) {
-        if provisional {
-            self.ui_state.is_provisional = true;
-        }
-        if let Some(TimelineEntry::Assistant {
-            turn_id: tid,
-            text,
-            provisional: prev,
-        }) = self.timeline.last_mut()
-            && *tid == turn_id
-            && *prev == provisional
-        {
-            text.push_str(delta);
-            return;
-        }
-        self.timeline.push(TimelineEntry::Assistant {
-            turn_id,
-            text: String::from(delta),
-            provisional,
-        });
-    }
-
-    fn seal_provisional(&mut self) {
-        self.ui_state.is_provisional = false;
-        for entry in &mut self.timeline {
-            if let TimelineEntry::Reasoning { provisional, .. }
-            | TimelineEntry::Assistant { provisional, .. } = entry
-            {
-                *provisional = false;
-            }
-        }
-    }
-
-    pub(crate) fn push_compaction_from_snapshot(&mut self, content: &str) {
-        if self
-            .ui_state
-            .archived_blocks
-            .iter()
-            .any(|b| b.details == content)
-        {
-            return;
-        }
-        let summary = if let Some((first, rest)) = content.split_once('\n')
-            && !rest.trim().is_empty()
-            && !first.trim().is_empty()
-        {
-            first.trim().to_owned()
-        } else {
-            String::from("Compacted context summary")
-        };
-        self.push_archived_compaction(summary, content);
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn upsert_tool_call(
-        &mut self,
-        call_id: &str,
-        tool_name: &str,
-        args_preview: &str,
-        running: bool,
-        duration_ms: Option<u64>,
-        output_preview: &str,
-        truncated: Option<(String, u64)>,
-    ) {
-        if !call_id.is_empty()
-            && let Some(TimelineEntry::ToolCall {
-                running: pr,
-                duration_ms: pd,
-                output_preview: po,
-                truncated: pt,
-                ..
-            }) = self.timeline.iter_mut().rev().find(
-                |e| matches!(e, TimelineEntry::ToolCall { call_id: cid, .. } if cid == call_id),
-            )
-        {
-            *pr = running;
-            *pd = duration_ms;
-            *po = String::from(output_preview);
-            *pt = truncated;
-            return;
-        }
-        self.timeline.push(TimelineEntry::ToolCall {
-            call_id: String::from(call_id),
-            tool_name: String::from(tool_name),
-            args_preview: String::from(args_preview),
-            running,
-            duration_ms,
-            output_preview: String::from(output_preview),
-            truncated,
-            expanded: false,
-        });
     }
 }

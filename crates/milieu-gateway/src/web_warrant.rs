@@ -14,12 +14,23 @@ pub(crate) fn push_parked_card(html: &mut String, parked: &Json) {
     let reason = parked
         .field("reason_summary")
         .and_then(Json::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            parked
+                .field("confirm_prompt")
+                .and_then(Json::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
         .unwrap_or("Approval required");
     let ap = parked.field("approval");
     let tool = ap
         .and_then(|a| a.field("tool_name"))
         .and_then(Json::as_str)
-        .unwrap_or("");
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("tool");
     let digest = ap
         .and_then(|a| a.field("digest"))
         .and_then(Json::as_str)

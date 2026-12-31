@@ -49,13 +49,19 @@ impl BoundedJsonlReader {
         }
     }
 
-    /// Feeds a byte chunk and returns all complete UTF-8 lines terminated by `\n`.
-    pub fn push_chunk(&mut self, chunk: &[u8]) -> Result<Vec<String>, JsonlError> {
-        let mut lines = Vec::new();
+    /// Feeds a byte chunk and invokes `on_line` for each complete line (with trailing `\r` stripped).
+    pub(crate) fn push_chunk_with<F>(
+        &mut self,
+        chunk: &[u8],
+        mut on_line: F,
+    ) -> Result<(), JsonlError>
+    where
+        F: FnMut(&[u8]) -> Result<(), JsonlError>,
+    {
         let mut remaining = chunk;
 
         loop {
-            if let Some(nl_idx) = remaining.iter().position(|&b| b == b'\n') {
+            if let Some(nl_idx) = find_newline(remaining) {
                 let raw_len = self.buf.len().saturating_add(nl_idx);
                 if raw_len > self.max_line_bytes {
                     return Err(JsonlError::LineTooLong {
@@ -65,19 +71,14 @@ impl BoundedJsonlReader {
                 }
 
                 let segment = &remaining[..nl_idx];
-                let line_bytes = if self.buf.is_empty() {
-                    let trimmed = trim_trailing_cr(segment);
-                    let s = core::str::from_utf8(trimmed).map_err(|_| JsonlError::InvalidUtf8)?;
-                    String::from(s)
+                if self.buf.is_empty() {
+                    on_line(trim_trailing_cr(segment))?;
                 } else {
                     self.buf.extend_from_slice(segment);
                     let owned = core::mem::take(&mut self.buf);
-                    let trimmed = trim_trailing_cr(&owned);
-                    let s = core::str::from_utf8(trimmed).map_err(|_| JsonlError::InvalidUtf8)?;
-                    String::from(s)
-                };
+                    on_line(trim_trailing_cr(&owned))?;
+                }
 
-                lines.push(line_bytes);
                 remaining = &remaining[nl_idx + 1..];
                 if remaining.is_empty() {
                     break;
@@ -95,6 +96,17 @@ impl BoundedJsonlReader {
             }
         }
 
+        Ok(())
+    }
+
+    /// Feeds a byte chunk and returns all complete UTF-8 lines terminated by `\n`.
+    pub fn push_chunk(&mut self, chunk: &[u8]) -> Result<Vec<String>, JsonlError> {
+        let mut lines = Vec::new();
+        self.push_chunk_with(chunk, |trimmed| {
+            let s = core::str::from_utf8(trimmed).map_err(|_| JsonlError::InvalidUtf8)?;
+            lines.push(String::from(s));
+            Ok(())
+        })?;
         Ok(lines)
     }
 
@@ -109,6 +121,20 @@ impl BoundedJsonlReader {
         }
         Err(JsonlError::IncompleteLine)
     }
+}
+
+fn find_newline(bytes: &[u8]) -> Option<usize> {
+    if bytes.len() <= 64 {
+        let mut i = 0usize;
+        while i < bytes.len() {
+            if bytes[i] == b'\n' {
+                return Some(i);
+            }
+            i += 1;
+        }
+        return None;
+    }
+    bytes.iter().position(|&b| b == b'\n')
 }
 
 fn trim_trailing_cr(bytes: &[u8]) -> &[u8] {

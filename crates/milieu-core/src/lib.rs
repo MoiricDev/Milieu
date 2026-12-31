@@ -7,6 +7,10 @@
 extern crate alloc;
 
 pub mod jsonl;
+#[cfg(kani)]
+mod kani_projection_proofs;
+#[cfg(kani)]
+mod kani_proofs;
 pub mod latent_memory;
 pub mod projection;
 mod projection_apply;

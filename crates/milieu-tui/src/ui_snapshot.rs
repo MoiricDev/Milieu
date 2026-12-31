@@ -53,6 +53,7 @@ impl MilieuApp {
             self.scroll_from_bottom = 0;
         }
         self.timeline.clear();
+        self.stream_cache.borrow_mut().invalidate_all();
         self.ui_state.active_turn_id = proj.active_turn_id();
         self.ui_state.cost_label = proj.format_cost_label();
         self.ui_state.is_provisional = proj.is_provisional();
@@ -151,10 +152,10 @@ impl MilieuApp {
             active_tid = t;
         }
         if !proj.provisional_reasoning().is_empty() {
-            self.append_reasoning_delta(active_tid, proj.provisional_reasoning(), true);
+            self.append_reasoning_delta(active_tid, proj.provisional_reasoning());
         }
         if !proj.provisional_text().is_empty() {
-            self.append_text_delta(active_tid, proj.provisional_text(), true);
+            self.append_text_delta(active_tid, proj.provisional_text());
         }
         if let Some(parked) = proj.parked() {
             self.apply_parked_approval(parked);
@@ -202,7 +203,7 @@ impl MilieuApp {
 
     /// Expands or collapses the most recent tool call that carries a non-empty `output_preview`.
     pub fn toggle_latest_tool_output(&mut self) -> bool {
-        for entry in self.timeline.iter_mut().rev() {
+        for (idx, entry) in self.timeline.iter_mut().enumerate().rev() {
             if let TimelineEntry::ToolCall {
                 output_preview,
                 expanded,
@@ -211,6 +212,7 @@ impl MilieuApp {
                 && !output_preview.is_empty()
             {
                 *expanded = !*expanded;
+                self.stream_cache.borrow_mut().invalidate_from(idx);
                 return true;
             }
         }

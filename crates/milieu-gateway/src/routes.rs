@@ -23,6 +23,7 @@ use crate::telemetry::GatewayTelemetry;
 use crate::web::{lookup_static_asset, render_home_html};
 use crate::web_pair::render_pair_gate_html;
 use crate::web_sessions::{extract_session_summary, handle_list_sessions};
+use crate::well_known::handle_well_known;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn dispatch_request(
@@ -68,6 +69,7 @@ pub(crate) fn dispatch_request(
     }
 
     let (status_code, res) = match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/.well-known/milieu.json") => ("200", handle_well_known(stream, daemon)),
         ("GET", "/pair") => {
             telemetry.log_event("info", "pair_attempt", &[("method", "GET")]);
             ("pair", handle_pair(stream, req, policy, auth))
