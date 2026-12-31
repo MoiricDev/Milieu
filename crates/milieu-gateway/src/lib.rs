@@ -36,6 +36,7 @@ mod web_settings;
 mod web_title_clean;
 mod web_visual;
 mod web_warrant;
+mod well_known;
 
 #[cfg(test)]
 mod tests;

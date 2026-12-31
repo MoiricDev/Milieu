@@ -938,12 +938,26 @@ details.tool-row[open] > .tool-summary .tool-chev {
   padding: 8px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-hairline);
+  max-height: 45dvh;
   overflow-x: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.warrant-card .hx-hunk-deck {
+  max-height: 45dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .warrant-actions {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: var(--bg-panel);
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline);
 }
 
 .hx-hunk-deck {

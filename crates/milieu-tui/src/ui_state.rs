@@ -1,14 +1,14 @@
 //! Core `MilieuApp` UI state machine and direct typed `HexCoreBridge` handles.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
 use milieu_core::StreamProjection;
-use ratatui::Frame;
 
 use crate::approval::{ApprovalDecision, ApprovalOverlayState};
 use crate::bridge_driver::{BridgeCommand, InProcessBridgeHandle};
 use crate::runs::RunsViewState;
+use crate::stream_cache::StreamRenderCache;
 use crate::theme::{ThemeMode, TuiTheme};
 
 pub(crate) const STATUS_NOTICE_TTL: Duration = Duration::from_secs(3);
@@ -167,6 +167,7 @@ pub struct MilieuApp {
     pub(crate) last_approval_scroll: Option<(u64, u64, usize)>,
     pub(crate) scroll_from_bottom: usize,
     pub(crate) last_stream_dims: Cell<(u16, u16)>,
+    pub(crate) stream_cache: RefCell<StreamRenderCache>,
 }
 
 impl Default for MilieuApp {
@@ -218,6 +219,7 @@ impl MilieuApp {
             last_approval_scroll: None,
             scroll_from_bottom: 0,
             last_stream_dims: Cell::new((80, 20)),
+            stream_cache: RefCell::new(StreamRenderCache::new()),
         }
     }
 
@@ -313,10 +315,6 @@ impl MilieuApp {
     pub fn composer_cursor(&self) -> usize {
         self.composer_cursor
     }
-    #[must_use]
-    pub fn scroll_from_bottom(&self) -> usize {
-        self.scroll_from_bottom
-    }
 
     pub(crate) fn set_status_notice(&mut self, msg: impl Into<String>) {
         self.ui_state.status_notice = Some(msg.into());
@@ -341,9 +339,5 @@ impl MilieuApp {
 
     pub fn take_pending_approval_decision(&mut self) -> Option<ApprovalDecision> {
         self.pending_approval_decision.take()
-    }
-
-    pub fn draw(&self, frame: &mut Frame<'_>) {
-        crate::ui_render::draw_app(self, frame);
     }
 }

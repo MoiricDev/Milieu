@@ -48,12 +48,13 @@ pub(crate) fn handle_sse_stream(
     let mut stream_epoch = conn.stream_epoch.clone();
 
     let hdr = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-store\r\nX-Accel-Buffering: no\r\nContent-Security-Policy: {CSP_HEADER}\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: same-origin\r\nConnection: close\r\n\r\n: connected\n\n"
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-store\r\nX-Accel-Buffering: no\r\nContent-Security-Policy: {CSP_HEADER}\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: same-origin\r\nConnection: close\r\n\r\nretry: 1500\n: connected\n\n"
     );
     stream.write_all(hdr.as_bytes())?;
     stream.flush()?;
 
     let mut idle_ticks = 0u32;
+    let mut last_hb = Instant::now();
     while !shutdown.load(Ordering::Acquire) && !client_disconnected(stream) {
         let poll_start = Instant::now();
         let op = RequestOp::PollDeltas {
@@ -70,7 +71,13 @@ pub(crate) fn handle_sse_stream(
             ResponseBody::Ok(ResponseResult::PollDeltasEvents { events, head_seq }) => {
                 if events.is_empty() {
                     idle_ticks = idle_ticks.wrapping_add(1);
-                    if idle_ticks.is_multiple_of(50) {
+                    if idle_ticks.is_multiple_of(100) || last_hb.elapsed() >= Duration::from_secs(2)
+                    {
+                        let hb = format!("event: heartbeat\ndata: {{\"seq\":{cursor}}}\n\n");
+                        stream.write_all(hb.as_bytes())?;
+                        stream.flush()?;
+                        last_hb = Instant::now();
+                    } else if idle_ticks.is_multiple_of(50) {
                         stream.write_all(b": keepalive\n\n")?;
                         stream.flush()?;
                     }
@@ -79,6 +86,7 @@ pub(crate) fn handle_sse_stream(
                     }
                 } else {
                     idle_ticks = 0;
+                    last_hb = Instant::now();
                     cursor = cursor.max(head_seq);
                     for ev in &events {
                         cursor = cursor.max(ev.seq);

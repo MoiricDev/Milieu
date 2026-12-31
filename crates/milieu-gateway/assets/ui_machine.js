@@ -216,7 +216,7 @@
           telemetry: {
             tokens: p.total_tokens != null ? p.total_tokens : state.telemetry.tokens,
             kvPct: p.kv_total_pct != null ? p.kv_total_pct : state.telemetry.kvPct,
-            costUusd: p.turn_cost_uusd != null ? p.turn_cost_uusd : state.telemetry.costUusd
+            costUusd: p.turn_cost_uusd != null ? Number(p.turn_cost_uusd) : null
           }
         });
       }
@@ -444,12 +444,8 @@
 
   function isFenceClose(line, fence) {
     if (!fence) return false;
-    var t = String(line || '').trim();
-    if (t.length < fence.len) return false;
-    for (var k = 0; k < t.length; k += 1) {
-      if (t[k] !== fence.ch) return false;
-    }
-    return true;
+    var m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(String(line || ''));
+    return Boolean(m && m[1].charAt(0) === fence.ch && m[1].length >= fence.len);
   }
 
   function isTableSepLine(line) {
@@ -534,6 +530,160 @@
     return {
       committedBlocks: committed,
       tail: buf.join('\n')
+    };
+  }
+
+  function splitStreamingMarkdownIncremental(rawText, cursorOffset) {
+    var text = String(rawText || '');
+    var start = Number(cursorOffset || 0);
+    if (!start || start < 0 || Number.isNaN(start) || start > text.length) start = 0;
+    var slice = text.slice(start);
+    if (!slice) return { committedBlocks: [], nextOffset: start, tail: '' };
+
+    var committed = [];
+    var buf = [];
+    var bufStarts = [];
+    var inFence = null;
+    var inTable = false;
+    var safeEnd = 0;
+
+    function flushBuf(commitEnd) {
+      if (buf.length) {
+        committed.push(buf.join('\n'));
+        buf = [];
+        bufStarts = [];
+      }
+      inTable = false;
+      if (commitEnd > safeEnd) safeEnd = commitEnd;
+    }
+
+    var pos = 0;
+    while (pos < slice.length) {
+      var nlIdx = slice.indexOf('\n', pos);
+      if (nlIdx === -1) break;
+      var lineStart = pos;
+      var lineEnd = nlIdx > pos && slice.charCodeAt(nlIdx - 1) === 13 ? nlIdx - 1 : nlIdx;
+      var line = slice.slice(lineStart, lineEnd);
+      var nextPos = nlIdx + 1;
+      var trimmed = line.trim();
+
+      if (inFence) {
+        buf.push(line);
+        bufStarts.push(lineStart);
+        if (isFenceClose(line, inFence)) {
+          inFence = null;
+          flushBuf(nextPos);
+        }
+        pos = nextPos;
+        continue;
+      }
+      if (inTable) {
+        var tblFence = matchFenceOpen(line);
+        if (!trimmed) {
+          flushBuf(nextPos);
+          pos = nextPos;
+          continue;
+        }
+        if (tblFence || line.indexOf('|') === -1) {
+          flushBuf(lineStart);
+          if (tblFence) inFence = tblFence;
+          buf.push(line);
+          bufStarts.push(lineStart);
+          pos = nextPos;
+          continue;
+        }
+        buf.push(line);
+        bufStarts.push(lineStart);
+        pos = nextPos;
+        continue;
+      }
+      if (!trimmed) {
+        flushBuf(nextPos);
+        pos = nextPos;
+        continue;
+      }
+      var openFence = matchFenceOpen(line);
+      if (openFence) {
+        if (buf.length) flushBuf(lineStart);
+        inFence = openFence;
+        buf.push(line);
+        bufStarts.push(lineStart);
+        pos = nextPos;
+        continue;
+      }
+      if (buf.length >= 1 && buf[buf.length - 1].indexOf('|') !== -1 && isTableSepLine(line)) {
+        if (buf.length > 1) {
+          var headerLine = buf.pop();
+          var headerStart = bufStarts.pop();
+          flushBuf(headerStart);
+          buf.push(headerLine);
+          bufStarts.push(headerStart);
+        }
+        inTable = true;
+        buf.push(line);
+        bufStarts.push(lineStart);
+        pos = nextPos;
+        continue;
+      }
+      buf.push(line);
+      bufStarts.push(lineStart);
+      pos = nextPos;
+    }
+
+    if (pos < slice.length) {
+      var rem = slice.slice(pos);
+      if (rem.length > 0 && rem.charCodeAt(rem.length - 1) === 13) {
+        rem = rem.slice(0, rem.length - 1);
+      }
+      if (rem.length > 0) buf.push(rem);
+    }
+
+    return {
+      committedBlocks: committed,
+      nextOffset: start + safeEnd,
+      tail: buf.join('\n')
+    };
+  }
+
+  function pushModal(stack, id) {
+    var list = Array.isArray(stack) ? stack.slice() : [];
+    if (!id) return list;
+    var clean = String(id);
+    var idx = list.indexOf(clean);
+    if (idx !== -1) list.splice(idx, 1);
+    list.push(clean);
+    return list;
+  }
+
+  function popModal(stack, closedId) {
+    var list = Array.isArray(stack) ? stack.slice() : [];
+    if (!list.length) return { stack: list, restore: null };
+    if (closedId != null && list[list.length - 1] !== String(closedId)) {
+      return { stack: list, restore: null };
+    }
+    list.pop();
+    return {
+      stack: list,
+      restore: list.length ? list[list.length - 1] : null
+    };
+  }
+
+  function isSseStale(lastActivityMs, nowMs, thresholdMs) {
+    var limit = thresholdMs == null ? 10000 : Number(thresholdMs);
+    var last = Number(lastActivityMs || 0);
+    var now = Number(nowMs == null ? Date.now() : nowMs);
+    return (now - last) >= limit;
+  }
+
+  function nextSseBackoffMs(attempt, jitterMs) {
+    var n = Math.max(0, Math.floor(Number(attempt || 0)));
+    var base = Math.min(4000, 1000 * Math.pow(2, Math.min(n, 2)));
+    var jitter = jitterMs == null
+      ? Math.floor(Math.random() * 500)
+      : Math.max(0, Math.min(500, Math.floor(Number(jitterMs))));
+    return {
+      delayMs: base + jitter,
+      fallbackSnapshot: n >= 3
     };
   }
 
@@ -826,6 +976,11 @@
     isVisualFenceOpen: isVisualFenceOpen,
     isFenceClose: isFenceClose,
     splitStreamingMarkdownBlocks: splitStreamingMarkdownBlocks,
+    splitStreamingMarkdownIncremental: splitStreamingMarkdownIncremental,
+    pushModal: pushModal,
+    popModal: popModal,
+    isSseStale: isSseStale,
+    nextSseBackoffMs: nextSseBackoffMs,
     virtualCloseFence: virtualCloseFence,
     formatModelLabel: formatModelLabel,
     normalizeProfileSlug: normalizeProfileSlug,

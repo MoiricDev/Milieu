@@ -16,6 +16,7 @@ use crate::web_session_classify::{
 
 const MAX_CACHED_SESSIONS: usize = 64;
 const MAX_EVIDENCE_PER_SESSION: usize = 32;
+const MAX_SYNC_PROBES_PER_REQUEST: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct EvidenceItem {
@@ -173,9 +174,7 @@ impl SessionMetaStore {
                 let entry = guard.entry_mut(wid);
                 entry.tokens = Some(*total_tokens);
                 entry.kv_pct = Some(*kv_total_pct);
-                if let Some(cost) = turn_cost_uusd {
-                    entry.cost_uusd = Some(*cost);
-                }
+                entry.cost_uusd = *turn_cost_uusd;
             }
             EventPayload::ToolCallCard { tool_name, .. } => {
                 let entry = guard.entry_mut(wid);
@@ -317,7 +316,7 @@ pub(crate) fn probe_session_summaries(daemon: &DaemonHub, sessions: &[SessionInf
     for s in sessions
         .iter()
         .filter(|s| !daemon.meta().is_summary_probed(s.work_item_id))
-        .take(24)
+        .take(MAX_SYNC_PROBES_PER_REQUEST)
     {
         let summary = match daemon.send_primary(RequestOp::Snapshot {
             work_item_id: s.work_item_id,

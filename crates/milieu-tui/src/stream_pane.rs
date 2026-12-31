@@ -4,8 +4,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
-use unicode_width::UnicodeWidthChar;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::markdown::render_markdown;
 use crate::theme::TuiTheme;
@@ -14,63 +13,79 @@ use crate::workbench_panes::clip;
 
 pub(crate) fn stream_max_scroll(app: &MilieuApp) -> usize {
     let (w, h) = app.last_stream_dims.get();
-    let visual = build_visual_stream_lines(app, w.max(1));
-    visual.len().saturating_sub(usize::from(h.max(1)))
+    let width = w.max(1);
+    let mut cache = app.stream_cache.borrow_mut();
+    cache.sync(app, width);
+    let mut tail = Vec::new();
+    cache.render_tail(app, width, &mut tail);
+    let total = cache.total_sealed_rows() + tail.len();
+    total.saturating_sub(usize::from(h.max(1)))
 }
 
 pub(crate) fn render_stream_pane(frame: &mut Frame<'_>, app: &MilieuApp, area: Rect) {
     let t = &app.theme;
-    app.last_stream_dims
-        .set((area.width.max(1), area.height.max(1)));
-    let visual = build_visual_stream_lines(app, area.width.max(1));
+    let width = area.width.max(1);
+    app.last_stream_dims.set((width, area.height.max(1)));
+    let mut cache = app.stream_cache.borrow_mut();
+    cache.sync(app, width);
+    let mut tail = Vec::new();
+    cache.render_tail(app, width, &mut tail);
+    let total = cache.total_sealed_rows() + tail.len();
     let visible = usize::from(area.height);
-    let max_scroll = visual.len().saturating_sub(visible);
+    let max_scroll = total.saturating_sub(visible);
     let scroll = app.scroll_from_bottom.min(max_scroll);
     let offset = max_scroll.saturating_sub(scroll);
-    let slice: Vec<Line<'static>> = visual.into_iter().skip(offset).take(visible).collect();
-    frame.render_widget(Paragraph::new(slice).style(t.canvas()), area);
+    let slice = cache.collect_slice(offset, visible, &tail);
+    render_wrapped_lines(frame, area, &slice, t.canvas());
 }
 
-fn build_visual_stream_lines(app: &MilieuApp, area_width: u16) -> Vec<Line<'static>> {
-    let t = &app.theme;
-    let max_w = usize::from(area_width.max(1));
-    let md_width = area_width.saturating_sub(1).max(1);
-    let mut logical: Vec<Line<'static>> = Vec::new();
-    let total_arch = app.ui_state.archived_blocks.len();
-    for (idx, block) in app.ui_state.archived_blocks.iter().enumerate() {
-        let marker = if block.expanded { "▾" } else { "▸" };
-        let focus = total_arch > 1 && app.archived_focus == Some(idx);
-        logical.push(Line::from(vec![
-            Span::styled(
-                format!(" {marker} Archived #{}: ", block.id),
-                if focus {
-                    t.bold(t.accent_primary, t.bg_canvas)
+fn render_wrapped_lines(frame: &mut Frame<'_>, area: Rect, lines: &[Line<'_>], base: Style) {
+    let buf = frame.buffer_mut();
+    let buf_w = usize::from(buf.area.width);
+    let buf_x = usize::from(buf.area.x);
+    let left = usize::from(area.x.max(buf.area.x));
+    let right = usize::from(area.right().min(buf.area.right()));
+    let top = area.y.max(buf.area.y);
+    let bottom = area.bottom().min(buf.area.bottom());
+    for y in top..bottom {
+        let dy = usize::from(y - area.y);
+        let row_off = usize::from(y - buf.area.y) * buf_w;
+        let mut x = left;
+        if let Some(line) = lines.get(dy) {
+            let line_style = base.patch(line.style);
+            for span in &line.spans {
+                if x >= right {
+                    break;
+                }
+                let style = line_style.patch(span.style);
+                let text = span.content.as_ref();
+                if text.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
+                    let take = text.len().min(right - x);
+                    for &b in &text.as_bytes()[..take] {
+                        let cell = &mut buf.content[row_off + (x - buf_x)];
+                        cell.set_char(b as char);
+                        cell.set_style(style);
+                        x += 1;
+                    }
                 } else {
-                    t.muted(t.bg_canvas)
-                },
-            ),
-            Span::styled(block.summary.clone(), t.muted(t.bg_canvas)),
-        ]));
-        if block.expanded {
-            for dl in block.details.lines() {
-                logical.push(Line::from(Span::styled(
-                    format!("   {dl}"),
-                    t.fg(t.fg_primary, t.bg_canvas),
-                )));
+                    let (nx, _) = buf.set_stringn(x as u16, y, text, right - x, style);
+                    x = usize::from(nx);
+                }
             }
         }
+        for cell in &mut buf.content[row_off + (x - buf_x)..row_off + (right - buf_x)] {
+            cell.reset();
+            cell.set_style(base);
+        }
     }
-    for entry in &app.timeline {
-        render_entry(entry, md_width, t, &mut logical);
-    }
-    let mut visual = Vec::with_capacity(logical.len());
-    for line in logical {
-        wrap_line(line, max_w, &mut visual);
-    }
-    visual
 }
 
-fn render_entry(entry: &TimelineEntry, width: u16, t: &TuiTheme, out: &mut Vec<Line<'static>>) {
+pub(crate) fn render_entry(
+    entry: &TimelineEntry,
+    width: u16,
+    t: &TuiTheme,
+    out: &mut Vec<Line<'static>>,
+) {
     let bg = t.bg_canvas;
     match entry {
         TimelineEntry::User { text, steer } => {
@@ -150,7 +165,7 @@ fn render_entry(entry: &TimelineEntry, width: u16, t: &TuiTheme, out: &mut Vec<L
             };
             let target = clip(
                 args_preview,
-                usize::from(width).saturating_sub(tool_name.len() + 16),
+                usize::from(width).saturating_sub(UnicodeWidthStr::width(tool_name.as_str()) + 16),
             );
             out.push(Line::from(vec![
                 Span::styled(format!(" {glyph} "), t.fg(gcol, bg)),

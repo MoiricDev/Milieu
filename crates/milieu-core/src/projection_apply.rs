@@ -1,6 +1,5 @@
 //! Snapshot and sequenced-event application helpers for [`StreamProjection`].
 
-use alloc::format;
 use alloc::string::String;
 
 use hexcore_protocol::{
@@ -8,7 +7,18 @@ use hexcore_protocol::{
 };
 
 use crate::projection::{DeltaKind, MAX_COMMITTED_TURNS, StreamProjection, build_parked_state};
-use crate::projection_types::{CommittedTurnSummary, ProjectionError, ProjectionStepOutcome};
+use crate::projection_types::{
+    CommittedTurnSummary, ProjectionError, ProjectionStepOutcome, push_u128_ascii,
+};
+
+fn work_item_mismatch_detail(ev_id: u128, active_id: u128) -> String {
+    let mut detail = String::with_capacity(96);
+    detail.push_str("event work_item_id ");
+    push_u128_ascii(&mut detail, ev_id);
+    detail.push_str(" does not match active work_item_id ");
+    push_u128_ascii(&mut detail, active_id);
+    detail
+}
 
 pub(crate) fn apply_snapshot_inner(
     proj: &mut StreamProjection,
@@ -105,10 +115,7 @@ pub(crate) fn apply_event_inner(
         && !is_control
     {
         return Err(ProjectionError {
-            detail: format!(
-                "event work_item_id {} does not match active work_item_id {}",
-                ev.work_item_id, active_id
-            ),
+            detail: work_item_mismatch_detail(ev.work_item_id, active_id),
         });
     } else if proj.active_work_item_id.is_none() {
         proj.active_work_item_id = Some(ev.work_item_id);

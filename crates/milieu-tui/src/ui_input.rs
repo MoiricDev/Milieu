@@ -291,6 +291,8 @@ impl MilieuApp {
     }
 
     fn switch_to_work_item(&mut self, work_item_id: &str) {
+        self.timeline.clear();
+        self.stream_cache.borrow_mut().invalidate_all();
         self.ui_state.archived_blocks.clear();
         self.archived_focus = None;
         self.evidence_items.clear();
