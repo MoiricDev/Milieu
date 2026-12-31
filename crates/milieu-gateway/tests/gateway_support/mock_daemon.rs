@@ -93,23 +93,26 @@ pub(super) fn handle_client(
         } else {
             let mut st = state.lock().expect("lock state");
             match req.op {
-                RequestOp::Snapshot { work_item_id } => ResponseEnvelope {
-                    id: Some(req.id),
-                    body: ResponseBody::Ok(ResponseResult::Snapshot {
-                        snapshot_seq: st.events.last().map_or(0, |e| e.seq),
-                        stream_epoch: String::from(TEST_EPOCH),
-                        work_item_id,
-                        turn_status: if st.parked.is_some() {
-                            TurnLifecycleStatus::Parked
-                        } else {
-                            TurnLifecycleStatus::Idle
-                        },
-                        active_head: None,
-                        visible_records: Vec::new(),
-                        in_flight: None,
-                        parked: st.parked.clone(),
-                    }),
-                },
+                RequestOp::Snapshot { work_item_id } => {
+                    st.snapshot_count = st.snapshot_count.saturating_add(1);
+                    ResponseEnvelope {
+                        id: Some(req.id),
+                        body: ResponseBody::Ok(ResponseResult::Snapshot {
+                            snapshot_seq: st.events.last().map_or(0, |e| e.seq),
+                            stream_epoch: String::from(TEST_EPOCH),
+                            work_item_id,
+                            turn_status: if st.parked.is_some() {
+                                TurnLifecycleStatus::Parked
+                            } else {
+                                TurnLifecycleStatus::Idle
+                            },
+                            active_head: None,
+                            visible_records: Vec::new(),
+                            in_flight: None,
+                            parked: st.parked.clone(),
+                        }),
+                    }
+                }
                 RequestOp::ListSessions => ResponseEnvelope {
                     id: Some(req.id),
                     body: ResponseBody::Ok(ResponseResult::ListSessions {
