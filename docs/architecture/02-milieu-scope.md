@@ -13,7 +13,7 @@ Milieu is the **human–agent interface** for `HexCore`. `HexCore` runs as a hea
 | `milieu-visual` | `#![no_std]` + `alloc` pure-Rust conceptual HTML/CSS and ELK SVG renderer for `graph-ir` visuals (`<= 200` LOC/file). |
 | `milieu-bridge` | Layer 4 `smol` 2 UDS client speaking `hexcore-protocol` directly to `HexCore`, plus clean-room `milieu_bridge::vcr` cassette recording and replay. |
 | `milieu-tui` | First-party Ratatui multi-surface terminal workbench (`80×24` and `120×40`, `DESIGN.md` 10-token palette) and `milieu` CLI entrypoint. |
-| `milieu-gateway` | Loopback-only (`127.0.0.1`) HTTP/SSE gateway for the Desktop, Tablet, and Mobile Workbench PWA reached over Tailscale, using single-use `120 s` pairing tickets/codes (`/?code=` prefetch-safe QR) and `HttpOnly; SameSite=Lax; Max-Age=2592000` cookies. Connects directly to `HexCore` UDS without depending on `milieu-bridge`. |
+| `milieu-gateway` | Loopback-only (`127.0.0.1`) HTTP/SSE gateway for the Desktop, Tablet, and Mobile Workbench PWA reached locally or over the `Nomos` `wg-nomos` WireGuard mesh / HTTPS stage proxy (`services.nomos.sovereignSeam.milieu`), using single-use `120 s` pairing tickets/codes (`/?code=` prefetch-safe QR) and `HttpOnly; SameSite=Lax; Max-Age=2592000` cookies. Connects directly to `HexCore` UDS without depending on `milieu-bridge`. |
 | `xtask` | Zero-dependency Rust verification, trust-boundary, ratchet, and `ui-discipline` CLI. |
 
 The workspace stays at `<= 6` crates total (`milieu-core`, `milieu-visual`, `milieu-bridge`, `milieu-tui`, `milieu-gateway`, `xtask`). Both the former `tau-agent` TUI fork and the Tau JSON-lines bridge have been retired.
@@ -23,7 +23,7 @@ The workspace stays at `<= 6` crates total (`milieu-core`, `milieu-visual`, `mil
 Per owner decision (2026-12-20), Milieu has **no passkeys or WebAuthn gating**:
 
 - Local supervision relies on the same-UID Unix domain socket trust boundary (`0700` dir, `0600` socket, `SO_PEERCRED`), explicit `expected_seq`, SHA-256 `approved_digest` over exact tool arguments, and explicit approval `scope` (`once` | `session_writes` | `session_net`).
-- Remote Workbench access runs through the loopback-only `milieu-gateway` (`127.0.0.1`) behind Tailscale, authenticated via single-use `120 s` pairing tickets/codes (`HttpOnly; SameSite=Lax; Max-Age=2592000` cookies) with strict `Host`/`Origin` allowlists, `Sec-Fetch-Site` cross-site request forgery (CSRF) checks on `POST`, and zero WebAuthn or passkey routes.
+- Remote Workbench access runs through the loopback-only `milieu-gateway` (`127.0.0.1`) behind the `Nomos` `wg-nomos` WireGuard mesh or stage TLS reverse proxy, authenticated via single-use `120 s` pairing tickets/codes (`HttpOnly; SameSite=Lax; Max-Age=2592000` cookies) with strict `Host`/`Origin` allowlists, `Sec-Fetch-Site` cross-site request forgery (CSRF) checks on `POST`, and zero WebAuthn or passkey routes.
 
 Milieu may **ask** `HexCore` to act and submit `resolve_park` decisions naming exact `expected_seq`, `approved_digest`, and `scope`. `HexCore` alone evaluates policy, checks approvals, persists session state, and executes tools.
 
