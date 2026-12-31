@@ -90,8 +90,8 @@ fn host_origin_allowlists_csp_headers_and_zero_passkey_surface() {
     let state_dir = root.path().join("state");
 
     let mut cfg = base_cfg(root.path(), &d_sock, &ctrl_sock, &state_dir);
-    cfg.allow_hosts = vec![String::from("blade.tail1234.ts.net")];
-    cfg.public_origin = Some(String::from("https://blade.tail1234.ts.net"));
+    cfg.allow_hosts = vec![String::from("milieu.stage.mosoti.dev")];
+    cfg.public_origin = Some(String::from("https://milieu.stage.mosoti.dev"));
     let gw = spawn_gateway(cfg).expect("spawn gateway");
     let addr = gw.bound_addr();
 
@@ -121,10 +121,17 @@ fn host_origin_allowlists_csp_headers_and_zero_passkey_surface() {
     );
     assert_eq!(dup_host.status, 403);
 
-    // Configured tailnet Host accepted + strict CSP/security headers + zero passkey surface.
-    let root_resp = send_http(
+    // Retired Tailscale *.ts.net Host -> 403 Forbidden unless explicitly configured.
+    let retired_ts = send_http(
         addr,
         "GET / HTTP/1.1\r\nHost: blade.tail1234.ts.net\r\nConnection: close\r\n\r\n",
+    );
+    assert_eq!(retired_ts.status, 403);
+
+    // Configured Nomos stage Host accepted + strict CSP/security headers + zero passkey surface.
+    let root_resp = send_http(
+        addr,
+        "GET / HTTP/1.1\r\nHost: milieu.stage.mosoti.dev\r\nConnection: close\r\n\r\n",
     );
     assert_eq!(root_resp.status, 200);
     let csp = root_resp.header("Content-Security-Policy").expect("CSP");
@@ -185,11 +192,11 @@ fn host_origin_allowlists_csp_headers_and_zero_passkey_surface() {
     assert_eq!(unauth_snap.status, 401);
 
     // Pair over HTTPS public_origin -> Secure HttpOnly SameSite=Lax Max-Age=2592000 cookie; test CSRF Origin.
-    let pair = mint_pair_via_control(&ctrl_sock, Some("https://blade.tail1234.ts.net")).unwrap();
+    let pair = mint_pair_via_control(&ctrl_sock, Some("https://milieu.stage.mosoti.dev")).unwrap();
     let paired = send_http(
         addr,
         &format!(
-            "GET /pair?ticket={} HTTP/1.1\r\nHost: blade.tail1234.ts.net\r\nConnection: close\r\n\r\n",
+            "GET /pair?ticket={} HTTP/1.1\r\nHost: milieu.stage.mosoti.dev\r\nConnection: close\r\n\r\n",
             pair.ticket
         ),
     );
@@ -205,7 +212,7 @@ fn host_origin_allowlists_csp_headers_and_zero_passkey_surface() {
     let already_paired = send_http(
         addr,
         &format!(
-            "GET /pair?ticket=stale-old-ticket HTTP/1.1\r\nHost: blade.tail1234.ts.net\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"
+            "GET /pair?ticket=stale-old-ticket HTTP/1.1\r\nHost: milieu.stage.mosoti.dev\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"
         ),
     );
     assert_eq!(already_paired.status, 302);
@@ -213,12 +220,12 @@ fn host_origin_allowlists_csp_headers_and_zero_passkey_surface() {
 
     // Prefetch-safe GET /?code=ABCD-EFGH prefills pairing gate without consuming the code,
     // and rendered HTML contains zero inline `style=` attributes.
-    let p2 = mint_pair_via_control(&ctrl_sock, Some("https://blade.tail1234.ts.net")).unwrap();
+    let p2 = mint_pair_via_control(&ctrl_sock, Some("https://milieu.stage.mosoti.dev")).unwrap();
     assert!(p2.pair_url.contains("/?code="), "{}", p2.pair_url);
     let prefill = send_http(
         addr,
         &format!(
-            "GET /?code={} HTTP/1.1\r\nHost: blade.tail1234.ts.net\r\nAccept: text/html\r\nConnection: close\r\n\r\n",
+            "GET /?code={} HTTP/1.1\r\nHost: milieu.stage.mosoti.dev\r\nAccept: text/html\r\nConnection: close\r\n\r\n",
             p2.pair_code
         ),
     );
@@ -233,7 +240,7 @@ fn host_origin_allowlists_csp_headers_and_zero_passkey_surface() {
     let post_ok = send_http(
         addr,
         &format!(
-            "POST /pair HTTP/1.1\r\nHost: blade.tail1234.ts.net\r\nOrigin: https://blade.tail1234.ts.net\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{form_body}",
+            "POST /pair HTTP/1.1\r\nHost: milieu.stage.mosoti.dev\r\nOrigin: https://milieu.stage.mosoti.dev\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{form_body}",
             form_body.len()
         ),
     );
@@ -243,7 +250,7 @@ fn host_origin_allowlists_csp_headers_and_zero_passkey_surface() {
     let authed_html = send_http(
         addr,
         &format!(
-            "GET / HTTP/1.1\r\nHost: blade.tail1234.ts.net\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"
+            "GET / HTTP/1.1\r\nHost: milieu.stage.mosoti.dev\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"
         ),
     );
     assert_eq!(authed_html.status, 200);
@@ -263,7 +270,7 @@ fn host_origin_allowlists_csp_headers_and_zero_passkey_surface() {
     let null_origin = send_http(
         addr,
         &format!(
-            "POST /api/v1/submit HTTP/1.1\r\nHost: blade.tail1234.ts.net\r\nOrigin: null\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "POST /api/v1/submit HTTP/1.1\r\nHost: milieu.stage.mosoti.dev\r\nOrigin: null\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         ),
     );
@@ -272,7 +279,7 @@ fn host_origin_allowlists_csp_headers_and_zero_passkey_surface() {
     let ok_origin = send_http(
         addr,
         &format!(
-            "POST /api/v1/submit HTTP/1.1\r\nHost: blade.tail1234.ts.net\r\nOrigin: https://blade.tail1234.ts.net:443\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "POST /api/v1/submit HTTP/1.1\r\nHost: milieu.stage.mosoti.dev\r\nOrigin: https://milieu.stage.mosoti.dev:443\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         ),
     );

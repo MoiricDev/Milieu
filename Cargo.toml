@@ -30,9 +30,9 @@ unsafe_code = "deny"
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
 [workspace.dependencies]
-graph-ir = { git = "https://github.com/MoiricDev/HexCore.git", rev = "ad63db98081fca3fbb2e03bce97f618c2a73a6c6" }
+graph-ir = { git = "https://github.com/MoiricDev/HexCore.git", rev = "1e90bd466df4bd5ac12f766b13a04dfe1df5ffb1" }
 elkrs = "0.1.1"
-hexcore-protocol = { git = "https://github.com/MoiricDev/HexCore.git", rev = "ad63db98081fca3fbb2e03bce97f618c2a73a6c6" }
+hexcore-protocol = { git = "https://github.com/MoiricDev/HexCore.git", rev = "1e90bd466df4bd5ac12f766b13a04dfe1df5ffb1" }
 milieu-core = { path = "crates/milieu-core" }
 milieu-visual = { path = "crates/milieu-visual" }
 milieu-bridge = { path = "crates/milieu-bridge" }

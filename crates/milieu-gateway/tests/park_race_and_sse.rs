@@ -213,6 +213,7 @@ fn gateway_steer_forwards_client_id_and_surfaces_soft_interrupt_in_sse() {
     assert_eq!(steer_resp.status, 200, "{}", steer_resp.body_str());
 
     let mut reader = BufReader::new(sse);
+    let mut current_event = String::new();
     let mut data_line = None;
     let deadline = Instant::now() + Duration::from_secs(3);
     while Instant::now() < deadline {
@@ -220,7 +221,11 @@ fn gateway_steer_forwards_client_id_and_surfaces_soft_interrupt_in_sse() {
         if reader.read_line(&mut line).unwrap_or(0) == 0 {
             break;
         }
-        if let Some(payload) = line.strip_prefix("data: ") {
+        if let Some(ev_name) = line.strip_prefix("event: ") {
+            current_event = ev_name.trim().to_string();
+        } else if let Some(payload) = line.strip_prefix("data: ")
+            && current_event == "surface"
+        {
             data_line = Some(payload.trim().to_string());
             break;
         }

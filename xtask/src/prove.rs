@@ -170,12 +170,18 @@ fn run_verus(root: &Path, strict: bool) -> CheckResult {
     };
     let mut total = 0usize;
     for file in &files {
-        let out = match Command::new(&verus_bin)
-            .current_dir(root)
-            .arg("--crate-type=lib")
-            .arg(file)
-            .output()
-        {
+        let mut cmd = Command::new(&verus_bin);
+        cmd.current_dir(root).arg("--crate-type=lib").arg(file);
+        if let Ok(home) = env::var("HOME") {
+            let mut paths = vec![PathBuf::from(home).join(".cargo/bin")];
+            if let Some(cur_path) = env::var_os("PATH") {
+                paths.extend(env::split_paths(&cur_path));
+            }
+            if let Ok(joined) = env::join_paths(paths) {
+                cmd.env("PATH", joined);
+            }
+        }
+        let out = match cmd.output() {
             Ok(o) => o,
             Err(e) => {
                 return CheckResult::new(
