@@ -107,10 +107,10 @@ fn sse_emits_retry_heartbeat_and_resumes_via_last_event_id() {
         st.next_seq = 3;
     }
 
-    // Initial stream must emit `retry: 1500` and an idle `event: heartbeat`.
+    // Initial stream must emit `retry: 1500` and an immediate initial `event: heartbeat` on connect (< 1.2s).
     let mut stream = TcpStream::connect(addr).expect("connect SSE");
     stream
-        .set_read_timeout(Some(Duration::from_secs(7)))
+        .set_read_timeout(Some(Duration::from_millis(1200)))
         .expect("timeout");
     write!(
         stream,
@@ -122,7 +122,7 @@ fn sse_emits_retry_heartbeat_and_resumes_via_last_event_id() {
     let mut reader = BufReader::new(stream);
     let mut saw_retry = false;
     let mut saw_heartbeat = false;
-    let deadline = Instant::now() + Duration::from_secs(7);
+    let deadline = Instant::now() + Duration::from_millis(1200);
     let mut transcript = String::new();
     while Instant::now() < deadline && !(saw_retry && saw_heartbeat) {
         let mut line = String::new();
@@ -276,15 +276,28 @@ fn node_js_hostile_mobile_state_machine_and_app_invariants() {
 
     let assets_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
     let app_js = std::fs::read_to_string(assets_dir.join("app.js")).expect("read app.js");
+    let ui_machine_js =
+        std::fs::read_to_string(assets_dir.join("ui_machine.js")).expect("read ui_machine.js");
     assert!(
         !app_js.contains("window.location.reload("),
         "app.js must never call window.location.reload("
+    );
+    for forbidden_persona in ["'runner'", "'arbiter'", "'sidecar'", "'tie_breaker'"] {
+        assert!(
+            !app_js.contains(forbidden_persona),
+            "app.js leaked retired persona literal {forbidden_persona}"
+        );
+    }
+    assert!(
+        !ui_machine_js.to_ascii_lowercase().contains("fireworks"),
+        "ui_machine.js leaked vendor-specific prefix rule"
     );
     for needle in [
         "pagehide",
         "beforeunload",
         "visibilitychange",
         "LIVE_MD_MIN_MS = 48",
+        "25000",
     ] {
         assert!(app_js.contains(needle), "app.js missing `{needle}`");
     }
@@ -367,11 +380,15 @@ assert.equal(popped.restore, '#dlg-sessions');
 let outOfOrder = SM.popModal(stack, '#dlg-sessions');
 assert.equal(outOfOrder.stack[outOfOrder.stack.length - 1], '#dlg-palette');
 
-// 3. SSE stale detection and exponential backoff schedule.
+// 3. SSE stale detection (25s default matching 15s long-poll heartbeats) and exponential backoff schedule.
 assert.equal(typeof SM.isSseStale, 'function', 'missing isSseStale');
 assert.equal(typeof SM.nextSseBackoffMs, 'function', 'missing nextSseBackoffMs');
+assert.equal(SM.isSseStale(1000, 25999), false);
+assert.equal(SM.isSseStale(1000, 26000), true);
 assert.equal(SM.isSseStale(1000, 10999, 10000), false);
 assert.equal(SM.isSseStale(1000, 11000, 10000), true);
+assert.equal(SM.normalizeProfileSlug('accounts/vendor-x/models/clotho-edge-4b'), 'clotho-edge-4b');
+assert.equal(SM.normalizeProfileSlug('accounts/vendor-x/routers/lachesis-router'), 'lachesis-router');
 let b0 = SM.nextSseBackoffMs(0);
 let b1 = SM.nextSseBackoffMs(1);
 let b2 = SM.nextSseBackoffMs(2);

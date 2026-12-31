@@ -74,3 +74,48 @@ fn projects_loop_kl_shift_and_council_jsd_q16_with_strict_integer_validation() {
         );
     }
 }
+
+#[test]
+fn projects_canonical_hexcore_protocol_event_payload_latent_memory() {
+    use hexcore_protocol::{EventPayload, SequencedEvent, decode_event, encode_event};
+
+    let ev = SequencedEvent {
+        seq: 21,
+        work_item_id: 1,
+        payload: EventPayload::LatentMemory {
+            gdn_state_bytes: 8 * 1024 * 1024,
+            hola_active_slots: 3,
+            hlpt_shared_kv_bytes: 32 * 1024 * 1024,
+            loop_dedup_pruned_tokens: 96,
+            engram_hit_bps: 9_250,
+            conformal_wealth_q16: 196_608,
+            ville_alarm: false,
+            loop_kl_shift_q16: Some(16_384),
+            council_jsd_q16: Some(8_192),
+        },
+    };
+    let wire = encode_event(&ev);
+    let roundtripped = decode_event(&wire).expect("decode canonical EventPayload::LatentMemory");
+
+    let mut proj = StreamProjection::new();
+    proj.on_hello("0123456789abcdef0123456789abcdef", 1);
+    let outcome = proj
+        .apply_event(&roundtripped)
+        .expect("project canonical EventPayload::LatentMemory");
+    let expected = LatentMemorySnapshot {
+        seq: 21,
+        work_item_id: 1,
+        gdn_state_bytes: 8 * 1024 * 1024,
+        hola_active_slots: 3,
+        hlpt_shared_kv_bytes: 32 * 1024 * 1024,
+        loop_dedup_pruned_tokens: 96,
+        engram_hit_bps: 9_250,
+        conformal_wealth_q16: 196_608,
+        ville_alarm: false,
+        loop_kl_shift_q16: Some(16_384),
+        council_jsd_q16: Some(8_192),
+    };
+    assert_eq!(outcome, ProjectionStepOutcome::LatentMemory(expected));
+    assert_eq!(proj.head_seq(), 21);
+    assert_eq!(proj.latent_memory(), Some(&expected));
+}
