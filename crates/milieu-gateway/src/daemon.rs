@@ -22,9 +22,9 @@ pub(crate) fn next_request_id() -> u64 {
 }
 
 use hexcore_protocol::{
-    MAX_REQUEST_LINE_BYTES, MAX_RESPONSE_LINE_BYTES, PROTOCOL_MAJOR, PROTOCOL_MINOR,
-    RequestEnvelope, RequestOp, ResponseBody, ResponseEnvelope, ResponseResult, decode_response,
-    encode_request,
+    CAP_LATENT_MEMORY, CAP_SOFT_INTERRUPT, MAX_REQUEST_LINE_BYTES, MAX_RESPONSE_LINE_BYTES,
+    PROTOCOL_MAJOR, PROTOCOL_MINOR, RequestEnvelope, RequestOp, ResponseBody, ResponseEnvelope,
+    ResponseResult, decode_response, encode_request,
 };
 
 use crate::session_meta::SessionMetaStore;
@@ -71,7 +71,10 @@ impl DaemonConn {
             major: PROTOCOL_MAJOR,
             minor: PROTOCOL_MINOR,
             client_kind: String::from(client_kind),
-            caps: vec![String::from("soft_interrupt")],
+            caps: vec![
+                String::from(CAP_SOFT_INTERRUPT),
+                String::from(CAP_LATENT_MEMORY),
+            ],
         })?;
         match env.body {
             ResponseBody::Ok(ResponseResult::Hello {

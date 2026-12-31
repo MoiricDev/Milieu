@@ -122,17 +122,6 @@ fn add_tool(
     e.bytes = e.bytes.saturating_add(bytes);
 }
 
-fn lane_rank(lane: &str) -> u8 {
-    match lane {
-        "runner" => 0,
-        "synthesis" => 1,
-        "sidecar" => 2,
-        "arbiter" => 3,
-        "tie_breaker" => 4,
-        _ => 5,
-    }
-}
-
 fn add_lane(map: &mut BTreeMap<(String, String), PerfLane>, ln: &Json) {
     let (lane, model) = (j_str(ln, "lane"), j_str(ln, "model"));
     let e = map.entry((lane.clone(), model.clone())).or_default();
@@ -192,8 +181,9 @@ pub fn build_session_perf_from_events(
     if r.has_data {
         let mut lanes: Vec<PerfLane> = lane_map.into_values().collect();
         lanes.sort_by(|a, b| {
-            lane_rank(&a.lane)
-                .cmp(&lane_rank(&b.lane))
+            b.input
+                .cmp(&a.input)
+                .then_with(|| a.lane.cmp(&b.lane))
                 .then_with(|| a.model.cmp(&b.model))
         });
         r.lanes = lanes;

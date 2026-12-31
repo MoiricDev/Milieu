@@ -283,3 +283,49 @@ fn proof_projection_on_hello_epoch_change_resets_volatile() {
         );
     }
 }
+
+#[kani::proof]
+#[kani::unwind(4)]
+fn proof_projection_applies_canonical_latent_memory_monotonically() {
+    let seq: u64 = kani::any();
+    kani::assume(seq >= 1);
+    let bps: u16 = kani::any();
+    kani::assume(bps <= 10_000);
+    let wealth: u64 = kani::any();
+    let alarm: bool = kani::any();
+    let kl: Option<u32> = kani::any();
+    let jsd: Option<u32> = kani::any();
+
+    let mut proj = StreamProjection::new();
+    let payload = EventPayload::LatentMemory {
+        gdn_state_bytes: 1_024,
+        hola_active_slots: 2,
+        hlpt_shared_kv_bytes: 4_096,
+        loop_dedup_pruned_tokens: 16,
+        engram_hit_bps: bps,
+        conformal_wealth_q16: wealth,
+        ville_alarm: alarm,
+        loop_kl_shift_q16: kl,
+        council_jsd_q16: jsd,
+    };
+    let first = proj.apply_event(&ev(seq, payload.clone()));
+    assert!(first.is_ok(), "canonical latent_memory apply failed");
+    assert!(proj.head_seq() == seq, "head_seq mismatch");
+    let stored = proj.latent_memory();
+    assert!(stored.is_some(), "latent_memory missing after apply");
+    if let Some(snap) = stored {
+        assert!(
+            snap.engram_hit_bps == bps
+                && snap.conformal_wealth_q16 == wealth
+                && snap.ville_alarm == alarm
+                && snap.loop_kl_shift_q16 == kl
+                && snap.council_jsd_q16 == jsd,
+            "projected latent_memory field mismatch"
+        );
+    }
+    let dup = proj.apply_event(&ev(seq, payload));
+    assert!(
+        dup == Ok(ProjectionStepOutcome::IgnoredDuplicate { seq }),
+        "duplicate latent_memory seq not ignored"
+    );
+}

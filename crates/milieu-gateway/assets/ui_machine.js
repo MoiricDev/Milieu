@@ -669,7 +669,7 @@
   }
 
   function isSseStale(lastActivityMs, nowMs, thresholdMs) {
-    var limit = thresholdMs == null ? 10000 : Number(thresholdMs);
+    var limit = thresholdMs == null ? 25000 : Number(thresholdMs);
     var last = Number(lastActivityMs || 0);
     var now = Number(nowMs == null ? Date.now() : nowMs);
     return (now - last) >= limit;
@@ -715,7 +715,6 @@
   function stripModelPrefix(raw) {
     var s = String(raw || '').trim();
     if (!s) return '';
-    s = s.replace(/^accounts\/fireworks\/(?:models|routers)\//i, '');
     s = s.replace(/^accounts\/[^/\s]+\/(?:models|routers)\//i, '');
     if (s.indexOf('/') !== -1) {
       var parts = s.split('/');

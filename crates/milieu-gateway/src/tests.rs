@@ -112,8 +112,8 @@ fn gateway_pairing_security_limits_sse_and_park_end_to_end() {
 
     let mut cfg = GatewayConfig::new(d_sock, ctrl.clone(), state.clone());
     cfg.bind_addr = String::from("127.0.0.1:0");
-    cfg.allow_hosts = vec![String::from("blade.tail1.ts.net")];
-    cfg.public_origin = Some(String::from("https://blade.tail1.ts.net"));
+    cfg.allow_hosts = vec![String::from("milieu.stage.mosoti.dev")];
+    cfg.public_origin = Some(String::from("https://milieu.stage.mosoti.dev"));
     cfg.max_connections = 2;
     cfg.io_timeout = Duration::from_millis(120);
     let gw = spawn_gateway(cfg).unwrap();
@@ -141,11 +141,11 @@ fn gateway_pairing_security_limits_sse_and_park_end_to_end() {
     );
     assert!(ctrl.as_os_str().len() < MAX_SUN_PATH_BYTES);
 
-    let t = mint_pair_via_control(&ctrl, Some("https://blade.tail1.ts.net")).unwrap();
+    let t = mint_pair_via_control(&ctrl, Some("https://milieu.stage.mosoti.dev")).unwrap();
     let (st, hdrs, _) = http_send(
         addr,
         &format!(
-            "GET /pair?ticket={} HTTP/1.1\r\nHost: blade.tail1.ts.net\r\n\r\n",
+            "GET /pair?ticket={} HTTP/1.1\r\nHost: milieu.stage.mosoti.dev\r\n\r\n",
             t.ticket
         ),
     );
@@ -273,8 +273,8 @@ fn gateway_pairing_security_limits_sse_and_park_end_to_end() {
 
 #[test]
 fn pure_rust_qr_renders_pair_url_and_rejects_oversize() {
-    let url = "https://fedora-blade.tail4d5631.ts.net/?code=ABCD-EFGH";
-    let qr = crate::render_terminal_qr(url).expect("53-byte pair URL fits in QR V4-L");
+    let url = "https://fedora-blade-01.stage.mosoti.dev/?code=ABCD-EFGH";
+    let qr = crate::render_terminal_qr(url).expect("56-byte pair URL fits in QR V4-L");
     let lines: Vec<&str> = qr.lines().collect();
     // Version 4 is 33x33 modules + 4 quiet zone on each side = 41 -> 21 half-block rows.
     assert_eq!(lines.len(), 21);

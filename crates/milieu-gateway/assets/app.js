@@ -186,9 +186,11 @@
     return String(ln.origin || '') + ' · ' + String(ln.custody || '');
   }
 
-  function laneSortRank(lane) {
-    var order = { runner: 0, synthesis: 1, sidecar: 2, arbiter: 3, tie_breaker: 4 };
-    return order[lane] != null ? order[lane] : 5;
+  function compareLaneEconomics(a, b) {
+    var di = Number(b.input || 0) - Number(a.input || 0);
+    if (di !== 0) return di;
+    var dl = String(a.lane || '').localeCompare(String(b.lane || ''));
+    return dl !== 0 ? dl : String(a.model || '').localeCompare(String(b.model || ''));
   }
 
   var livePerfTurns = [];
@@ -285,10 +287,7 @@
         toolMap[nm].bytes += Number(bt.bytes || 0);
       });
     });
-    var aggLanes = Object.keys(laneMap).map(function (k) { return laneMap[k]; }).sort(function (a, b) {
-      var dr = laneSortRank(a.lane) - laneSortRank(b.lane);
-      return dr !== 0 ? dr : a.model.localeCompare(b.model);
-    });
+    var aggLanes = Object.keys(laneMap).map(function (k) { return laneMap[k]; }).sort(compareLaneEconomics);
     document.querySelectorAll('[data-trace-models-body="1"]').forEach(function (body) {
       body.textContent = '';
       if (aggLanes.length === 0) {
@@ -342,7 +341,7 @@
       var s2 = document.createElement('div'); s2.className = 'perf-sec';
       var h2 = document.createElement('div'); h2.className = 'perf-hdr meta'; h2.textContent = 'Models & Serving Origin';
       s2.appendChild(h2);
-      s2.appendChild(makePerfRow('Profile', String(last.profile || 'runner') + ' · ' + String(last.reasoning_effort || 'auto')));
+      s2.appendChild(makePerfRow('Profile', String(last.profile || state.modelId || 'local-only') + ' · ' + String(last.reasoning_effort || 'auto')));
       s2.appendChild(makePerfRow('Origin', String(last.provider || '') + ' · ' + String(last.custody || '')));
       aggLanes.forEach(function (ln) {
         var lr = document.createElement('div'); lr.className = 'perf-lane';
@@ -1576,11 +1575,11 @@
     var mt = document.createElement('span');
     mt.className = 'sess-meta meta mono num';
     var dateTxt = SM.formatSessionDate ? SM.formatSessionDate(s._ts || s.last_activity_ms || s.created_ms, nowMs) : 'just now';
-    var prof = s.profile || (SM.normalizeProfileSlug ? SM.normalizeProfileSlug(s.model_id) : 'runner');
+    var prof = s.profile || (SM.normalizeProfileSlug ? SM.normalizeProfileSlug(s.model_id) : 'local-only');
     var metaParts = [dateTxt];
     if (s.turn_count && Number(s.turn_count) > 0) metaParts.push(String(s.turn_count) + 't');
     metaParts.push(st);
-    if (prof && prof !== 'runner') metaParts.push(prof);
+    if (prof && prof !== 'local-only') metaParts.push(prof);
     mt.textContent = metaParts.join(' · ');
     info.appendChild(top); info.appendChild(mt);
     var led = document.createElement('span');
@@ -1669,7 +1668,7 @@
   }
 
   function renderModels() {
-    var selectedModel = state.modelId || 'runner';
+    var selectedModel = state.modelId || 'local-only';
     var activeSlug = SM.normalizeProfileSlug ? SM.normalizeProfileSlug(selectedModel) : selectedModel;
     document.querySelectorAll('[data-trace-field="profile"], [data-active-profile]').forEach(function (el) {
       el.textContent = activeSlug;
@@ -2563,7 +2562,7 @@
   function checkSseHealth() {
     if (state.view === 'home' || state.inactive) return;
     if (typeof document !== 'undefined' && document.visibilityState && document.visibilityState !== 'visible') return;
-    if (SM.isSseStale(lastSseActivityMs, Date.now(), 10000)) {
+    if (SM.isSseStale(lastSseActivityMs, Date.now(), 25000)) {
       closeSseCleanly();
       dispatch({ type: 'SSE_CONN_STATE', state: 'reconnecting' });
       lastSseActivityMs = Date.now();
@@ -2594,7 +2593,7 @@
   function scheduleTracePipeline() {
     var slots = document.querySelectorAll('[data-trace-pipeline]');
     if (!slots.length || state.view === 'home') return;
-    var prof = SM.normalizeProfileSlug ? SM.normalizeProfileSlug(state.modelId) : (state.modelId || 'runner');
+    var prof = SM.normalizeProfileSlug ? SM.normalizeProfileSlug(state.modelId) : (state.modelId || 'local-only');
     var running = sessionRuns.filter(function (r) { return r.running; }).length;
     var errCount = sessionRuns.filter(function (r) { return r.isErr; }).length;
     var toolSt = errCount > 0 ? 'warn' : (running > 0 ? 'active' : (sessionRuns.length ? 'ok' : 'planned'));

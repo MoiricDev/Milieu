@@ -76,9 +76,9 @@ fn push_one_row(html: &mut String, row: &RailRow<'_>, now_ms: u64, tz_offset_min
     }
     html.push_str(" · ");
     push_html_escaped(html, row.status);
-    if row.profile != "runner" {
+    if !row.profile.is_empty() && row.profile != "local-only" {
         html.push_str(" · ");
-        html.push_str(row.profile);
+        push_html_escaped(html, row.profile);
     }
     wfmt(
         html,

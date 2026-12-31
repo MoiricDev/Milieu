@@ -113,18 +113,11 @@ impl TuiPerfReport {
                     .checked_div(e.input)
                     .map_or(0, |v| v.min(100) as u8);
             }
-            let rank = |l: &str| match l {
-                "runner" => 0,
-                "synthesis" => 1,
-                "sidecar" => 2,
-                "arbiter" => 3,
-                "tie_breaker" => 4,
-                _ => 5,
-            };
             let mut rows: Vec<TuiPerfLane> = map.into_values().collect();
             rows.sort_by(|a, b| {
-                rank(&a.lane)
-                    .cmp(&rank(&b.lane))
+                b.input
+                    .cmp(&a.input)
+                    .then_with(|| a.lane.cmp(&b.lane))
                     .then_with(|| a.model.cmp(&b.model))
             });
             self.lanes = rows;
