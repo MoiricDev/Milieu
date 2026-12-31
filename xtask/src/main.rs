@@ -3,8 +3,12 @@
 mod checks;
 mod manifest;
 mod policy;
+mod prove;
+mod prove_audit;
+mod prove_kani;
 mod ratchet;
 mod scan;
+mod sha256;
 mod trust;
 mod ui_discipline;
 mod util;
@@ -43,13 +47,15 @@ fn main() -> ExitCode {
             report_and_exit(&[trust::check_trust_boundary(&root, &base)])
         }
         Some("ui-discipline") => report_and_exit(&[ui_discipline::check_ui_discipline(&root)]),
+        Some("prove-audit") => report_and_exit(&[prove_audit::check_formal_audit(&root, 0)]),
+        Some("prove") => report_and_exit(&prove::run_prove(&root, &args[1..])),
         Some("verify") => {
             let base = parse_base_arg(&args[1..]).unwrap_or_else(|| "HEAD".to_string());
             run_verify(&root, &base)
         }
         _ => {
             eprintln!(
-                "usage: cargo xtask <check-layers|check-core-purity|capabilities check|ratchet|policy|ui-discipline|check-trust-boundary [--base <ref>]|verify [--base <ref>]>"
+                "usage: cargo xtask <check-layers|check-core-purity|capabilities check|ratchet|policy|ui-discipline|prove-audit|prove|check-trust-boundary [--base <ref>]|verify [--base <ref>]>"
             );
             ExitCode::FAILURE
         }
@@ -196,6 +202,7 @@ fn run_verify(root: &Path, base: &str) -> ExitCode {
     results.push(checks::check_capabilities(root));
     results.push(ratchet::check_ratchet(root));
     results.push(ui_discipline::check_ui_discipline(root));
+    results.push(prove_audit::check_formal_audit(root, 12));
     results.extend(policy::check_policy(root));
     results.push(trust::check_trust_boundary(root, base));
 

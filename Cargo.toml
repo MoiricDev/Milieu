@@ -27,6 +27,7 @@ description = "First-party human-agent workbench (Ratatui TUI, UDS bridge, loopb
 
 [workspace.lints.rust]
 unsafe_code = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
 [workspace.dependencies]
 graph-ir = { git = "https://github.com/MoiricDev/HexCore.git", rev = "ad63db98081fca3fbb2e03bce97f618c2a73a6c6" }

@@ -1320,6 +1320,14 @@ assert(
   hasPaletteUndo && !leakedUndoPrompt,
   'app.js must wire /undo in palette and composer slash handler instead of leaking raw new_turn'
 );
+const sentUndoControl = submittedOps.some(
+  op => op && op.kind && op.kind.type === 'control' && op.kind.command && op.kind.command.op === 'undo_turn'
+);
+assert(
+  sentUndoControl,
+  'app.js must submit { type: "control", command: { op: "undo_turn" } }, got: ' +
+    JSON.stringify(submittedOps)
+);
 
 emitSurface(8, {
   type: 'control_applied',
@@ -1328,13 +1336,14 @@ emitSurface(8, {
 });
 
 setImmediate(() => {
-  const poppedAndReloaded =
-    reloadCount > 0 &&
-    snapshotFetches === 0 &&
-    !perfBody.textContent.includes('Zone-2 ctx14%');
+  const poppedAndSynced =
+    reloadCount === 0 &&
+    snapshotFetches > 0 &&
+    !perfBody.textContent.includes('Zone-2 ctx14%') &&
+    perfBody.textContent.includes('10000 (6000 cached / 4000 new)');
   assert(
-    poppedAndReloaded,
-    'undo_turn / /undo must pop livePerfTurns and reload without discarded /api/v1/snapshot fetch: reloadCount=' +
+    poppedAndSynced,
+    'undo_turn / /undo must pop only turn 2, preserve turn 1 (10000), and reconcile via reload-less /api/v1/snapshot: reloadCount=' +
       reloadCount + ', snapshotFetches=' + snapshotFetches + ', perf=' + perfBody.textContent
   );
 });

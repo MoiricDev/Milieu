@@ -127,6 +127,7 @@ pub struct MockDaemonState {
     pub steers: Vec<(String, String)>,
     pub sessions: Vec<SessionInfo>,
     pub next_wid: u128,
+    pub snapshot_count: u64,
 }
 
 pub struct MockHexCoreDaemon {
@@ -195,6 +196,7 @@ impl MockHexCoreDaemon {
                 parked_seq: None,
             }],
             next_wid: 2,
+            snapshot_count: 0,
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let stop_bg = Arc::clone(&stop);
