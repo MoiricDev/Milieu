@@ -54,31 +54,47 @@ Every HTTP response MUST include:
 - `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`
 - `X-Content-Type-Options: nosniff`
 - `Referrer-Policy: same-origin`
-- `Cache-Control: no-store` on HTML and `/api/v1/*` JSON/SSE responses.
+- `Cache-Control: no-store` on HTML, `/.well-known/milieu.json`, and `/api/v1/*` JSON/SSE responses.
 
 Because `style-src 'self'` blocks inline styles, server-rendered HTML and client JS MUST contain **zero inline `style="..."` attributes**.
 
 ## 6. Workbench PWA and API Routes (`hexcore-protocol`)
 
-All workspace/API routes (`/api/v1/*`) and paired workspace HTML require a valid authenticated `milieu_session` cookie (`401 Unauthorized` when missing, invalid, or revoked). Static public assets (`/manifest.webmanifest`, `/icon.svg`, `/tokens.css`, `/app.css`, `/theme.js`, `/ui_machine.js`, `/app.js`, `/sw.js`) and `/pair` render safely under Host and Origin checks. Legacy Pocket Deck paths (`/pocket` and `/pocket.js`) are deleted and return `404 Not Found`.
+All workspace/API routes (`/api/v1/*`) and paired workspace HTML require a valid authenticated `milieu_session` cookie (`401 Unauthorized` when missing, invalid, or revoked). Static public assets (`/manifest.webmanifest`, `/icon.svg`, `/tokens.css`, `/app.css`, `/theme.js`, `/ui_machine.js`, `/app.js`, `/sw.js`), `/.well-known/milieu.json`, and `/pair` render safely under Host and Origin checks. Legacy Pocket Deck paths (`/pocket` and `/pocket.js`) are deleted and return `404 Not Found`.
 
 | Method and Path | Behavior |
 | --- | --- |
+| `GET /.well-known/milieu.json` | Unauthenticated protocol and version health probe obeying Host/Origin allowlists and all standard security headers. Returns `200 OK` with `Content-Type: application/json; charset=utf-8`, `Cache-Control: no-store`, and exact JSON fields `{"ok":true,"surface":"milieu-gateway","protocol":"hexcore-protocol","major":1,"minor":0,"daemon_reachable":<bool>}` with zero session or workspace leakage. Non-`GET` methods return `405 Method Not Allowed`. |
 | `GET /pair?ticket=<tok>`, `POST /pair` | Validates single-use 120 s ticket or 8-character pairing code, creates device record in `devices.json`, sets session cookie (`SameSite=Lax; Max-Age=2592000`), and redirects `302 Found` to `/`. Already authenticated redirects `302` to `/`. Invalid, replayed, or expired returns `403` (or HTML recovery when `Accept: text/html`). Lockout returns `429`. |
 | `GET /`, `GET /index.html` | If authenticated, renders the `DESIGN.md` Workbench PWA HTML (Home launcher with centered direct prompt composer and recent sessions when no `?work_item_id=` is given, or hydrated session view from live `hexcore-protocol` `snapshot` + sessions); if unauthenticated, renders the pairing gate (prefilling `?code=` without consuming; zero workspace records leaked). |
 | `GET /tokens.css`, `/app.css`, `/theme.js`, `/ui_machine.js`, `/app.js`, `/manifest.webmanifest`, `/sw.js`, `/icon.svg` | Serves fixed bundled assets only (unlisted paths, including retired `/pocket.js`, return `404 Not Found`). `/theme.js` loads synchronously in `<head>` on `/` and `/pair` to prevent theme flash; `sw.js` MUST evict obsolete caches during `activate` and match cached assets with `{ ignoreSearch: true }`. |
 | `GET /api/v1/snapshot?work_item_id=<id>` | Proxies `hexcore-protocol` `snapshot`. |
-| `GET /api/v1/sessions` | Proxies `hexcore-protocol` `list_sessions`; powers Desktop Left Rail, Home recent-sessions list, and Mobile Sessions `<dialog>` drawer. |
+| `GET /api/v1/sessions` | Proxies `hexcore-protocol` `list_sessions`; powers Desktop Left Rail, Home recent-sessions list, and Mobile Sessions `<dialog>` drawer. Cold-session summary probing MUST be bounded to `<= 4` synchronous `Snapshot` probes per request. |
 | `POST /api/v1/sessions/new` | Accepts optional `name` and/or initial `prompt`, creates a new daemon session via `ControlCommand::SessionNew`, and returns `{ ok, work_item_id, name }` once visible in `list_sessions`. |
 | `POST /api/v1/sessions/switch` | Activates an existing daemon session by `work_item_id` or `name` via `ControlCommand::SessionSwitch` and returns `{ ok, work_item_id, name }`. |
 | `GET /api/v1/models` | Proxies `hexcore-protocol` `list_models` to populate the Settings model selector. |
-| `GET /api/v1/events?work_item_id=<id>&since_seq=<n>` | Long-lived SSE stream (`text/event-stream`) backed by `poll_deltas`: emits `surface`, `wakeup`, `resync`, and `inactive` (non-destructive multi-tab notice without force-reloading). Closing SSE MUST NOT cancel daemon turns. |
+| `GET /api/v1/events?work_item_id=<id>&since_seq=<n>` | Long-lived SSE stream (`text/event-stream`) backed by `poll_deltas`: emits an initial `retry: 1500` directive on connect, `event: heartbeat` JSON frames (`{"seq":<u64>}`) on idle intervals, `surface`, `wakeup`, `resync`, and `inactive` (non-destructive multi-tab notice without force-reloading). Honors `Last-Event-ID` or `since_seq` for reload-less delta catch-up. Closing SSE MUST NOT cancel daemon turns. |
 | `POST /api/v1/submit` | Proxies `Submission` (`new_turn`, `steer`, `followup`, `abort_turn`, `fork_session`, `control`, `resolve_park`) synchronously to `HexCore` UDS. `resolve_park` passes `turn_id`, `expected_seq`, `approved`, and when `approved: true`, `approved_digest` and explicit `scope` (`once` \| `session_writes` \| `session_net`). |
 
 **UI and service contract.**
 
 - Strictly conforms to [DESIGN.md](../../DESIGN.md): 10 canonical semantic tokens for `[data-theme="dark"]` (Obsidian `#0F1012`) and `[data-theme="warm-light"]` (Paper `#F4EFE6`), `tabular-nums`, `0px` pane and `2px` control radii, Desktop (`>= 1024px`) 3-column hairline shell (`Trace | Evidence | Runs | Settings` Inspector + `Stream | Diff` stage switcher + live status badge), Tablet (`768px..1023px`) 2-column shell (`200px` Sessions rail + `Stream | Diff` stage + topbar `Trace` and `Settings` sheet triggers), and Mobile (`< 768px`) single viewport + 48px 5-tab bottom bar (`Home`, `Stream`, `Diff`, `Trace`, `Settings`; `Diff` disabled on Home) + `<dialog closedby="any">` bottom sheets (`#dlg-sessions`, `#dlg-inspector` rendering Trace + Evidence + Runs via `data-trace-field`, `#dlg-settings`, `#dlg-palette`; `scrollWidth <= innerWidth`, zero duplicate DOM IDs).
 - `@file` suggestions in the `Ctrl+K` / Command Palette derive strictly from paths observed in streamed session state (diffs, warrants, tool previews) plus manual `@path` entry. Milieu never walks the host filesystem behind `HexCore`.
+
+### 6.1 Hostile-Mobile SSE Liveness and Streaming Invariants (`EXP-04`)
+
+1. **Reconnect directive and idle heartbeat.** `GET /api/v1/events` MUST emit `retry: 1500` on connect and emit `event: heartbeat` frames with JSON payload `{"seq":<u64>}` on idle intervals so clients distinguish a live quiet stream from a stalled socket.
+2. **Zombie-socket detection and clean teardown.** Client JS MUST run a `visibilitychange` check and periodic watchdog that detect post-screen-lock zombie sockets within `10 s` of the last heartbeat/event and reconnect without reloading the page. Client JS MUST explicitly close the `EventSource` on `pagehide` and `beforeunload`.
+3. **Reload-less delta catch-up and bounded fallback.** Reconnects MUST resume via `Last-Event-ID` / `since_seq` delta catch-up. After `3` consecutive SSE failures, client JS MUST apply exponential backoff (`1000`, `2000`, `4000` ms plus bounded jitter) and fall back to `GET /api/v1/snapshot` polling while preserving composer drafts and open `<dialog>` sheets.
+4. **Incremental streaming Markdown and standalone tool rows.** During active streaming, client JS MUST coalesce Markdown rendering on a `48 ms` cadence using `O(L_tail)` incremental block splitting (`splitStreamingMarkdownIncremental`), re-parsing only the active tail rather than sealed blocks. `.tool-row` entries MUST render standalone, independent of any preceding assistant message.
+5. **Auto-scroll disengagement.** When the user scrolls upward away from the live bottom edge, incoming deltas MUST NOT force-scroll the stream back to the bottom; auto-scroll resumes only when the user returns to the bottom edge.
+
+### 6.2 Hostile-Mobile Viewport Deadlock and Modal Ownership (`EXP-05`)
+
+1. **Independent clamped warrant scrolling and sticky actions.** `.warrant-cmd` and `.warrant-card .hx-hunk-deck` MUST each clamp independently to `max-height: 45dvh; overflow-y: auto; overscroll-behavior: contain` so long commands or large diffs cannot push approval controls off-screen. `.warrant-actions` MUST stay reachable via `position: sticky; bottom: 0`.
+2. **Permissive optional warrant fallbacks.** Rendering MUST gracefully handle absent optional `reason_summary`, `confirm_prompt`, or `tool_name` fields with deterministic fallback copy instead of throwing or omitting action controls.
+3. **Bounded cold-session summary probing.** `GET /api/v1/sessions` MUST issue at most `4` synchronous `Snapshot` probes per request when hydrating cold-session summaries.
+4. **Single-owner LIFO `<dialog>` focus stack.** Client JS MUST manage modal `<dialog>` sheets through a single-owner LIFO stack (`pushModal` / `popModal`) that restores focus cleanly on close and prevents nested or competing modal focus locks.
 
 ## 7. CLI Subcommands (`crates/milieu-tui/src/main.rs`)
 

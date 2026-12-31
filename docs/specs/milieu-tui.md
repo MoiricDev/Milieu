@@ -46,6 +46,7 @@ The key words MUST, MUST NOT, SHOULD, and MAY are normative. No Rust type, trait
 6. **Inspector `Evidence` tab.** Renders live `EvidencePublished` receipts from the daemon stream instead of static placeholder text.
 7. **`SoftInterrupt` indicator.** Displays `source`, `client_id` (when present), and `note` visibly in the timeline.
 8. **Composer navigation, wrapped scrolling, and transient notices.** Composer supports cursor movement (`Left`, `Right`, `Home`, `End`, `Ctrl+U`, `Ctrl+W`) with a visible cursor when non-empty. Stream scrolling accounts for visual wrapped row height and clamps `scroll_from_bottom` so newest bottom rows never clip off-screen. Transient `status_notice` banners auto-clear on the next key event or tick timeout so the bottom keybar stays visible.
+9. **Sealed-entry stream line memoization.** Rendering MUST memoize laid-out visual lines for sealed timeline entries so streaming deltas perform `O(L_active_turn)` layout work and scroll-bound lookups run in `O(1)` via cached visual row totals. Cached sealed entries MUST be invalidated strictly on `(width, theme_mode)` change, timeline shrink or replacement, archived-block change, or `ToolCall.expanded` toggle. Memoized output MUST remain byte-identical / cell-identical to uncached rendering in `TestBackend` cell comparisons. `MilieuApp::stream_cache_stats(&self) -> (usize, u64, u64)` MUST be exposed as the observability accessor returning `(sealed_cached_count, cache_hits, cache_rebuilds)`.
 
 ## 5. Verification Gates
 
